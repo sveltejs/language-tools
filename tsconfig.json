@@ -3,7 +3,8 @@
         { "path": "./packages/load-config" },
         { "path": "./packages/language-server" },
         { "path": "./packages/svelte-vscode" },
-        { "path": "./packages/typescript-content-mapper" }
+        { "path": "./packages/typescript-content-mapper" },
+        { "path": "./packages/typescript-plugin" }
     ],
     "files": [],
     "include": [],
