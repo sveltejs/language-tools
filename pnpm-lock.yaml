@@ -191,9 +191,6 @@ importers:
       '@sveltejs/ts-content-mapper':
         specifier: workspace:^
         version: link:../typescript-content-mapper
-      '@types/sade':
-        specifier: ^1.7.2
-        version: 1.7.4
       '@typescript/native':
         specifier: npm:typescript@7.1.0-dev.20261125.1
         version: typescript@7.1.0-dev.20261125.1
@@ -943,17 +940,11 @@ packages:
   '@types/mocha@10.0.10':
     resolution: {integrity: sha512-xPyYSz1cMPnJQhl0CLMH68j3gprKZaTjG3s5Vi+fDgx+uhG9NOXwbVt52eFS8ECyXhyKcjDLCBEqBExKuiZb7Q==}
 
-  '@types/mri@1.1.1':
-    resolution: {integrity: sha512-nJOuiTlsvmClSr3+a/trTSx4DTuY/VURsWGKSf/eeavh0LRMqdsK60ti0TlwM5iHiGOK3/Ibkxsbr7i9rzGreA==}
-
   '@types/node@18.19.46':
     resolution: {integrity: sha512-vnRgMS7W6cKa1/0G3/DTtQYpVrZ8c0Xm6UkLaVFrb9jtcVC3okokW09Ki1Qdrj9ISokszD69nY4WDLRlvHlhAA==}
 
   '@types/resolve@1.20.2':
     resolution: {integrity: sha512-60BCwRFOZCQhDncwQdxxeOEEkbc5dIMccYLwbxsS4TUNeVECQ/pBJ0j09mrHOl/JJvpRPGwO9SvE4nR2Nb/a4Q==}
-
-  '@types/sade@1.7.4':
-    resolution: {integrity: sha512-6ys13kmtlY0aIOz4KtMdeBD9BHs6vSE3aRcj4vAZqXjypT2el8WZt6799CMjElVgh1cbOH/t3vrpQ4IpwytcPA==}
 
   '@types/semver@7.7.0':
     resolution: {integrity: sha512-k107IF4+Xr7UHjwDc7Cfd6PRQfbdkiRabXGRjo07b4WyPahFBZCZ1sE+BNxYIJPPg73UkfOsVOLwqVc/6ETrIA==}
@@ -2762,17 +2753,11 @@ snapshots:
 
   '@types/mocha@10.0.10': {}
 
-  '@types/mri@1.1.1': {}
-
   '@types/node@18.19.46':
     dependencies:
       undici-types: 5.26.5
 
   '@types/resolve@1.20.2': {}
-
-  '@types/sade@1.7.4':
-    dependencies:
-      '@types/mri': 1.1.1
 
   '@types/semver@7.7.0': {}
 
