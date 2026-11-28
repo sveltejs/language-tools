@@ -18,14 +18,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/setup@v3
         with:
-          node-version: "26.x"
-          cache: pnpm
+          cache: true
 
       # Ensure everything is compiling
-      - run: "pnpm install"
       - run: "pnpm build"
 
       # Lets us use one-liner JSON manipulations the package.json files
