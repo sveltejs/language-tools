@@ -7,7 +7,7 @@
         "build": "tsc -p ./",
         "watch": "tsc -w -p ./",
         "test": "echo 'NOOP'",
-        "prepublishOnly": "npm run build"
+        "prepublishOnly": "pnpm build"
     },
     "keywords": [
         "svelte",

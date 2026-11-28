@@ -13,7 +13,7 @@
     "scripts": {
         "test": "cross-env TS_NODE_TRANSPILE_ONLY=true mocha --require ts-node/register \"test/**/*.test.ts\" --no-experimental-strip-types",
         "build": "pnpm --filter @sveltejs/load-config build && tsc",
-        "prepublishOnly": "npm run build",
+        "prepublishOnly": "pnpm build",
         "watch": "tsc -w"
     },
     "bin": {
