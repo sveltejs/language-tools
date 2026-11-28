@@ -6,7 +6,7 @@
     "private": true,
     "scripts": {
         "build": "pnpm -r run build",
-        "test": "cross-env CI=true pnpm -r test",
+        "test": "CI=true pnpm -r test",
         "watch": "tsc -b -watch",
         "format": "prettier --write .",
         "lint": "prettier --check .",
@@ -19,7 +19,6 @@
     "devDependencies": {
         "@changesets/changelog-github": "1.0.1",
         "@changesets/cli": "^3.0.3",
-        "cross-env": "^7.0.2",
         "prettier": "~3.3.3",
         "ts-node": "^10.0.0"
     },

@@ -207,9 +207,6 @@ importers:
       '@changesets/cli':
         specifier: ^3.0.3
         version: 3.0.3
-      cross-env:
-        specifier: ^7.0.2
-        version: 7.0.3
       node:
         specifier: runtime:^26.0.0
         version: runtime:26.13.1
@@ -316,9 +313,6 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@7.1.0-dev.20261125.1
         version: typescript@7.1.0-dev.20261125.1
-      cross-env:
-        specifier: ^7.0.2
-        version: 7.0.3
       mocha:
         specifier: ^11.7.6
         version: 11.7.6
@@ -1413,11 +1407,6 @@ packages:
 
   create-require@1.1.1:
     resolution: {integrity: sha512-dcKFX3jn0MpIaXjisoRvexIJVEKzaq7z2rZKxf+MSr9TkdmHmsU4m2lcLojrj/FHl8mk5VxMmYA+ftRkP/3oKQ==}
-
-  cross-env@7.0.3:
-    resolution: {integrity: sha512-+/HKd6EgcQCJGh2PSjZuUitQBQynKor4wrFbRg4DtAgS1aWO+gU52xpH7M9ScGgXSYmAVS9bIJ8EzuaGw0oNAw==}
-    engines: {node: '>=10.14', npm: '>=6', yarn: '>=1'}
-    hasBin: true
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -3313,10 +3302,6 @@ snapshots:
   core-util-is@1.0.3: {}
 
   create-require@1.1.1: {}
-
-  cross-env@7.0.3:
-    dependencies:
-      cross-spawn: 7.0.6
 
   cross-spawn@7.0.6:
     dependencies:
