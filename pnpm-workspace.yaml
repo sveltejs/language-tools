@@ -6,5 +6,7 @@ peerDependencyRules:
     allowedVersions:
         'prettier-plugin-svelte4>svelte': '^4.2.19'
 
+resolutionMode: highest
+
 allowBuilds:
     esbuild: true

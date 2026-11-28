@@ -24,12 +24,16 @@
         "prettier": "~3.3.3",
         "ts-node": "^10.0.0"
     },
-    "packageManager": "pnpm@10.34.9",
-    "pnpm": {
-        "peerDependencyRules": {
-            "allowedVersions": {
-                "prettier-plugin-svelte4>svelte": "^4.2.19"
-            }
+    "devEngines": {
+        "packageManager": {
+            "name": "pnpm",
+            "version": "^11.0.0",
+            "onFail": "download"
+        },
+        "runtime": {
+            "name": "node",
+            "version": "^26.0.0",
+            "onFail": "download"
         }
     }
 }
