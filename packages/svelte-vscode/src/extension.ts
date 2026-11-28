@@ -90,6 +90,9 @@ export async function activate(context: ExtensionContext) {
     updateTsPlugin();
     toggleFileReferencesMenu(!options.tsGoContentMapperOptions.enable);
 
+    setIsManagedFile();
+    context.subscriptions.push(window.onDidChangeActiveTextEditor(() => setIsManagedFile()));
+
     context.subscriptions.push(
         commands.registerCommand('svelte.restartLanguageServer', async () => {
             await lsApi?.restartLS(true);
@@ -164,6 +167,11 @@ function isContentMapperMode(ls: LanguageClient) {
 
 function toggleFileReferencesMenu(enable: boolean) {
     commands.executeCommand('setContext', 'svelte.uiContext.fileReference.enable', enable);
+}
+
+/** Enable the "TypeScript: Restart TS Server" command */
+function setIsManagedFile() {
+    void commands.executeCommand('setContext', 'typescript.isManagedFile', true);
 }
 
 export function activateSvelteLanguageServer(
