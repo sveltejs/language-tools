@@ -18,7 +18,6 @@ jobs:
 
       # Get projects set up
       - run: pnpm install
-      - run: pnpm bootstrap
       - run: pnpm build
 
       # Run any tests
@@ -46,7 +45,6 @@ jobs:
       # packageManager version to pnpm 11 or higher, this override needs to move to pnpm-workspace.yaml
       - run: json -I -f package.json -e 'this.pnpm={"overrides":{"svelte":"^4.2.0"}}'
       - run: pnpm install --no-frozen-lockfile
-      - run: pnpm bootstrap
       - run: pnpm build
 
       # Run any tests, except the content mapper's: it doesn't support Svelte 4

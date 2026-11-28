@@ -27,7 +27,6 @@ jobs:
       # Ensure everything is compiling
       - run: "pnpm install"
       - run: "pnpm build"
-      - run: "pnpm bootstrap"
 
       # Lets us use one-liner JSON manipulations the package.json files
       - run: "npm install -g json"

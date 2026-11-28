@@ -5,8 +5,7 @@
     "license": "MIT",
     "private": true,
     "scripts": {
-        "bootstrap": "cd ./packages/svelte2tsx && pnpm build && cd ../load-config && pnpm build && cd ../svelte-vscode && pnpm build:grammar",
-        "build": "tsc -b",
+        "build": "pnpm -r run build",
         "test": "cross-env CI=true pnpm -r test",
         "watch": "tsc -b -watch",
         "format": "prettier --write .",

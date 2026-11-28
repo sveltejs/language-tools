@@ -38,7 +38,7 @@
         "typescript": "^5.0.0 || ^6.0.0 || ^7.1.0-0"
     },
     "scripts": {
-        "build": "cd ../load-config && pnpm build && cd ../svelte2tsx && pnpm build && cd ../language-server && pnpm build && cd ../svelte-check && rollup -c && pnpm test:sanity",
+        "build": "pnpm -r --filter \"svelte-check^...\" run build && rollup -c && pnpm test:sanity",
         "prepublishOnly": "pnpm build",
         "test": "pnpm build && pnpm test:ts7 && pnpm test:flush",
         "test:sanity": "node test-sanity.js",

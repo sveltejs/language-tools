@@ -33,7 +33,7 @@ Clone the repository and install dependencies:
 git clone git@github.com:sveltejs/language-tools.git
 cd language-tools
 pnpm install
-pnpm bootstrap
+pnpm build
 ```
 
 ### Building
