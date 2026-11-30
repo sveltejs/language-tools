@@ -57,7 +57,7 @@ export class TsContentMapperService {
     }
 
     async tryStart(): Promise<ContentMapperStartResult> {
-        if (!this.configEnabled) {
+        if (!vscode.workspace.isTrusted || !this.configEnabled) {
             return { enable: false };
         }
 

@@ -53,7 +53,8 @@
                 "svelte.language-server.runtime",
                 "svelte.language-server.ls-path",
                 "svelte.language-server.runtime-args",
-                "svelte.language-server.port"
+                "svelte.language-server.port",
+                "svelte.plugin.css.globals"
             ],
             "description": "The extension requires workspace trust because it executes code specified by the workspace. Loading the user's node_modules and loading svelte config files is disabled when untrusted"
         }

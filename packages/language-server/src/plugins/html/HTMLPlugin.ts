@@ -97,7 +97,10 @@ export class HTMLPlugin
 
     private reloadEmmetExtensionsIfNeeded() {
         const emmetConfig = this.configManager.getEmmetConfig();
-        const extensionsPath = emmetConfig.extensionsPath || [];
+        // The setting can point anywhere on disk, so it is ignored in untrusted workspaces
+        const extensionsPath = this.configManager.getIsTrusted()
+            ? emmetConfig.extensionsPath || []
+            : [];
         const joinedPaths = Array.from(extensionsPath).sort().join(',');
         if (this.loadedEmmetExtensionsPaths !== joinedPaths) {
             this.loadedEmmetExtensionsPaths = joinedPaths;

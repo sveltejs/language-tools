@@ -210,6 +210,7 @@ export function startServer(options?: LSOptions) {
         const workspaceFolders = evt.workspaceFolders ?? [{ name: '', uri: evt.rootUri ?? '' }];
 
         enableTs6Features =
+            !isTrusted ||
             !evt.initializationOptions?.tsGoContentMapperOptions?.enable ||
             !contentMapperEnableCheck(workspaceFolders);
 
