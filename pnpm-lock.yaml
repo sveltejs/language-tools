@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  svelte-language-server>svelte: ^5.57.0
+
 importers:
 
   .:
@@ -63,6 +66,9 @@ importers:
       prettier-plugin-svelte4:
         specifier: npm:prettier-plugin-svelte@^4.0.0
         version: prettier-plugin-svelte@4.1.1(prettier@3.3.3)(svelte@5.57.3)
+      svelte:
+        specifier: ^5.57.0
+        version: 5.57.3
       svelte2tsx:
         specifier: workspace:~
         version: link:../svelte2tsx
@@ -118,9 +124,6 @@ importers:
       sinon:
         specifier: ^11.0.0
         version: 11.1.2
-      svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
       ts-node:
         specifier: ^10.0.0
         version: 10.9.1(@types/node@18.19.46)(typescript@6.0.3)
@@ -221,9 +224,6 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@7.1.0-beta
         version: typescript@7.1.0-beta
-      svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
       svelte-language-server:
         specifier: workspace:*
         version: link:../language-server

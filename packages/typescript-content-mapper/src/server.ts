@@ -71,7 +71,7 @@ function startServer() {
             extension = getScriptExtension(scriptTags);
 
             const svelteOptions = await getSvelteCompilerOptions(project, fileName);
-            const res = svelte2tsx(content, {
+            const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
                 isTsFile: extension === '.ts',
@@ -272,7 +272,7 @@ async function createTransformer(packageJsonPath: string): Promise<Transformer> 
             );
         }
     }
-    const { svelte2tsx } = await import('svelte2tsx');
+    const { svelte2tsx } = (await import('svelte2tsx')) as any;
     return { svelte2tsx };
 }
 
