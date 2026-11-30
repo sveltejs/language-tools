@@ -347,6 +347,55 @@ test('project with errors --tsgo', {
     errors
 });
 
+// A relative `compilerOptions.types` entry resolves against the project's tsconfig, not
+// against the overlay tsconfig that --incremental and --tsgo write into the cache directory.
+const typesWorkspace = mkdtempSync(path.join(os.tmpdir(), 'svelte-check-types-'));
+mkdirSync(path.join(typesWorkspace, 'src'));
+writeFileSync(
+    path.join(typesWorkspace, 'tsconfig.json'),
+    JSON.stringify({
+        compilerOptions: {
+            target: 'ESNext',
+            moduleResolution: 'bundler',
+            strict: true,
+            skipLibCheck: true,
+            types: ['./ambient.d.ts']
+        },
+        include: ['src/**/*']
+    })
+);
+writeFileSync(path.join(typesWorkspace, 'ambient.d.ts'), 'declare const ambient: string;\n');
+writeFileSync(
+    path.join(typesWorkspace, 'src', 'App.svelte'),
+    '<script lang="ts">\n\tlet bad: number = ambient;\n</script>\n\n<p>{bad}</p>\n'
+);
+writeFileSync(
+    path.join(typesWorkspace, 'src', 'count.ts'),
+    "export const count: number = 'one';\n"
+);
+const typesErrors = [
+    { file: 'src/App.svelte', line: 1, column: 5, code: 2322 },
+    { file: 'src/count.ts', line: 0, column: 13, code: 2322 }
+];
+test('relative types entry', {
+    workspace: typesWorkspace,
+    tsconfig: path.join(typesWorkspace, 'tsconfig.json'),
+    errors: typesErrors
+});
+test('relative types entry (incremental)', {
+    workspace: typesWorkspace,
+    tsconfig: path.join(typesWorkspace, 'tsconfig.json'),
+    incremental: true,
+    errors: typesErrors
+});
+test('relative types entry --tsgo', {
+    workspace: typesWorkspace,
+    tsconfig: path.join(typesWorkspace, 'tsconfig.json'),
+    tsgo: true,
+    errors: typesErrors
+});
+rmSync(typesWorkspace, { recursive: true, force: true });
+
 // A compiler that dies must not look like a clean run, and one that dies after reporting
 // some diagnostics must not look like a completed one.
 testCrashedCompiler(
