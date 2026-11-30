@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.18.8
+
+### Patch Changes
+
+-   fix: don't watch or read `svelte.plugin.css.globals` files in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: don't load Emmet extension paths in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: don't initialize the TypeScript 7 content mapper in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: read HTML custom data as JSON instead of executing modules, and disable custom data file loading in untrusted workspaces ([#3230](https://github.com/sveltejs/language-tools/pull/3230))
+
+-   fix: use bundled Svelte shim declarations in place without reading or writing shim copy destinations in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: don't search for Svelte and Vite config files in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: prevent Prettier workspace configuration and plugins from loading in untrusted workspaces, while retaining formatting with bundled Prettier and the Svelte plugin ([#3230](https://github.com/sveltejs/language-tools/pull/3230))
+
 ## 0.18.7
 
 ### Patch Changes
