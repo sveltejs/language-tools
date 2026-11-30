@@ -219,6 +219,25 @@ export namespace DocumentSnapshot {
 }
 
 /**
+ * Resolves the default custom renderer module of a component from the `experimental.customRenderer` compiler option.
+ * `true` means components opt in individually through `<svelte:options customRenderer="...">`.
+ */
+function resolveCustomRenderer(customRenderer: unknown, filename: string): string | undefined {
+    if (typeof customRenderer === 'string') {
+        return customRenderer;
+    }
+    if (typeof customRenderer === 'function') {
+        try {
+            const result = customRenderer({ filename });
+            return typeof result === 'string' ? result : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+    return undefined;
+}
+
+/**
  * Tries to preprocess the svelte document and convert the contents into better analyzable js/ts(x) content.
  */
 function preprocessSvelteFile(document: Document, options: SvelteSnapshotOptions) {
@@ -255,7 +274,12 @@ function preprocessSvelteFile(document: Document, options: SvelteSnapshotOptions
                       })
                     : document.config?.compilerOptions?.customElement),
             emitJsDoc: options.emitJsDoc,
-            rewriteExternalImports: options.rewriteExternalImports
+            rewriteExternalImports: options.rewriteExternalImports,
+            customRenderer: resolveCustomRenderer(
+                // @ts-ignore only exists in newer Svelte versions
+                document.config?.compilerOptions?.experimental?.customRenderer,
+                document.getFilePath() ?? ''
+            )
         });
         text = tsx.code;
         tsxMap = tsx.map as EncodedSourceMap;

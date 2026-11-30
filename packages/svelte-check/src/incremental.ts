@@ -119,25 +119,57 @@ function kitFilesSettingsFromConfig(config: any): InternalHelpers.KitFilesSettin
 }
 
 /**
- * Loads the svelte.config.js file and extracts SvelteKit file path settings.
+ * Settings from svelte.config.js that are relevant for transforming files.
+ */
+interface SvelteConfigSettings {
+    kitFilesSettings: InternalHelpers.KitFilesSettings;
+    /**
+     * The `compilerOptions.experimental.customRenderer` option
+     */
+    customRenderer?: unknown;
+}
+
+/**
+ * Loads the svelte.config.js file and extracts SvelteKit file path settings and the custom renderer option.
  * Falls back to default paths when no Svelte config can be loaded.
  *
  * @param workspacePath - Root directory of the project
- * @returns KitFilesSettings with paths for params, hooks files
+ * @returns KitFilesSettings with paths for params, hooks files and the custom renderer option
  */
-async function loadKitFilesSettings(
+async function loadSvelteConfigSettings(
     workspacePath: string,
     config?: string
-): Promise<InternalHelpers.KitFilesSettings> {
+): Promise<SvelteConfigSettings> {
     const result = await loadConfig(config ?? workspacePath, { traverse: false });
     if (!result || !('config' in result)) {
-        return defaultKitFilesSettings;
+        return { kitFilesSettings: defaultKitFilesSettings };
     }
 
-    return kitFilesSettingsFromConfig(
-        // SvelteKit 3 puts its options at the top level
-        'files' in result.config ? result.config : result.config.kit
-    );
+    return {
+        kitFilesSettings: kitFilesSettingsFromConfig(
+            // SvelteKit 3 puts its options at the top level
+            'files' in result.config ? result.config : result.config.kit
+        ),
+        customRenderer: (result.config.compilerOptions as any)?.experimental?.customRenderer
+    };
+}
+
+/**
+ * Resolves the default custom renderer module of a component from the `experimental.customRenderer` compiler option.
+ */
+function resolveCustomRenderer(customRenderer: unknown, filename: string): string | undefined {
+    if (typeof customRenderer === 'string') {
+        return customRenderer;
+    }
+    if (typeof customRenderer === 'function') {
+        try {
+            const result = customRenderer({ filename });
+            return typeof result === 'string' ? result : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+    return undefined;
 }
 
 /**
@@ -163,7 +195,10 @@ export async function emitSvelteFiles(
     const manifest = incremental
         ? loadManifest(manifestPath, workspacePath)
         : { version: MANIFEST_VERSION, entries: {} as Record<string, ManifestEntry> };
-    const kitFilesSettings = await loadKitFilesSettings(workspacePath, config);
+    const { kitFilesSettings, customRenderer } = await loadSvelteConfigSettings(
+        workspacePath,
+        config
+    );
     const isJsOrTsFile = (filePath: string) => filePath.endsWith('.ts') || filePath.endsWith('.js');
     const allRelevantFiles = await findFiles(
         workspacePath,
@@ -249,7 +284,8 @@ export async function emitSvelteFiles(
                 rewriteExternalImports: {
                     workspacePath,
                     generatedPath: outPath
-                }
+                },
+                customRenderer: resolveCustomRenderer(customRenderer, sourcePath)
             });
 
             fs.writeFileSync(outPath, tsx.code, 'utf-8');
@@ -1303,6 +1339,9 @@ function resolveSvelte2tsxShims(): string[] {
     const shimNames = [isSvelte3 ? 'svelte-shims.d.ts' : 'svelte-shims-v4.d.ts'];
     if (!svelteHtml) {
         shimNames.push(isSvelte3 ? 'svelte-jsx.d.ts' : 'svelte-jsx-v4.d.ts');
+    }
+    if (!isSvelte3) {
+        shimNames.push('svelte-custom-renderer.d.ts');
     }
     // 'svelte-native-jsx.d.ts' // TODO read tsconfig/svelte.config.js to see if it's enabled
     const resolved: string[] = [];

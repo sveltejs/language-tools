@@ -20,7 +20,11 @@ export function get_global_types(
     if (isSvelte3) {
         svelteTsxFiles = ['./svelte-shims.d.ts', './svelte-jsx.d.ts', './svelte-native-jsx.d.ts'];
     } else {
-        svelteTsxFiles = ['./svelte-shims-v4.d.ts', './svelte-native-jsx.d.ts'];
+        svelteTsxFiles = [
+            './svelte-shims-v4.d.ts',
+            './svelte-native-jsx.d.ts',
+            './svelte-custom-renderer.d.ts'
+        ];
         if (!svelteHtmlPath) {
             svelteTsxFiles.push('./svelte-jsx-v4.d.ts');
         }

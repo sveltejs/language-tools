@@ -145,6 +145,18 @@ export interface Svelte2TsxOptions {
      * Changes the output slightly. Not applicable to `mode: 'dts'`.
      */
     generateSpanMapping?: boolean;
+
+    /**
+     * The default custom renderer module of this component, resolved from the
+     * `experimental.customRenderer` compiler option (if it's a function, call it with the filename first).
+     * A `<svelte:options customRenderer="...">` inside the component takes precedence.
+     *
+     * Elements of components that use a custom renderer are typed through the renderer
+     * (`createRenderer<{ ...; elements: ... }>()`), and the `SvelteCustomRendererElements` and
+     * `SvelteCustomRendererNodes` interfaces of `svelte/elements`, for which `svelte-custom-renderer.d.ts`
+     * needs to be part of the program.
+     */
+    customRenderer?: string | null;
 }
 
 /**

@@ -1,0 +1,21 @@
+[
+    {
+        "range": { "start": { "line": 14, "character": 6 }, "end": { "line": 14, "character": 7 } },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"x\"' does not exist in type '{ content?: string | undefined; bold?: boolean | undefined; } & RendererAttachments<ThreeObject>'.",
+        "code": 2353,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 15, "character": 6 },
+            "end": { "line": 15, "character": 14 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Type 'string' is not assignable to type '[number, number, number]'.",
+        "code": 2322,
+        "tags": []
+    }
+]

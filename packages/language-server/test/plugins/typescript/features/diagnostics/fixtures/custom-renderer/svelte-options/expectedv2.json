@@ -1,0 +1,68 @@
+[
+    {
+        "range": {
+            "start": { "line": 33, "character": 6 },
+            "end": { "line": 33, "character": 14 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Type 'string' is not assignable to type '[number, number, number]'.",
+        "code": 2322,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 33, "character": 34 },
+            "end": { "line": 33, "character": 39 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Property 'other' is missing in type 'Mesh' but required in type 'Other'.",
+        "code": 2741,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 34, "character": 6 },
+            "end": { "line": 34, "character": 10 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"bold\"' does not exist in type '{ content?: string | undefined; } & RendererAttachments<ThreeObject>'.",
+        "code": 2353,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 34, "character": 22 },
+            "end": { "line": 34, "character": 26 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Property 'geometry' is missing in type 'ThreeObject' but required in type 'Mesh'.",
+        "code": 2741,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 35, "character": 5 },
+            "end": { "line": 35, "character": 10 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Type 'number' is not assignable to type 'ClassValue | null | undefined'.",
+        "code": 2322,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 36, "character": 20 },
+            "end": { "line": 36, "character": 20 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Argument of type 'ThreeObject' is not assignable to parameter of type 'Other'.\n  Property 'other' is missing in type 'ThreeObject' but required in type 'Other'.",
+        "code": 2345,
+        "tags": []
+    }
+]

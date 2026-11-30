@@ -375,6 +375,14 @@ export class ConfigLoader {
         return this.getConfig(file);
     }
 
+    private cacheConfigPath(file: string, configPath: string, config: SvelteConfig) {
+        // A fallback is only a placeholder: a config closer to the file might still be loading
+        // (or be added later), so don't stick to the fallback
+        if (!config.isFallbackConfig) {
+            this.filePathToConfigPath.set(file, configPath);
+        }
+    }
+
     private tryGetConfigForDirectory(file: string, fromDirectory: string) {
         if (this.explicitConfigScope && this.isInExplicitConfigScope(file)) {
             const config = this.configFiles.get(this.explicitConfigScope.configPath);
@@ -388,7 +396,7 @@ export class ConfigLoader {
             const configPath = this.path.join(fromDirectory, `vite.config.${ending}`);
             const config = this.configFiles.get(configPath);
             if (config) {
-                this.filePathToConfigPath.set(file, configPath);
+                this.cacheConfigPath(file, configPath, config);
                 return config;
             }
         }
@@ -396,7 +404,7 @@ export class ConfigLoader {
             const configPath = this.path.join(fromDirectory, `svelte.config.${ending}`);
             const config = this.configFiles.get(configPath);
             if (config) {
-                this.filePathToConfigPath.set(file, configPath);
+                this.cacheConfigPath(file, configPath, config);
                 return config;
             }
         }
