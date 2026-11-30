@@ -45,6 +45,7 @@ import { isInsideMoustacheTag, toRange } from '../../lib/documents/utils';
 import { isNotNullOrUndefined, possiblyComponent } from '../../utils';
 import { importPrettier } from '../../importPackage';
 import path from 'path';
+import fs from 'fs';
 import { Logger } from '../../logger';
 import { indentBasedFoldingRangeForTag } from '../../lib/foldingRange/indentFolding';
 import { wordHighlightForTag } from '../../lib/documentHighlight/wordHighlight';
@@ -197,10 +198,12 @@ export class HTMLPlugin
             filePath &&
             items.some((item) => item.label.startsWith('on:') || item.label.startsWith('bind:'))
                 ? this.configManager.getMergedPrettierConfig(
-                      await importPrettier(filePath).resolveConfig(
-                          filePath,
-                          this.configManager.getPrettierConfigLoadingOptions()
-                      )
+                      this.configManager.getIsTrusted()
+                          ? await importPrettier(filePath).resolveConfig(
+                                filePath,
+                                this.configManager.getPrettierConfigLoadingOptions()
+                            )
+                          : null
                   )
                 : null;
 
@@ -465,13 +468,20 @@ export class HTMLPlugin
     }
 
     private getCustomDataProviders() {
+        // The client sends merged settings, so user and workspace paths cannot be distinguished.
+        // Do not let an untrusted workspace read arbitrary files, even when they contain JSON.
+        if (!this.configManager.getIsTrusted()) {
+            return [svelteHtmlDataProvider];
+        }
+
         const providers =
             this.configManager
                 .getHTMLConfig()
                 ?.customData?.map((customDataPath) => {
                     try {
                         const jsonPath = path.resolve(customDataPath);
-                        return newHTMLDataProvider(customDataPath, require(jsonPath));
+                        const customData = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+                        return newHTMLDataProvider(customDataPath, customData);
                     } catch (error) {
                         Logger.error(error);
                     }
