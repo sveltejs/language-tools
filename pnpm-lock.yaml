@@ -224,9 +224,6 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@7.1.0-beta
         version: typescript@7.1.0-beta
-      svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
       svelte-language-server:
         specifier: workspace:*
         version: link:../language-server
