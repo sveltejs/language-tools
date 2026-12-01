@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Minimal `vscode` for TsContentMapperService: settings, events, the TS7 extension
 const state = vi.hoisted(() => ({
+    isTrusted: true,
     useTsgo: true as boolean | undefined,
     configListeners: [] as Array<(e: any) => void>,
     warnings: [] as string[],
@@ -31,6 +32,9 @@ vi.mock('vscode', () => {
             }
         },
         workspace: {
+            get isTrusted() {
+                return state.isTrusted;
+            },
             onDidChangeConfiguration(listener: (e: any) => void) {
                 state.configListeners.push(listener);
                 return { dispose() {} };
@@ -96,6 +100,7 @@ function setUseTsgo(value: boolean) {
 
 describe('tsgo: TsContentMapperService', () => {
     beforeEach(() => {
+        state.isTrusted = true;
         state.useTsgo = true;
         state.configListeners = [];
         state.warnings = [];
@@ -199,5 +204,15 @@ describe('tsgo: TsContentMapperService', () => {
         const service = new TsContentMapperService({ id: 'svelte.svelte-vscode' } as any);
         expect(await service.tryStart()).toEqual({ enable: false });
         expect(state.warnings.join('\n')).toContain('1.0.1');
+    });
+
+    it('stays off in an untrusted workspace without activating the TS7 extension', async () => {
+        const api = createTsApi();
+        api.initialize(sdk('7.1.0-dev.20261125.1', async () => 'pipe'));
+        const activate = vi.spyOn(state.tsExtension, 'activate');
+        state.isTrusted = false;
+        const service = new TsContentMapperService({ id: 'svelte.svelte-vscode' } as any);
+        expect(await service.tryStart()).toEqual({ enable: false });
+        expect(activate).not.toHaveBeenCalled();
     });
 });
