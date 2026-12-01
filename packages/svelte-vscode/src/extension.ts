@@ -1,4 +1,4 @@
-import * as path from 'path';
+import { getLanguageServerLaunchConfig } from './languageServerOptions';
 import {
     commands,
     Disposable,
@@ -185,42 +185,22 @@ export function activateSvelteLanguageServer(
     const { workspaceFolders } = workspace;
     const rootPath = Array.isArray(workspaceFolders) ? workspaceFolders[0].uri.fsPath : undefined;
 
-    const tempLsPath = runtimeConfig.get<string>('ls-path');
-    // Returns undefined if path is empty string
-    // Return absolute path if not already
-    const lsPath =
-        tempLsPath && tempLsPath.trim() !== ''
-            ? path.isAbsolute(tempLsPath)
-                ? tempLsPath
-                : path.join(rootPath as string, tempLsPath)
-            : undefined;
-
+    const { lsPath, serverRuntime, runExecArgv, debugArgs, port } = getLanguageServerLaunchConfig(
+        {
+            'ls-path': runtimeConfig.get<string>('ls-path'),
+            runtime: runtimeConfig.get<string>('runtime'),
+            'runtime-args': runtimeConfig.get<string[]>('runtime-args'),
+            port: runtimeConfig.get<number>('port')
+        },
+        workspace.isTrusted,
+        rootPath,
+        add_experimental_strip_types_flag
+    );
     const serverModule = require.resolve(lsPath || 'svelte-language-server/bin/server.js');
     console.log('Loading server from ', serverModule);
-
-    const serverRuntime = runtimeConfig.get<string>('runtime');
-
-    const runExecArgv: string[] = [];
-    if (!serverRuntime && add_experimental_strip_types_flag) {
-        runExecArgv.push('--experimental-strip-types');
-    }
-
-    const runtimeArgs = runtimeConfig.get<string[]>('runtime-args');
-    if (runtimeArgs !== undefined) {
-        runExecArgv.push(...runtimeArgs);
-    }
-
-    const debugArgs = ['--nolazy'];
-
-    const port = runtimeConfig.get<number>('port') ?? -1;
-    if (port < 0) {
-        debugArgs.push('--inspect=6009');
-    } else {
+    if (port >= 0) {
         console.log('setting port to', port);
-        runExecArgv.push(`--inspect=${port}`);
     }
-
-    debugArgs.push(...runExecArgv);
 
     const serverOptions: ServerOptions = {
         run: {

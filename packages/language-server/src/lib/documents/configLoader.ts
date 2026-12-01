@@ -70,6 +70,7 @@ export class ConfigLoader {
     private configFilesAsync = new FileMap<Promise<SvelteConfig>>();
     private filePathToConfigPath = new FileMap<string>();
     private disabled = false;
+    private disabledConfig?: SvelteConfig;
     private loadSvelteConfigTs: boolean;
     private explicitConfigScope?: ExplicitConfigScope;
 
@@ -91,6 +92,22 @@ export class ConfigLoader {
      */
     setDisabled(disabled: boolean): void {
         this.disabled = disabled;
+    }
+
+    /**
+     * Config loading is disabled: don't search for config files, use the fallback right away.
+     * Workspace packages are not resolved in that case either (see `importPackage.ts`),
+     * so this is the built-in TypeScript-only preprocessor.
+     */
+    private getDisabledConfig(): SvelteConfig {
+        return (this.disabledConfig ??= {
+            ...this.useFallbackPreprocessor('', false, 'none'),
+            compilerOptions: {
+                ...DEFAULT_OPTIONS,
+                ...NO_GENERATE
+            },
+            loadConfigError: new Error('Config loading is disabled')
+        });
     }
 
     /**
@@ -118,6 +135,10 @@ export class ConfigLoader {
      * @param directory Directory where to load the configs from
      */
     async loadConfigs(directory: string): Promise<void> {
+        if (this.disabled) {
+            return;
+        }
+
         // TODO at some point we gotta find a good way to not do this anymore. Nowadays most if not all projects have one svelte.config/vite.config file at the root of the project,
         // no need to traverse each time when there's a tsconfig.json. Something like "if Svelte 5 && tsconfig.json found then don't?"
         const targetRegex = this.loadSvelteConfigTs ? configRegex : configRegexWithoutTs;
@@ -339,6 +360,10 @@ export class ConfigLoader {
      * @param file
      */
     getConfig(file: string): SvelteConfig | undefined {
+        if (this.disabled) {
+            return this.getDisabledConfig();
+        }
+
         const cached = this.filePathToConfigPath.get(file);
         if (cached) {
             return this.configFiles.get(cached);
@@ -360,6 +385,10 @@ export class ConfigLoader {
      * Like `getConfig`, but will search for a config above if no config found.
      */
     async awaitConfig(file: string): Promise<SvelteConfig | undefined> {
+        if (this.disabled) {
+            return this.getDisabledConfig();
+        }
+
         const config = this.getConfig(file);
         if (config) {
             return config;
