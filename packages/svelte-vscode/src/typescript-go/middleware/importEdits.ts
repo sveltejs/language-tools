@@ -47,11 +47,6 @@ export function fixImportTextEdits(
 ): TextEdit[] {
     const text = document.getText();
     const scripts = findBlocks(text).filter((block) => block.tag === 'script');
-    const scriptOf = (edit: TextEdit) => {
-        const start = document.offsetAt(edit.range.start);
-        const end = document.offsetAt(edit.range.end);
-        return scripts.find((s) => s.contentStart <= start && end <= s.contentEnd);
-    };
     let changed = false;
     const misplaced: TextEdit[] = [];
     const kept: TextEdit[] = [];
@@ -60,7 +55,9 @@ export function fixImportTextEdits(
             kept.push(edit);
             continue;
         }
-        const script = scriptOf(edit);
+        const start = document.offsetAt(edit.range.start);
+        const end = document.offsetAt(edit.range.end);
+        const script = scripts.find((s) => s.contentStart <= start && end <= s.contentEnd);
         if (!script) {
             misplaced.push(edit);
             changed = true;
@@ -68,7 +65,9 @@ export function fixImportTextEdits(
         }
         const reindented = reindentImports(
             edit.newText,
-            getScriptIndent(text.slice(script.contentStart, script.contentEnd))
+            getScriptIndent(text.slice(script.contentStart, script.contentEnd)),
+            text.slice(text.lastIndexOf('\n', start - 1) + 1, start),
+            end < text.length && text[end] !== '\n' && text[end] !== '\r'
         );
         if (reindented !== edit.newText) {
             changed = true;
@@ -107,9 +106,34 @@ function getScriptIndent(content: string): string {
     return firstLine ? firstLine[1] : '\t';
 }
 
-/** Gives every line of `newText` that starts an import statement the script's indentation */
-function reindentImports(newText: string, indent: string): string {
-    return newText.replace(/^[ \t]*(?=import\s)/gm, indent);
+/**
+ * Gives every line of `newText` that starts an import statement the script's indentation.
+ * The first line of `newText` only starts a line of the document if `linePrefix`, the text of the
+ * line before the edit, is empty:
+ * - if it's whitespace, the edit is inserted after the indentation of the line (e.g. right before an
+ *   existing import). That's the indentation of the first line then, and if the line continues after
+ *   the edit (`restOfLine`), it's repeated after a trailing line break of `newText`, so the rest of
+ *   the line keeps it.
+ * - otherwise the first line continues the text before it (e.g. `<script>`) and isn't indented.
+ */
+function reindentImports(
+    newText: string,
+    indent: string,
+    linePrefix: string,
+    restOfLine: boolean
+): string {
+    const reindent = (lines: string) => lines.replace(/^[ \t]*(?=import\s)/gm, indent);
+    if (!linePrefix) {
+        return reindent(newText);
+    }
+    const lineBreak = newText.search(/\r?\n/);
+    const firstLine = lineBreak === -1 ? newText : newText.slice(0, lineBreak);
+    const following = reindent(newText.slice(firstLine.length));
+    if (!/^[ \t]+$/.test(linePrefix)) {
+        return firstLine + following;
+    }
+    const reindented = firstLine.replace(/^[ \t]+/, '') + following;
+    return restOfLine && reindented.endsWith('\n') ? reindented + linePrefix : reindented;
 }
 
 function insertIntoScript(
