@@ -6,21 +6,31 @@ export interface Mesh extends ThreeObject {
     geometry: string;
 }
 
-export interface ThreeElements {
-    mesh: { attributes: { position?: [number, number, number]; onclick?: () => void }; node: Mesh };
-    // overrides the SVG <text> typings
-    text: { attributes: { content?: string } };
+export interface Group extends ThreeObject {
+    children: ThreeObject[];
 }
 
-// What `createRenderer<{ ...; elements: ThreeElements }>()` of `svelte/renderer` returns (`svelte/renderer`
-// doesn't exist in the Svelte version of the tests)
+export interface Light extends ThreeObject {
+    intensity: number;
+}
+
+export interface ThreeTags {
+    mesh: { attributes: { position?: [number, number, number]; onclick?: () => void }; node: Mesh };
+    // no `node`: uses the renderer's element type. Also replaces the SVG typings of <text>
+    text: { attributes: { content?: string } };
+    // no `attributes`: accepts none (attachments are always accepted)
+    light: { node: Light };
+}
+
+// What `createRenderer<{ ...; tags: ThreeTags }>()` of `svelte/renderer` returns: `tags` is
+// required when the renderer has tag typings (`svelte/renderer` doesn't exist in the Svelte version of the tests)
 declare const renderer: {
     readonly '~nodes'?: {
         fragment: object;
         element: ThreeObject;
         text: object;
         comment: object;
-        elements: ThreeElements;
+        tags: ThreeTags;
     };
     createElement(name: string): ThreeObject;
 };

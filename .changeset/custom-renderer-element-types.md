@@ -5,4 +5,4 @@
 '@sveltejs/ts-content-mapper': minor
 ---
 
-feat: type the elements of custom renderer components through the typings of the renderer
+feat: type the tags of custom renderer components through the typings of the renderer

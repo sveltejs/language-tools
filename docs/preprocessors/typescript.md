@@ -195,21 +195,21 @@ export function myAction(node: HTMLElement, parameter: Parameter): ActionReturn<
 }
 ```
 
-### How do I type the elements of a component that uses a custom renderer?
+### How do I type the tags of a component that uses a custom renderer?
 
-Components that use a [custom renderer](https://svelte.dev/docs/svelte/custom-renderers), either through `<svelte:options customRenderer="...">` or the `experimental.customRenderer` compiler option in your config, get their element typings from the renderer itself. Renderer authors declare them in the `elements` key of the type argument of `createRenderer` (see [typing elements](https://svelte.dev/docs/svelte/custom-renderers#Typing-elements)):
+Components that use a [custom renderer](https://svelte.dev/docs/svelte/custom-renderers), either through `<svelte:options customRenderer="...">` or the `experimental.customRenderer` compiler option in your config, get the typings of their tags (elements) from the renderer itself. Renderer authors declare them in the `tags` key of the type argument of `createRenderer` (see [typing tags](https://svelte.dev/docs/svelte/custom-renderers#Typing-tags)):
 
 ```ts
-import { createRenderer, type RendererAttributes } from 'svelte/renderer';
+import { createRenderer } from 'svelte/renderer';
 
-export interface ThreeElements {
+export interface ThreeTags {
     mesh: {
-        attributes: RendererAttributes<Mesh> & { position?: [number, number, number] };
+        attributes: { position?: [number, number, number] };
         // the node used for `bind:this`, `{@attach ...}` and `use:`
         node: Mesh;
     };
     // replaces the built-in SVG typings for `<text>` inside components that use this renderer
-    text: { attributes: RendererAttributes<SceneObject> & { content?: string } };
+    text: { attributes: { content?: string } };
 }
 
 export default createRenderer<{
@@ -217,27 +217,27 @@ export default createRenderer<{
     element: SceneObject;
     text: SceneText;
     comment: SceneMarker;
-    elements: ThreeElements;
+    tags: ThreeTags;
 }>({
     // ...
 });
 ```
 
--   Elements declared by the renderer completely replace the built-in DOM typings of elements with the same name, so `<text>` above is no longer checked against the SVG attributes.
--   Elements that the renderer doesn't declare fall back to the regular typings, which includes your `SvelteHTMLElements` augmentations. To stop that fallback altogether, add a string index signature such as `[name: string]: { attributes: any }`.
--   Elements without a `node` use the renderer's `element` type. Attachments receive that node as well, including on elements that fall back to the DOM typings.
+-   Tags declared by the renderer completely replace the built-in DOM typings of elements with the same name, so `<text>` above is no longer checked against the SVG attributes.
+-   Only the listed attributes are accepted, including `class` and `style`. A tag without `attributes` accepts none.
+-   Attachments are always accepted, and receive the tag's `node`. Tags without a `node` use the renderer's `element` type.
+-   Tags that the renderer doesn't declare fall back to the regular typings, which includes your `SvelteHTMLElements` augmentations. To stop that fallback altogether, add a string index signature such as `[name: string]: { attributes: any }`.
 -   It doesn't matter how a component refers to the renderer (package name, alias or relative path), the typings come from the module it resolves to.
 
-To add elements to a renderer, augment its exported interface:
+To add tags to a renderer, augment its exported interface:
 
 ```ts
 // additional-svelte-typings.d.ts
-import type { RendererAttributes } from 'svelte/renderer';
 import type { Group } from 'three-renderer';
 
 declare module 'three-renderer' {
-    interface ThreeElements {
-        group: { attributes: RendererAttributes<Group> & { visible?: boolean }; node: Group };
+    interface ThreeTags {
+        group: { attributes: { visible?: boolean }; node: Group };
     }
 }
 

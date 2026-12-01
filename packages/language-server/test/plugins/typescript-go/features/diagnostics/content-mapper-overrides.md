@@ -11,6 +11,7 @@
 
 ## Not handled yet
 
+-   `fixtures/custom-renderer/config`: an `{@attach ...}` that doesn't fit the element is reported over the attributes, starting one character after TS6's range.
 -   `fixtures/$$props-usage`, `fixtures/invalid-import`: TS7 resolves imports of missing `.svelte` files through Svelte's ambient `declare module '*.svelte'`, which the TS6 language server blanks out. No 2307, so an `@ts-expect-error` above such an import is unused.
 -   `fixtures/import-precedence`: TS7 resolves `./x.svelte` to the mapped `x.svelte` before `x.svelte.d.ts` / `x.d.svelte.ts`.
 -   `fixtures/sveltekit-autotypings`, `fixtures/sveltekit-autotypings-arrow`: a content mapper can't rewrite SvelteKit's `.ts` route files, so `data` is `any`.

@@ -2,18 +2,18 @@
 // This file is deliberately a module (see `export {}` at the bottom) so that it augments `svelte/elements`
 // instead of overriding it. It's loaded alongside the other svelte2tsx shims.
 //
-// The element typings come from the renderer itself: the type-only `'~nodes'` property of the `Renderer` type
-// of `svelte/renderer` carries the record passed to `createRenderer<{ ...; elements: ... }>()`.
+// The tag typings come from the renderer itself: the type-only `'~nodes'` property of the `Renderer` type
+// of `svelte/renderer` carries the record passed to `createRenderer<{ ...; tags: ... }>()`.
 // It is read structurally, without importing `svelte/renderer`, so that this file works with every Svelte version.
 
 import type { SvelteCustomRendererElements, SvelteCustomRendererNodes } from 'svelte/elements';
 
 declare module 'svelte/elements' {
     /**
-     * Overrides the element typings of a custom renderer, keyed by the renderer module exactly as it's
-     * written in `<svelte:options customRenderer="...">` or in the `experimental.customRenderer` compiler option.
+     * Tag typings of a custom renderer, keyed by the renderer module exactly as it's written in
+     * `<svelte:options customRenderer="...">` or in the `experimental.customRenderer` compiler option.
      *
-     * Renderers usually ship their element typings through `createRenderer<{ ...; elements: ... }>()`,
+     * Renderers usually ship their tag typings through `createRenderer<{ ...; tags: ... }>()`,
      * so this is only needed for renderers without typings, or to change the typings of a renderer locally:
      *
      * ```ts
@@ -28,14 +28,15 @@ declare module 'svelte/elements' {
      * export {};
      * ```
      *
-     * Elements declared here take precedence over the elements of the renderer, which take precedence
+     * Tags declared here take precedence over the tags of the renderer, which take precedence
      * over the built-in DOM typings (including your `SvelteHTMLElements` augmentations).
+     * Attachments are always accepted, whatever the source of the typings.
      */
     export interface SvelteCustomRendererElements {}
 
     /**
-     * Overrides the node typings of the elements of a custom renderer, keyed like `SvelteCustomRendererElements`.
-     * They are used for `bind:this`, attachments and actions.
+     * Node typings of the tags of a custom renderer, keyed like `SvelteCustomRendererElements`.
+     * They are used for `bind:this`, attachments and actions, and take precedence over the nodes of the renderer.
      *
      * ```ts
      * declare module 'svelte/elements' {
@@ -53,47 +54,46 @@ declare module 'svelte/elements' {
 }
 
 /**
- * The node types of the renderer (the default export of the renderer module), as carried by the
- * type-only `'~nodes'` property of `Renderer` from `svelte/renderer`, or `unknown`.
- * Mirrors `RendererElementsOf` of `svelte/renderer` structurally, which can't be imported here.
+ * The tag typings of the renderer (the default export of the renderer module), as carried by the
+ * type-only `'~nodes'` property of `Renderer` from `svelte/renderer`, or `undefined` if it has none.
+ * The same reading as `RendererTagsOf` of `svelte/renderer`, which can't be imported here.
  * @internal do not use
  */
-type __sveltets_2_RendererNodesOf<Module> = 0 extends 1 & Module
-    ? unknown // the module could not be resolved
-    : Module extends { default: infer Renderer }
-      ? Renderer extends { readonly '~nodes'?: infer Nodes }
-          ? 0 extends 1 & Nodes
-              ? unknown // `Renderer<any>`
-              : Nodes
-          : unknown
-      : unknown;
+type __sveltets_2_RendererTags<Module> = Module extends { default: infer R }
+    ? R extends { readonly '~nodes'?: infer N }
+        ? N extends { tags?: infer T }
+            ? unknown extends T
+                ? undefined // no `tags` key (or `any`)
+                : [Exclude<T, undefined>] extends [never]
+                  ? undefined // `tags?: undefined`
+                  : Exclude<T, undefined>
+            : undefined
+        : undefined
+    : undefined;
 
 /**
- * The `elements` of the renderer's node types, or `{}`
- * (`createRenderer` sets `elements: undefined` for renderers without element typings)
+ * The tag typings of the renderer, or `{}` if it has none
  * @internal do not use
  */
-type __sveltets_2_RendererElementMap<Nodes> = Nodes extends { elements: infer Elements extends object }
-    ? Elements
-    : {};
+type __sveltets_2_RendererTagMap<Module> =
+    __sveltets_2_RendererTags<Module> extends infer Tags extends object ? Tags : {};
 
 /**
- * The type of the elements that aren't declared with a specific node:
- * the `element` of the renderer's node types, else the return type of `createElement`
+ * The node of the tags that don't declare one: the renderer's element type,
+ * i.e. the return type of `createElement` (`N['element']` for a `Renderer<N>`)
  * @internal do not use
  */
 type __sveltets_2_RendererDefaultNode<Module> = 0 extends 1 & Module
-    ? any
-    : __sveltets_2_RendererNodesOf<Module> extends { element: infer Node }
+    ? any // the module could not be resolved
+    : Module extends { default: { createElement(...args: any[]): infer Node } }
       ? Node
-      : Module extends { default: { createElement(...args: any[]): infer Node } }
-        ? Node
-        : any;
+      : any;
 
 /**
+ * The `attributes` of a tag entry, or `{}` if it doesn't declare any
  * @internal do not use
  */
-type __sveltets_2_RendererEntryAttributes<Entry> = Entry extends { attributes: infer Attributes }
+type __sveltets_2_RendererTagAttributes<Entry> = Entry extends { attributes: infer Attributes }
     ? Attributes
     : Entry extends { attributes?: infer Attributes }
       ? 'attributes' extends keyof Entry
@@ -102,9 +102,10 @@ type __sveltets_2_RendererEntryAttributes<Entry> = Entry extends { attributes: i
       : {};
 
 /**
+ * The `node` of a tag entry, or the renderer's element type if it doesn't declare one
  * @internal do not use
  */
-type __sveltets_2_RendererEntryNode<Entry, DefaultNode> = Entry extends { node: infer Node }
+type __sveltets_2_RendererTagNode<Entry, DefaultNode> = Entry extends { node: infer Node }
     ? Node
     : Entry extends { node?: infer Node }
       ? 'node' extends keyof Entry
@@ -113,17 +114,18 @@ type __sveltets_2_RendererEntryNode<Entry, DefaultNode> = Entry extends { node: 
       : DefaultNode;
 
 /**
+ * The node of a tag: `SvelteCustomRendererNodes`, else the tag's `node`, else the renderer's element type
  * @internal do not use
  */
-type __sveltets_2_CustomRendererElementNode<
+type __sveltets_2_CustomRendererTagNode<
     OverrideNodes,
-    Elements,
+    Tags,
     Key extends string,
     DefaultNode
 > = Key extends keyof OverrideNodes
     ? OverrideNodes[Key]
-    : Key extends keyof Elements
-      ? __sveltets_2_RendererEntryNode<Elements[Key], DefaultNode>
+    : Key extends keyof Tags
+      ? __sveltets_2_RendererTagNode<Tags[Key], DefaultNode>
       : DefaultNode;
 
 /**
@@ -133,8 +135,8 @@ type __sveltets_2_CustomRendererElementNode<
 type WithoutDomAttachments<T> = { [K in keyof T as K extends symbol ? never : K]: T[K] };
 
 /**
- * `{@attach ...}` is transformed to `[Symbol("@attach")]: ...`. Attachments are allowed on every element,
- * whether or not its attributes include `RendererAttributes` of `svelte/renderer`.
+ * `{@attach ...}` is transformed to `[Symbol("@attach")]: ...`. Attachments are accepted on every tag,
+ * so this is added to the attributes of every tag, whatever the source of its typings.
  * Not `Attachment` of `svelte/attachments`, which only accepts `EventTarget`s in older Svelte versions.
  * @internal do not use
  */
@@ -143,26 +145,18 @@ type RendererAttachments<Node> = {
 };
 
 /**
- * Adds the attachments to attributes that don't type them already (e.g. through `RendererAttributes`
- * of `svelte/renderer`): two symbol index signatures would break the contextual typing of `{@attach (node) => ...}`
- * @internal do not use
- */
-type __sveltets_2_WithRendererAttachments<Attributes, Node> = symbol extends keyof Attributes
-    ? Attributes
-    : Attributes & RendererAttachments<Node>;
-
-/**
- * Elements declared in `SvelteCustomRendererElements`, else the elements of the renderer, else the DOM typings
+ * The attributes of a tag, without attachments: `SvelteCustomRendererElements`, else the tags of the renderer,
+ * else the DOM typings
  * @internal do not use
  */
 type __sveltets_2_CustomRendererAttributes<
     Overrides,
-    Elements,
+    Tags,
     Key extends string
 > = Key extends keyof Overrides
     ? Overrides[Key]
-    : Key extends keyof Elements
-      ? __sveltets_2_RendererEntryAttributes<Elements[Key]>
+    : Key extends keyof Tags
+      ? __sveltets_2_RendererTagAttributes<Tags[Key]>
       : string extends Key
         ? { [name: string]: any }
         : Key extends keyof svelteHTML.IntrinsicElements
@@ -174,22 +168,28 @@ type __sveltets_2_CustomRendererAttributes<
  * Implements the same functions as the `svelteHTML` namespace, see `typingsNamespace` in svelte2tsx
  * @internal do not use
  */
-interface __sveltets_2_CustomRendererTypings<Overrides, OverrideNodes, Elements, DefaultNode> {
+interface __sveltets_2_CustomRendererTypings<Overrides, OverrideNodes, Tags, DefaultNode> {
     createElement<Key extends string>(
         // "undefined | null" because of <svelte:element>
         element: Key | undefined | null,
-        attrs: __sveltets_2_WithRendererAttachments<__sveltets_2_CustomRendererAttributes<Overrides, Elements, Key>, __sveltets_2_CustomRendererElementNode<OverrideNodes, Elements, Key, DefaultNode>>
-    ): __sveltets_2_CustomRendererElementNode<OverrideNodes, Elements, Key, DefaultNode>;
+        attrs: __sveltets_2_CustomRendererAttributes<Overrides, Tags, Key> &
+            RendererAttachments<
+                __sveltets_2_CustomRendererTagNode<OverrideNodes, Tags, Key, DefaultNode>
+            >
+    ): __sveltets_2_CustomRendererTagNode<OverrideNodes, Tags, Key, DefaultNode>;
     createElement<Key extends string, T>(
         // "undefined | null" because of <svelte:element>
         element: Key | undefined | null,
         attrsEnhancers: T,
-        attrs: __sveltets_2_WithRendererAttachments<__sveltets_2_CustomRendererAttributes<Overrides, Elements, Key>, __sveltets_2_CustomRendererElementNode<OverrideNodes, Elements, Key, DefaultNode>> &
+        attrs: __sveltets_2_CustomRendererAttributes<Overrides, Tags, Key> &
+            RendererAttachments<
+                __sveltets_2_CustomRendererTagNode<OverrideNodes, Tags, Key, DefaultNode>
+            > &
             T
-    ): __sveltets_2_CustomRendererElementNode<OverrideNodes, Elements, Key, DefaultNode>;
+    ): __sveltets_2_CustomRendererTagNode<OverrideNodes, Tags, Key, DefaultNode>;
     mapElementTag<Key extends string>(
         tag: Key
-    ): __sveltets_2_CustomRendererElementNode<OverrideNodes, Elements, Key, DefaultNode>;
+    ): __sveltets_2_CustomRendererTagNode<OverrideNodes, Tags, Key, DefaultNode>;
 }
 
 declare global {
@@ -204,7 +204,7 @@ declare global {
             ? SvelteCustomRendererElements[Renderer]
             : {},
         Renderer extends keyof SvelteCustomRendererNodes ? SvelteCustomRendererNodes[Renderer] : {},
-        __sveltets_2_RendererElementMap<__sveltets_2_RendererNodesOf<Module>>,
+        __sveltets_2_RendererTagMap<Module>,
         __sveltets_2_RendererDefaultNode<Module>
     >;
 }

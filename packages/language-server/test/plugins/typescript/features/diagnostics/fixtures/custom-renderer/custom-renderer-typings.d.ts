@@ -1,9 +1,9 @@
-// Overrides the typings of the renderer, for the components that use it as `../three-renderer` only
-declare module 'svelte/elements' {
-    export interface SvelteCustomRendererElements {
-        '../three-renderer': {
-            text: { content?: string; bold?: boolean };
-        };
+// Users add tags to a renderer by merging into its exported interface
+import type { Group } from './three-renderer';
+
+declare module './three-renderer' {
+    interface ThreeTags {
+        group: { attributes: { visible?: boolean }; node: Group };
     }
 }
 

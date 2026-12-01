@@ -1,8 +1,8 @@
 [
     {
         "range": {
-            "start": { "line": 33, "character": 6 },
-            "end": { "line": 33, "character": 14 }
+            "start": { "line": 36, "character": 6 },
+            "end": { "line": 36, "character": 14 }
         },
         "severity": 1,
         "source": "ts",
@@ -12,8 +12,8 @@
     },
     {
         "range": {
-            "start": { "line": 33, "character": 34 },
-            "end": { "line": 33, "character": 39 }
+            "start": { "line": 36, "character": 34 },
+            "end": { "line": 36, "character": 39 }
         },
         "severity": 1,
         "source": "ts",
@@ -23,8 +23,8 @@
     },
     {
         "range": {
-            "start": { "line": 34, "character": 6 },
-            "end": { "line": 34, "character": 10 }
+            "start": { "line": 37, "character": 6 },
+            "end": { "line": 37, "character": 10 }
         },
         "severity": 1,
         "source": "ts",
@@ -34,8 +34,8 @@
     },
     {
         "range": {
-            "start": { "line": 34, "character": 22 },
-            "end": { "line": 34, "character": 26 }
+            "start": { "line": 37, "character": 22 },
+            "end": { "line": 37, "character": 26 }
         },
         "severity": 1,
         "source": "ts",
@@ -45,8 +45,19 @@
     },
     {
         "range": {
-            "start": { "line": 35, "character": 5 },
-            "end": { "line": 35, "character": 10 }
+            "start": { "line": 38, "character": 7 },
+            "end": { "line": 38, "character": 14 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Type 'string' is not assignable to type 'boolean | undefined'.",
+        "code": 2322,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 39, "character": 5 },
+            "end": { "line": 39, "character": 10 }
         },
         "severity": 1,
         "source": "ts",
@@ -56,8 +67,8 @@
     },
     {
         "range": {
-            "start": { "line": 36, "character": 20 },
-            "end": { "line": 36, "character": 20 }
+            "start": { "line": 40, "character": 20 },
+            "end": { "line": 40, "character": 20 }
         },
         "severity": 1,
         "source": "ts",
