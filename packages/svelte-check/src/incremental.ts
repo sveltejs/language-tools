@@ -596,6 +596,8 @@ function getTsGoBinPath(tsconfigPath: string): string | undefined {
     return binPathRelative ? path.join(path.dirname(pkg.path), binPathRelative) : undefined;
 }
 
+const KIT_GENERATED_CODE_DIAGNOSTICS = new Set([2307, 2694, 2355]);
+
 /**
  * Maps TypeScript CLI diagnostics back to their original Svelte source files.
  * For Svelte files, uses source maps to translate positions from the generated
@@ -654,30 +656,34 @@ export function mapCliDiagnosticsToLsp(
                 const generatedText = fs.readFileSync(entry.outPath, 'utf-8');
                 const sourceLineOffsets = getLineOffsets(sourceText);
                 const generatedLineOffsets = getLineOffsets(generatedText);
-                const mappedDiagnostics = fileDiagnostics.map((diag) => {
+                const mappedDiagnostics: Diagnostic[] = [];
+                for (const diag of fileDiagnostics) {
                     const generatedOffset = offsetAt(
                         { line: diag.line, character: diag.character },
                         generatedText,
                         generatedLineOffsets
                     );
-                    const { pos: startOffset } = internalHelpers.toOriginalPos(
+                    const { pos: startOffset, inGenerated } = internalHelpers.toOriginalPos(
                         generatedOffset,
                         entry.addedCode!
                     );
+                    if (inGenerated && !KIT_GENERATED_CODE_DIAGNOSTICS.has(diag.code)) {
+                        continue;
+                    }
                     const { pos: endOffset } = internalHelpers.toOriginalPos(
                         generatedOffset + diag.length,
                         entry.addedCode!
                     );
                     const startPos = positionAt(startOffset, sourceText, sourceLineOffsets);
                     const endPos = positionAt(endOffset, sourceText, sourceLineOffsets);
-                    return {
+                    mappedDiagnostics.push({
                         range: Range.create(startPos, endPos),
                         severity: diag.severity,
                         code: diag.code,
                         message: diag.message,
                         source
-                    };
-                });
+                    });
+                }
 
                 results.set(entry.sourcePath, {
                     filePath: entry.sourcePath,

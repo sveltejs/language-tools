@@ -337,7 +337,13 @@ export class SvelteCheckTSGoDiagnosticsProvider implements DiagnosticsProvider {
                     diagnostics: mappedDiags
                 });
             } else if (tsDoc instanceof JSOrTSDocumentSnapshot) {
-                const mappedDiags = diags.map((diag): Diagnostic => {
+                const text = tsDoc.getFullText();
+                const reportedDiags = diags.filter(
+                    (diag) =>
+                        KIT_GENERATED_CODE_DIAGNOSTICS.has(diag.code) ||
+                        !isInGeneratedCode(text, diag.pos, diag.end)
+                );
+                const mappedDiags = reportedDiags.map((diag): Diagnostic => {
                     return {
                         range: {
                             start: tsDoc.getOriginalPosition(tsDoc.positionAt(diag.pos)),
@@ -1102,6 +1108,8 @@ function swapDiagRangeStartEndIfNecessary(diag: Diagnostic): Diagnostic {
     diag.range = swapRangeStartEndIfNecessary(diag.range);
     return diag;
 }
+
+const KIT_GENERATED_CODE_DIAGNOSTICS = new Set([2307, 2694, 2355]);
 
 /**
  * Checks if diagnostic is not within a section that should be completely ignored
