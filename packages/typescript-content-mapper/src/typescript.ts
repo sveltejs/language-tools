@@ -15,9 +15,15 @@ const TYPESCRIPT_ENV = 'SVELTE_CONTENT_MAPPER_TYPESCRIPT';
 /**
  * Where the mapper looks for TypeScript when the environment variable isn't set:
  * the project's `typescript`, then the alias svelte-check documents for projects that
- * keep TypeScript 6 as `typescript` (`"@typescript/native": "npm:typescript@^7.1"`).
+ * keep TypeScript 6 as `typescript` (`"@typescript/native": "npm:typescript@^7.1"`), then tsrs.
  */
-const TYPESCRIPT_PACKAGE_NAMES = ['typescript', '@typescript/native'];
+const TYPESCRIPT_PACKAGE_NAMES = ['typescript', '@typescript/native', 'tsrs'];
+
+/**
+ * The `name` in the package.json of a package that can parse: TypeScript (also under an alias),
+ * or tsrs, a Rust port of TypeScript 7 with TypeScript 7's API under the same subpaths
+ */
+const TYPESCRIPT_PACKAGE_JSON_NAMES = ['typescript', 'tsrs'];
 
 export interface FoundTypeScript {
     /** The directory of the TypeScript package */
@@ -75,7 +81,7 @@ export function findTypeScript(
     }
     throw new Error(
         'The Svelte content mapper needs TypeScript 7.1 or newer to parse the scripts of Svelte files, ' +
-            `as 'typescript' or as '@typescript/native' (npm:typescript@^7.1), or the path in ${TYPESCRIPT_ENV}. ` +
+            `as 'typescript', as '@typescript/native' (npm:typescript@^7.1) or as 'tsrs', or the path in ${TYPESCRIPT_ENV}. ` +
             (tooOld.length ? `Found: ${tooOld.join(', ')}.` : 'Found none.')
     );
 }
@@ -88,7 +94,7 @@ function readPackage(specifier: string, paths: string[]): FoundTypeScript | unde
             : require.resolve(`${specifier}/package.json`, { paths });
         const { name, version } = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
         // An alias like `@typescript/native` is a `typescript` package under another name
-        if (name !== 'typescript' || typeof version !== 'string') {
+        if (!TYPESCRIPT_PACKAGE_JSON_NAMES.includes(name) || typeof version !== 'string') {
             return undefined;
         }
         return { packageDir: path.dirname(packageJsonPath), version };

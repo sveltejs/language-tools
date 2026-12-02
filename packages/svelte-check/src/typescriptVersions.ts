@@ -8,6 +8,13 @@ import * as fs from 'fs';
 /** The npm alias for TypeScript 7 while TypeScript 6 is installed as `typescript` */
 export const TS7_ALIAS = '@typescript/native';
 
+/**
+ * tsrs, a Rust port of TypeScript 7, installed under its own name. Its package has TypeScript 7's
+ * API under the same subpaths (`tsrs/async`, `tsrs/ast`, ...) and versions that start with the
+ * TypeScript version it ports (`7.1.0-beta.tsrs7`).
+ */
+export const TSRS = 'tsrs';
+
 export interface ParsedVersion {
     major: number;
     minor: number;
@@ -42,21 +49,54 @@ function findTypeScript(): { version: string; packageJsonPath: string } | undefi
     }
 }
 
+/** The version of a package resolved from `directory` (Node's resolution), if it's installed */
+export function findPackage(
+    moduleName: string,
+    directory: string
+): { version: string; packageJsonPath: string } | undefined {
+    let packageJsonPath: string;
+    try {
+        packageJsonPath = require.resolve(`${moduleName}/package.json`, { paths: [directory] });
+    } catch {
+        return undefined;
+    }
+    const version: string = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).version ?? '';
+    return { version, packageJsonPath };
+}
+
+export interface ImpliedTypeScript7 {
+    /** `typescript` or `tsrs` */
+    moduleName: string;
+    version: string;
+}
+
 /**
- * The version of `typescript` if it's TypeScript 7.1 or newer. Then svelte-check uses its
- * TypeScript 7 support (`--experimental-ts7`) without being asked, as its default mode can't run.
+ * The TypeScript 7.1+ that makes svelte-check use its TypeScript 7 support (`--experimental-ts7`)
+ * without being asked, as its default mode can't run:
+ * - `typescript` if it's TypeScript 7.1 or newer
+ * - `tsrs` 7.1 or newer from the project (`projectDirectory`) if there's no TypeScript 5 or 6 as
+ *   `typescript`. Next to TypeScript 5 or 6 the default mode keeps running, like with TypeScript 7
+ *   as `@typescript/native`, and `--experimental-ts7` switches.
  */
-export function getImpliedTypeScript7(): string | undefined {
+export function getImpliedTypeScript7(projectDirectory: string): ImpliedTypeScript7 | undefined {
     const typescript = findTypeScript();
-    return typescript && isSupportedTypeScript7(parseVersion(typescript.version))
-        ? typescript.version
+    if (typescript && isSupportedTypeScript7(parseVersion(typescript.version))) {
+        return { moduleName: 'typescript', version: typescript.version };
+    }
+    if (typescript && parseVersion(typescript.version).major < 7) {
+        return undefined;
+    }
+    const tsrs = findPackage(TSRS, projectDirectory);
+    return tsrs && isSupportedTypeScript7(parseVersion(tsrs.version))
+        ? { moduleName: TSRS, version: tsrs.version }
         : undefined;
 }
 
 /**
  * Why the TypeScript 6 path (the default, and `--incremental`/`--tsgo`/`--tsgo-experimental-api`)
  * can't run, if it can't: it needs the JS compiler API of TypeScript 5 or 6. TypeScript 7.1 or
- * newer doesn't get here (see `getImpliedTypeScript7`), but TypeScript 7.0 does.
+ * newer (or tsrs 7.1 or newer without TypeScript 5 or 6) doesn't get here (see
+ * `getImpliedTypeScript7`), but TypeScript 7.0 does.
  */
 export function getTypeScript6Problem(): string | undefined {
     const typescript = findTypeScript();

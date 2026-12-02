@@ -10,14 +10,15 @@ let count = 0;
 /**
  * Creates a directory in the temp directory with fake TypeScript packages in its node_modules:
  * `{ typescript: '7.1.0', '@typescript/native': '6.0.3' }` (each one a `typescript` package with
- * that version, the alias like `npm:typescript@...` installs it), plus `files`.
+ * that version, the alias like `npm:typescript@...` installs it; `tsrs` is a `tsrs` package),
+ * plus `files`.
  */
 export function createProject(packages, files = {}) {
     const dir = path.join(root, `project-${++count}`);
     for (const [name, version] of Object.entries(packages)) {
         writeFile(
             path.join(dir, 'node_modules', name, 'package.json'),
-            JSON.stringify({ name: 'typescript', version })
+            JSON.stringify({ name: name === 'tsrs' ? 'tsrs' : 'typescript', version })
         );
     }
     for (const [name, content] of Object.entries(files)) {
