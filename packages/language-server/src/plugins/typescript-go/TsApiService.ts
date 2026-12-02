@@ -8,6 +8,12 @@ interface TsModules {
 }
 
 /**
+ * What the virtual-code diagnostics need from the TS7 API: the language server's connection
+ * (`TsApiService`) or svelte-check's own API session (`svelte-check-ts7`).
+ */
+export type TsApiAccess = Pick<TsApiService, 'astModule' | 'withSourceFile'>;
+
+/**
  * Connection to the TS7 language server's own project state (`API.fromLSPConnection`), for the
  * Svelte-specific features that LSP requests and the middleware can't cover.
  *
@@ -79,6 +85,20 @@ export class TsApiService {
         try {
             const project = await snapshot.getDefaultProjectForFile({ uri });
             return project ? await fn(project) : undefined;
+        } finally {
+            snapshot
+                .dispose()
+                .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
+        }
+    }
+
+    /** Runs `fn` against all projects loaded in the language server's current snapshot */
+    async withLoadedProjects<T>(
+        fn: (projects: readonly tsApiAsync.Project[]) => Promise<T>
+    ): Promise<T> {
+        const snapshot = await this.tsApi.getCurrentLanguageServerSnapshot();
+        try {
+            return await fn(snapshot.getProjects());
         } finally {
             snapshot
                 .dispose()

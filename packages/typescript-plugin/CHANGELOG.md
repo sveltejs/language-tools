@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.53
+
+### Patch Changes
+
+-   fix: don't load the project's Svelte compiler while the TypeScript plugin is disabled ([#3230](https://github.com/sveltejs/language-tools/pull/3230))
+
 ## 0.3.52
 
 ### Patch Changes
