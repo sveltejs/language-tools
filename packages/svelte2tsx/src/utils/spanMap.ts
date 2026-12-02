@@ -598,21 +598,6 @@ function subtract([start, end]: Range, holes: Range[]): Range[] {
     return result;
 }
 
-/**
- * Checks what TypeScript checks: segments sorted, non-overlapping, in bounds, no boundary inside a
- * surrogate pair, `Verbatim` text identical on both sides; directives valid and non-overlapping.
- * An invalid span map gives an error (100037), an invalid position or directive fails the whole
- * transform.
- */
-export function validateSpanMap(
-    original: string,
-    code: string,
-    mappings: SpanMapping[],
-    directives: MappedDiagnosticDirective[] = []
-): string[] {
-    return checkSpanMap(original, code, mappings, directives).issues;
-}
-
 /** Validates, and drops what's invalid (invalid segments, all directives if one is invalid) */
 function checkSpanMap(
     original: string,
