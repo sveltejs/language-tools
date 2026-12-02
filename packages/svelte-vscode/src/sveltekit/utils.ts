@@ -1,5 +1,6 @@
 import { TextDecoder } from 'util';
 import * as path from 'path';
+import { readFileSync } from 'fs';
 import { Uri, workspace } from 'vscode';
 import type { GenerateConfig } from './generateFiles/types';
 import { atLeast } from '../version';
@@ -27,9 +28,9 @@ export async function findFile(searchPath: string, fileName: string) {
     }
 }
 
-export async function checkProjectKind(path: string): Promise<GenerateConfig['kind']> {
-    const tsconfig = await findFile(path, 'tsconfig.json');
-    const jsconfig = await findFile(path, 'jsconfig.json');
+export async function checkProjectKind(searchPath: string): Promise<GenerateConfig['kind']> {
+    const tsconfig = await findFile(searchPath, 'tsconfig.json');
+    const jsconfig = await findFile(searchPath, 'jsconfig.json');
 
     const svelteVersion = await getVersionFromPackageJson('svelte');
     const withRunes = atLeast({
@@ -61,7 +62,11 @@ export async function checkProjectKind(path: string): Promise<GenerateConfig['ki
             const packageJSONPath = require.resolve('typescript/package.json', {
                 paths: [tsconfig]
             });
-            const { version } = require(packageJSONPath);
+            // Package exports can redirect this subpath to code or a different data file.
+            if (path.basename(packageJSONPath) !== 'package.json') {
+                throw new Error('Expected a TypeScript package.json file');
+            }
+            const { version } = JSON.parse(readFileSync(packageJSONPath, 'utf-8'));
             withSatisfies = atLeast({
                 packageName: 'typescript',
                 versionMin: '4.9',
