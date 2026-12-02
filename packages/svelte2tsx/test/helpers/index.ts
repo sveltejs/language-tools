@@ -152,6 +152,59 @@ describe('Internal Helpers - upsertKitFile', () => {
         );
     });
 
+    it('upserts params matcher function declaration', () => {
+        upsert(
+            'src/params/fruit.ts',
+            `export function match(param) { return param === 'apple'; }`,
+            `export function match(param: string) : boolean { return param === 'apple'; }`
+        );
+    });
+
+    it('upserts params matcher arrow function const with satisfies', () => {
+        upsert(
+            'src/params/fruit.ts',
+            `export const match = (param) => param === 'apple' || param === 'orange';`,
+            `export const match = ((param) => param === 'apple' || param === 'orange') satisfies (param: string) => boolean;`
+        );
+    });
+
+    it('upserts params matcher function expression const with satisfies', () => {
+        upsert(
+            'src/params/fruit.ts',
+            `export const match = function (param) { return param === 'apple'; };`,
+            `export const match = (function (param) { return param === 'apple'; }) satisfies (param: string) => boolean;`
+        );
+    });
+
+    it('upserts params matcher arrow function const with jsdoc @satisfies', () => {
+        upsert(
+            'src/params/fruit.js',
+            `export const match = (param) => param === 'apple' || param === 'orange';`,
+            `export const match = /** @satisfies {(arg0: string) => boolean} */ ((param) => param === 'apple' || param === 'orange');`
+        );
+    });
+
+    it('upserts params matcher function declaration with jsdoc', () => {
+        upsert(
+            'src/params/fruit.js',
+            `export function match(param) { return param === 'apple'; }`,
+            `/** @type {(arg0: string) => boolean} */ export function match(param) { return param === 'apple'; }`
+        );
+    });
+
+    it('leaves typed params matcher const as is', () => {
+        upsert(
+            'src/params/fruit.ts',
+            `export const match = (param: string) => param === 'apple';`,
+            `export const match = (param: string) => param === 'apple';`
+        );
+        upsert(
+            'src/params/fruit.ts',
+            `export const match = ((param) => param === 'apple') satisfies import('@sveltejs/kit').ParamMatcher;`,
+            `export const match = ((param) => param === 'apple') satisfies import('@sveltejs/kit').ParamMatcher;`
+        );
+    });
+
     it('recognizes page@', () => {
         upsert('+page@.ts', `export const ssr = true;`, `export const ssr : boolean = true;`);
     });
