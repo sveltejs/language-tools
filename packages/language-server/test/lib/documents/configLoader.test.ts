@@ -214,6 +214,21 @@ describe('ConfigLoader', () => {
         );
     });
 
+    it('adds a fallback without TypeScript preprocessor if told so (TypeScript 7)', async () => {
+        const configLoader = createConfigLoader(
+            mockFdir([]),
+            { existsSync: () => false },
+            (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+            process.features
+        );
+        configLoader.setFallbackWithoutTypeScript(true);
+        await configLoader.loadConfigs(normalizePath('/some/path'));
+
+        const config = configLoader.getConfig(normalizePath('/some/path/comp.svelte'));
+        assert.strictEqual(config?.isFallbackConfig, true);
+        assert.strictEqual(config?.preprocess, undefined);
+    });
+
     it('will not load config multiple times if config loading started in parallel', async () => {
         let firstGlobCall = true;
         let nrImportCalls = 0;
@@ -284,17 +299,29 @@ describe('ConfigLoader', () => {
         );
     });
 
-    it('should not load config when disabled', async () => {
+    it('should not search for or load configs when disabled', async () => {
         const moduleLoader = spy();
+        const existsSync = spy(() => true);
+        const glob = mockFdir(['svelte.config.js']);
+        const crawl = spy(glob.prototype, 'crawl');
         const configLoader = createConfigLoader(
-            mockFdir([]),
-            { existsSync: () => true },
+            glob,
+            { existsSync },
             moduleLoader,
             process.features
         );
         configLoader.setDisabled(true);
-        await configLoader.awaitConfig(normalizePath('some/file.svelte'));
-        assert.deepStrictEqual(moduleLoader.notCalled, true);
+
+        const file = normalizePath('some/file.svelte');
+        await configLoader.loadConfigs(normalizePath('some'));
+        const config = await configLoader.awaitConfig(file);
+
+        assert.strictEqual(config?.isFallbackConfig, true);
+        assert.strictEqual(config?.loadConfigError?.message, 'Config loading is disabled');
+        assert.strictEqual(configLoader.getConfig(file), config);
+        assert.strictEqual(moduleLoader.notCalled, true);
+        assert.strictEqual(existsSync.notCalled, true);
+        assert.strictEqual(crawl.notCalled, true);
     });
 
     it('loads config from vite.config when no svelte.config found', async () => {

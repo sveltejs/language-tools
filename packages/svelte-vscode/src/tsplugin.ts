@@ -3,6 +3,7 @@ import { commands, Disposable, ExtensionContext, extensions, window, workspace }
 export class TsPlugin implements Disposable {
     private enabled: boolean;
     private readonly configListener: Disposable;
+    private readonly trustListener: Disposable;
 
     constructor(context: ExtensionContext) {
         this.enabled = TsPlugin.isEnabled();
@@ -15,16 +16,24 @@ export class TsPlugin implements Disposable {
                 this.toggleTsPlugin(this.enabled);
             }
         });
+        this.trustListener = workspace.onDidGrantWorkspaceTrust(() => {
+            this.enabled = TsPlugin.isEnabled();
+            this.toggleTsPlugin(this.enabled);
+        });
         context.subscriptions.push(this);
     }
 
     dispose() {
         this.configListener.dispose();
+        this.trustListener.dispose();
         this.toggleTsPlugin(false);
     }
 
     static isEnabled(): boolean {
-        return workspace.getConfiguration('svelte').get<boolean>('enable-ts-plugin') ?? false;
+        return (
+            workspace.isTrusted &&
+            (workspace.getConfiguration('svelte').get<boolean>('enable-ts-plugin') ?? false)
+        );
     }
 
     private async toggleTsPlugin(enable: boolean) {
@@ -47,7 +56,7 @@ export class TsPlugin implements Disposable {
         const shouldAsk = workspace
             .getConfiguration('svelte')
             .get<boolean>('ask-to-enable-ts-plugin');
-        if (this.enabled || !shouldAsk) {
+        if (!workspace.isTrusted || this.enabled || !shouldAsk) {
             return;
         }
 
