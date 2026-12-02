@@ -71,7 +71,7 @@ function startServer() {
             extension = getScriptExtension(scriptTags);
 
             const svelteOptions = await getSvelteCompilerOptions(project, fileName);
-            const res = await svelte2tsx(content, {
+            const res = svelte2tsx(content, {
                 typescript,
                 filename: fileName,
                 isTsFile: extension === '.ts',
@@ -183,7 +183,7 @@ interface ProjectContext extends Transformer {
 }
 
 interface Transformer {
-    svelte2tsx: typeof svelte2tsxTs7 | (typeof import('svelte2tsx'))['svelte2tsx'];
+    svelte2tsx: typeof svelte2tsxTs7;
     /** undefined: the entry point's default */
     typescript?: TsFacade;
 }
