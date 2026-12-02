@@ -33,7 +33,8 @@ export interface CreateTsgoFacadeOptions {
     /**
      * Where to load TypeScript 7 from: a module specifier resolved from svelte2tsx (default: `typescript`),
      * or the absolute path of the directory of a TypeScript 7 package, e.g. the one of a project,
-     * or one installed under an alias (`"@typescript/native": "npm:typescript@7"`).
+     * or one installed under an alias (`"@typescript/native": "npm:typescript@7"`), or `tsrs`, a
+     * Rust port of TypeScript 7 with the same API.
      */
     typescript?: string;
 }

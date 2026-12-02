@@ -1,5 +1,6 @@
 import { Logger } from '../../logger';
 import { LSConfigManager, TSUserConfig } from '../../ls-config';
+import { getFormatTemplate, MessageKey } from './localization';
 import type { tsApiAsync, tsAst } from './types';
 
 interface TsModules {
@@ -92,6 +93,20 @@ export class TsApiService {
         }
     }
 
+    /** Runs `fn` against all projects loaded in the language server's current snapshot */
+    async withLoadedProjects<T>(
+        fn: (projects: readonly tsApiAsync.Project[]) => Promise<T>
+    ): Promise<T> {
+        const snapshot = await this.tsApi.getCurrentLanguageServerSnapshot();
+        try {
+            return await fn(snapshot.getProjects());
+        } finally {
+            snapshot
+                .dispose()
+                .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
+        }
+    }
+
     /** Like `withProject`, with the source file of `uri` (virtual code for Svelte files) */
     async withSourceFile<T>(
         uri: string,
@@ -105,6 +120,16 @@ export class TsApiService {
 
     async dispose(): Promise<void> {
         await this.tsApi.close();
+    }
+
+    localeMessage(key: MessageKey, ...args: Array<string | number>): string {
+        const locale = this.configManager.getTsLocale();
+        const template = getFormatTemplate(locale, key);
+        let result = template;
+        for (let i = 0; i < args.length; i++) {
+            result = result.replace(`{${i}}`, args[i].toString());
+        }
+        return result;
     }
 
     getUserPreferences(sourceFile: tsAst.SourceFile): TSUserConfig {

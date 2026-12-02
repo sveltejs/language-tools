@@ -15,7 +15,8 @@ export interface CreateTsgoFacadeOptions {
     /**
      * Where to load TypeScript 7 from: a module specifier resolved from svelte2tsx (default: `typescript`),
      * or the absolute path of the directory of a TypeScript 7 package, e.g. the one of a project,
-     * or one installed under an alias (`"@typescript/native": "npm:typescript@7"`).
+     * or one installed under an alias (`"@typescript/native": "npm:typescript@7"`), or `tsrs`, a
+     * Rust port of TypeScript 7 with the same API.
      */
     typescript?: string;
 }
@@ -34,7 +35,7 @@ async function loadTypeScript7(from = 'typescript'): Promise<Ts7Modules> {
     const packageJsonPath = path.isAbsolute(from)
         ? path.join(from, 'package.json')
         : resolveFrom.resolve(`${from}/package.json`);
-    const { version } = resolveFrom(packageJsonPath);
+    const { name, version } = resolveFrom(packageJsonPath);
     if (Number(version.split('.')[0]) < 7) {
         throw new Error(
             `svelte2tsx/tsgo needs TypeScript 7.1 or newer, but ${from} resolved to TypeScript ${version} (${packageJsonPath})`
@@ -43,7 +44,7 @@ async function loadTypeScript7(from = 'typescript'): Promise<Ts7Modules> {
     // The package refers to itself by its own name, whatever name it's installed under
     const resolveTs = createRequire(packageJsonPath);
     const [ast, sync] = await Promise.all(
-        ['typescript/ast', 'typescript/sync'].map(
+        [`${name}/ast`, `${name}/sync`].map(
             (id) => import(pathToFileURL(resolveTs.resolve(id)).href)
         )
     );

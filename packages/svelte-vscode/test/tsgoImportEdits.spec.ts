@@ -86,6 +86,63 @@ describe('fixImportEdits', () => {
         );
     });
 
+    it('indents an import inserted at the start of a line in the script', () => {
+        const text = '<script>\n\tlet a = 1;\n</script>\n<Di';
+        const item = fixImportEdits(
+            importAt(1, 0, 'import Diag from "./Diag.svelte";\n'),
+            view(text),
+            options
+        );
+        expect(apply(text, item)).toBe(
+            '<script>\n\timport Diag from "./Diag.svelte";\n\tlet a = 1;\n</script>\n<Di'
+        );
+    });
+
+    describe('an import edit after the indentation of a line', () => {
+        const text = '<script>\n\timport B from "./B.svelte";\n</script>\n<Di';
+
+        it('is not indented twice, and the rest of the line keeps its indentation', () => {
+            for (const newText of [
+                'import Diag from "./Diag.svelte";\n',
+                '    import Diag from "./Diag.svelte";\n'
+            ]) {
+                const item = fixImportEdits(importAt(1, 1, newText), view(text), options);
+                expect(apply(text, item)).toBe(
+                    '<script>\n\timport Diag from "./Diag.svelte";\n\timport B from "./B.svelte";\n</script>\n<Di'
+                );
+            }
+        });
+
+        it('indents the following import lines of a multi-line edit', () => {
+            const item = fixImportEdits(
+                importAt(1, 1, 'import A from "./A.svelte";\nimport Diag from "./Diag.svelte";\n'),
+                view(text),
+                options
+            );
+            expect(apply(text, item)).toBe(
+                '<script>\n\timport A from "./A.svelte";\n\timport Diag from "./Diag.svelte";\n\timport B from "./B.svelte";\n</script>\n<Di'
+            );
+        });
+
+        it('keeps the indentation of a replaced import', () => {
+            const item: CompletionItem = {
+                label: 'Diag',
+                additionalTextEdits: [
+                    {
+                        range: {
+                            start: { line: 1, character: 1 },
+                            end: { line: 1, character: 28 }
+                        },
+                        newText: 'import B, { Diag } from "./B.svelte";'
+                    }
+                ]
+            };
+            expect(apply(text, fixImportEdits(item, view(text), options))).toBe(
+                '<script>\n\timport B, { Diag } from "./B.svelte";\n</script>\n<Di'
+            );
+        });
+    });
+
     it('keeps edits inside a script and non-import edits', () => {
         const text = '<script>\n\tlet a = 1;\n</script>\n<Di';
         const inside = importAt(0, 8, '\n\timport Diag from "./Diag.svelte";');

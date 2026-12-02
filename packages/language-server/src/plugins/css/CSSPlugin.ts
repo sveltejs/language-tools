@@ -96,9 +96,9 @@ export class CSSPlugin
             .filter(isNotNullOrUndefined);
         this.globalVars = new GlobalVars(workspacePaths);
 
-        this.globalVars.watchFiles(this.configManager.get('css.globals'));
-        this.configManager.onChange((config) => {
-            this.globalVars.watchFiles(config.get('css.globals'));
+        this.updateGlobalVars();
+        this.configManager.onChange(() => {
+            this.updateGlobalVars();
             this.updateConfigs();
         });
 
@@ -108,6 +108,14 @@ export class CSSPlugin
         docManager.on('documentChange', sync);
         docManager.on('documentOpen', sync);
         docManager.on('documentClose', (document) => this.cssDocuments.delete(document));
+    }
+
+    private updateGlobalVars() {
+        if (this.configManager.getIsTrusted()) {
+            this.globalVars.watchFiles(this.configManager.get('css.globals'));
+        } else {
+            this.globalVars.stopWatching();
+        }
     }
 
     getSelectionRange(document: Document, position: Position): SelectionRange | null {
