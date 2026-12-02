@@ -27,7 +27,7 @@ export function shouldCheckFile(fileName: string): boolean {
 
 function isSvelteShimFile(path: string): boolean {
     return (
-        /\/(\.svelte2tsx-language-server-files|svelte2tsx)\/svelte-(shims|jsx|native-jsx)(-v4)?\.d\.ts$/.test(
+        /\/(\.svelte2tsx-language-server-files|svelte2tsx)\/svelte-(shims|jsx|native-jsx|custom-renderer)(-v4)?\.d\.ts$/.test(
             path
         ) || /\/node_modules\/svelte\/svelte-html\.d\.ts$/.test(path)
     );
