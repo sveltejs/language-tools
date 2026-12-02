@@ -12,7 +12,6 @@ import { InlineComponent } from './InlineComponent';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
 import { SequenceExpression } from 'estree';
 import { getLeadingCommentTransformation, getTrailingCommentTransformation } from './Comment';
-import { mapGenerated, SpanMapGenerator } from '../../utils/spanMap';
 
 /**
  * List of binding names that are transformed to sth like `binding = variable`.
