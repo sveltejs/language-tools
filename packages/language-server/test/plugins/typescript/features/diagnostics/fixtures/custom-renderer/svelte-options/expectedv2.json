@@ -67,7 +67,7 @@
     },
     {
         "range": {
-            "start": { "line": 40, "character": 20 },
+            "start": { "line": 40, "character": 9 },
             "end": { "line": 40, "character": 20 }
         },
         "severity": 1,

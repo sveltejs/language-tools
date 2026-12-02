@@ -29,16 +29,58 @@ export function fixImportEdits(
     if (!edits?.length) {
         return item;
     }
+    const fixed = fixImportTextEdits(edits, document, options);
+    return fixed === edits ? item : { ...item, additionalTextEdits: fixed };
+}
+
+/**
+ * The edits of a completion item or code action (quick fix "Add import") in a Svelte file:
+ * - import edits outside of a script are moved into it (see `fixImportEdits`)
+ * - import edits in a script are indented like the script. TS7 indents them with its own format
+ *   options (4 spaces), which knows nothing about the indentation of the script tag's content.
+ * Returns `edits` itself if nothing changed.
+ */
+export function fixImportTextEdits(
+    edits: readonly TextEdit[],
+    document: TextDocumentView,
+    options: ImportEditOptions
+): TextEdit[] {
     const text = document.getText();
     const scripts = findBlocks(text).filter((block) => block.tag === 'script');
-    const isInScript = (edit: TextEdit) => {
+    let changed = false;
+    const misplaced: TextEdit[] = [];
+    const kept: TextEdit[] = [];
+    for (const edit of edits) {
+        if (!isImportEdit(edit)) {
+            kept.push(edit);
+            continue;
+        }
         const start = document.offsetAt(edit.range.start);
         const end = document.offsetAt(edit.range.end);
-        return scripts.some((s) => s.contentStart <= start && end <= s.contentEnd);
-    };
-    const misplaced = edits.filter((edit) => isImportEdit(edit) && !isInScript(edit));
+        const script = scripts.find((s) => s.contentStart <= start && end <= s.contentEnd);
+        if (!script) {
+            misplaced.push(edit);
+            changed = true;
+            continue;
+        }
+        const reindented = reindentImports(
+            edit.newText,
+            getScriptIndent(text.slice(script.contentStart, script.contentEnd)),
+            text.slice(text.lastIndexOf('\n', start - 1) + 1, start),
+            end < text.length && text[end] !== '\n' && text[end] !== '\r'
+        );
+        if (reindented !== edit.newText) {
+            changed = true;
+            kept.push({ ...edit, newText: reindented });
+        } else {
+            kept.push(edit);
+        }
+    }
+    if (!changed) {
+        return edits as TextEdit[];
+    }
     if (misplaced.length === 0) {
-        return item;
+        return kept;
     }
 
     const statements = misplaced.flatMap((edit) =>
@@ -51,14 +93,47 @@ export function fixImportEdits(
     const relocated = script
         ? insertIntoScript(script, text, statements, document)
         : insertNewScript(statements, document, options);
-    return {
-        ...item,
-        additionalTextEdits: [...edits.filter((edit) => !misplaced.includes(edit)), relocated]
-    };
+    return [...kept, relocated];
 }
 
 function isImportEdit(edit: TextEdit) {
     return /^\s*import\s/.test(edit.newText);
+}
+
+/** Indentation of the first non-empty line of the script content, `\t` if it's empty */
+function getScriptIndent(content: string): string {
+    const firstLine = /^([ \t]*)\S/m.exec(content);
+    return firstLine ? firstLine[1] : '\t';
+}
+
+/**
+ * Gives every line of `newText` that starts an import statement the script's indentation.
+ * The first line of `newText` only starts a line of the document if `linePrefix`, the text of the
+ * line before the edit, is empty:
+ * - if it's whitespace, the edit is inserted after the indentation of the line (e.g. right before an
+ *   existing import). That's the indentation of the first line then, and if the line continues after
+ *   the edit (`restOfLine`), it's repeated after a trailing line break of `newText`, so the rest of
+ *   the line keeps it.
+ * - otherwise the first line continues the text before it (e.g. `<script>`) and isn't indented.
+ */
+function reindentImports(
+    newText: string,
+    indent: string,
+    linePrefix: string,
+    restOfLine: boolean
+): string {
+    const reindent = (lines: string) => lines.replace(/^[ \t]*(?=import\s)/gm, indent);
+    if (!linePrefix) {
+        return reindent(newText);
+    }
+    const lineBreak = newText.search(/\r?\n/);
+    const firstLine = lineBreak === -1 ? newText : newText.slice(0, lineBreak);
+    const following = reindent(newText.slice(firstLine.length));
+    if (!/^[ \t]+$/.test(linePrefix)) {
+        return firstLine + following;
+    }
+    const reindented = firstLine.replace(/^[ \t]+/, '') + following;
+    return restOfLine && reindented.endsWith('\n') ? reindented + linePrefix : reindented;
 }
 
 function insertIntoScript(
