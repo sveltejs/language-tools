@@ -2,6 +2,7 @@
     "compilerOptions": {
         "lib": ["es2021"],
         "target": "es2021",
+        "types": ["node"],
         "moduleResolution": "node16",
         "module": "node16",
 
