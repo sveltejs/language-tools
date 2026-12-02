@@ -717,10 +717,13 @@ export class LSConfigManager {
         }
 
         const prettierConfig = this.getMergedPrettierConfig(
-            await importPrettier(filePath).resolveConfig(
-                filePath,
-                this.getPrettierConfigLoadingOptions()
-            )
+            // Resolving even a JSON config can load workspace code through shared configs.
+            this.getIsTrusted()
+                ? await importPrettier(filePath).resolveConfig(
+                      filePath,
+                      this.getPrettierConfigLoadingOptions()
+                  )
+                : null
         );
         const useSemicolons = prettierConfig.semi ?? true;
         const documentUseLf =

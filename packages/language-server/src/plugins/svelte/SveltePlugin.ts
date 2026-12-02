@@ -44,6 +44,59 @@ import { TemplateAstLoader } from './TemplateASTLoader';
 import { collectSvelteBlockFolding } from './features/getSvelteBlockFolding';
 import { getSvelteDocumentHighlight } from './features/getSvelteDocumentHighlight';
 
+// Keep this list static: editor settings can originate from an untrusted workspace.
+// These are data-only formatting options audited against Prettier 3.3.3 and
+// prettier-plugin-svelte 3/4. New options must be reviewed before being added;
+// even a string option like svelte5CompilerPath can load workspace code.
+const untrustedPrettierOptionTypes = {
+    printWidth: 'number',
+    tabWidth: 'number',
+    useTabs: 'boolean',
+    semi: 'boolean',
+    singleQuote: 'boolean',
+    quoteProps: 'string',
+    jsxSingleQuote: 'boolean',
+    trailingComma: 'string',
+    bracketSpacing: 'boolean',
+    bracketSameLine: 'boolean',
+    jsxBracketSameLine: 'boolean',
+    arrowParens: 'string',
+    proseWrap: 'string',
+    htmlWhitespaceSensitivity: 'string',
+    endOfLine: 'string',
+    embeddedLanguageFormatting: 'string',
+    singleAttributePerLine: 'boolean',
+    experimentalTernaries: 'boolean',
+    vueIndentScriptAndStyle: 'boolean',
+    insertPragma: 'boolean',
+    requirePragma: 'boolean',
+    rangeStart: 'number',
+    rangeEnd: 'number',
+    svelteSortOrder: 'string',
+    svelteStrictMode: 'boolean',
+    svelteBracketNewLine: 'boolean',
+    svelteAllowShorthand: 'boolean',
+    svelteIndentScriptAndStyle: 'boolean'
+} as const;
+
+function getUntrustedPrettierConfig(config: Record<string, unknown>) {
+    const result: Record<string, boolean | number | string> = {};
+    for (const [key, type] of Object.entries(untrustedPrettierOptionTypes)) {
+        const value = config[key];
+        if (
+            (type === 'boolean' && typeof value === 'boolean') ||
+            (type === 'string' && typeof value === 'string') ||
+            (type === 'number' &&
+                typeof value === 'number' &&
+                Number.isInteger(value) &&
+                value >= 0)
+        ) {
+            result[key] = value;
+        }
+    }
+    return result;
+}
+
 export class SveltePlugin
     implements
         DiagnosticsProvider,
@@ -168,6 +221,7 @@ export class SveltePlugin
         }
 
         const filePath = document.getFilePath()!;
+        const isTrusted = this.configManager.getIsTrusted();
 
         /**
          * Prettier v2 can't use v3 plugins and vice versa. Therefore, we need to check
@@ -180,9 +234,11 @@ export class SveltePlugin
             const getConfig = async (p: any) => {
                 // Try resolving the config through prettier and fall back to possible editor config
                 return this.configManager.getMergedPrettierConfig(
-                    await p.resolveConfig(filePath, {
-                        editorconfig: this.configManager.getPrettierConfigLoadingOptions()
-                    }),
+                    isTrusted
+                        ? await p.resolveConfig(filePath, {
+                              editorconfig: this.configManager.getPrettierConfigLoadingOptions()
+                          })
+                        : null,
                     // Be defensive here because IDEs other than VSCode might not have these settings
                     options && {
                         tabWidth: options.tabSize,
@@ -190,6 +246,12 @@ export class SveltePlugin
                     }
                 );
             };
+
+            if (!isTrusted) {
+                const prettier = importPrettier(__dirname);
+                const config = getUntrustedPrettierConfig(await getConfig(prettier));
+                return { prettier, config, isFallback: true, resolvedPlugins: [] };
+            }
 
             const prettier1 = importPrettier(filePath);
             const config1 = await getConfig(prettier1);
@@ -240,15 +302,18 @@ export class SveltePlugin
         ) {
             config.svelteSortOrder = 'options-' + config.svelteSortOrder;
         }
-        // Take .prettierignore into account
-        const fileInfo = await prettier.getFileInfo(filePath, {
-            ignorePath: this.configManager.getPrettierConfig()?.ignorePath ?? '.prettierignore',
-            // Sapper places stuff within src/node_modules, we want to format that, too
-            withNodeModules: true
-        });
-        if (fileInfo.ignored) {
-            Logger.debug('File is ignored, formatting skipped');
-            return [];
+        // getFileInfo also resolves workspace config by default. In untrusted workspaces,
+        // skip it entirely, including reading workspace-controlled ignorePath files.
+        if (isTrusted) {
+            const fileInfo = await prettier.getFileInfo(filePath, {
+                ignorePath: this.configManager.getPrettierConfig()?.ignorePath ?? '.prettierignore',
+                // Sapper places stuff within src/node_modules, we want to format that, too
+                withNodeModules: true
+            });
+            if (fileInfo.ignored) {
+                Logger.debug('File is ignored, formatting skipped');
+                return [];
+            }
         }
 
         if (isFallback || !(await hasSveltePluginLoaded(prettier, resolvedPlugins))) {
