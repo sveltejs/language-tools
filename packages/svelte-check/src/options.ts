@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sade from 'sade';
 import { URI } from 'vscode-uri';
-import { getImpliedTypeScript7 } from './typescriptVersions';
+import { getImpliedTypeScript7, ImpliedTypeScript7 } from './typescriptVersions';
 
 export interface SvelteCheckCliOptions {
     workspaceUri: URI;
@@ -15,7 +15,8 @@ export interface SvelteCheckCliOptions {
     /**
      * TypeScript diagnostics from TypeScript 7 through its API, with `.svelte` files transformed by
      * the content mapper configured in the tsconfig. Experimental. Also when `typescript` is
-     * TypeScript 7.1 or newer, without the flag.
+     * TypeScript 7.1 or newer, or tsrs 7.1 or newer is installed without TypeScript 5 or 6, without
+     * the flag.
      */
     experimentalTs7: boolean;
     tsconfig?: string;
@@ -46,7 +47,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .option('--preserveWatchOutput', 'Do not clear the screen in watch mode', false)
         .option(
             '--experimental-ts7',
-            'Experimental: TypeScript diagnostics from TypeScript ^7.1, which checks Svelte files with the Svelte content mapper. Implied when `typescript` is TypeScript 7.1 or newer; use the flag when TypeScript 7.1 is installed as `@typescript/native` next to TypeScript 5 or 6. Needs `@sveltejs/ts-content-mapper`, a `contentMappers` entry in the tsconfig, and Svelte 5. See the README.',
+            'Experimental: TypeScript diagnostics from TypeScript ^7.1, which checks Svelte files with the Svelte content mapper. Implied when `typescript` is TypeScript 7.1 or newer, or when tsrs 7.1 or newer is installed without TypeScript next to it; use the flag when TypeScript 7.1 is installed as `@typescript/native` or tsrs next to TypeScript 5 or 6. Needs `@sveltejs/ts-content-mapper`, a `contentMappers` entry in the tsconfig, and Svelte 5. See the README.',
             false
         )
         .option(
@@ -103,12 +104,15 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .option('--color', 'Force enabling of color output', false)
         .option('--no-color', 'Force disabling of color output', false)
         .action((opts) => {
-            // With TypeScript 7.1 as `typescript`, the TypeScript 7 support is the only way
-            const impliedTypeScript7 = opts[TS7_OPTION] ? undefined : getImpliedTypeScript7();
-            const experimentalTs7 = !!opts[TS7_OPTION] || !!impliedTypeScript7;
             const workspaceUri = getWorkspaceUri(opts);
             const tsconfig = getTsconfig(opts, workspaceUri.fsPath);
             const config = getConfig(opts, workspaceUri.fsPath);
+            // With TypeScript 7.1 as `typescript`, or tsrs 7.1 without TypeScript 5 or 6, the
+            // TypeScript 7 support is the only way
+            const impliedTypeScript7 = opts[TS7_OPTION]
+                ? undefined
+                : getImpliedTypeScript7(tsconfig ? path.dirname(tsconfig) : workspaceUri.fsPath);
+            const experimentalTs7 = !!opts[TS7_OPTION] || !!impliedTypeScript7;
 
             if (opts.ignore && tsconfig) {
                 throwError('`--ignore` only has an effect when using `--no-tsconfig`');
@@ -147,10 +151,14 @@ const TS7_FLAG = '--' + TS7_OPTION;
 function validateTs7Options(
     opts: Record<string, any>,
     tsconfig: string | undefined,
-    impliedTypeScript7: string | undefined
+    impliedTypeScript7: ImpliedTypeScript7 | undefined
 ) {
     const reason = impliedTypeScript7
-        ? `With TypeScript ${impliedTypeScript7} as \`typescript\`, svelte-check uses its experimental TypeScript 7 support, which`
+        ? `With ${
+              impliedTypeScript7.moduleName === 'typescript'
+                  ? `TypeScript ${impliedTypeScript7.version} as \`typescript\``
+                  : `${impliedTypeScript7.moduleName} ${impliedTypeScript7.version} (and no TypeScript 5 or 6 as \`typescript\`)`
+          }, svelte-check uses its experimental TypeScript 7 support, which`
         : TS7_FLAG;
     const conflicting = ['incremental', 'tsgo', 'tsgo-experimental-api'].filter(
         (option) => opts[option]

@@ -123,6 +123,32 @@ function createFakeTypeScript(version) {
 }
 
 /**
+ * A `tsrs` package (a Rust port of TypeScript 7 with TypeScript 7's API under the same subpaths)
+ * whose API modules are the ones of the TypeScript 7.1 used here. Tests that svelte-check, the
+ * content mapper and svelte2tsx find and load it under its own name.
+ */
+function createFakeTsrs(version = '7.1.0-beta.tsrs7') {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-check-ts7-tsrs-')));
+    temporaryDirectories.push(dir);
+    const exports = { './package.json': './package.json' };
+    for (const subpath of ['async', 'ast', 'sync']) {
+        const target = require('url').pathToFileURL(
+            require.resolve(`@typescript/native/${subpath}`)
+        ).href;
+        fs.writeFileSync(
+            path.join(dir, `${subpath}.mjs`),
+            `export * from ${JSON.stringify(target)};\n`
+        );
+        exports[`./${subpath}`] = `./${subpath}.mjs`;
+    }
+    fs.writeFileSync(
+        path.join(dir, 'package.json'),
+        JSON.stringify({ name: 'tsrs', version, bin: { tsrs: './bin/tsrs' }, exports })
+    );
+    return dir;
+}
+
+/**
  * @param {string} name
  * @param {() => string[]} check returns the problems
  */
@@ -1281,21 +1307,24 @@ async function main() {
         ));
     /**
      * A hook that makes svelte-check's own `typescript` (the one its default mode would load) the
-     * given package, and fails if the default mode loads it. The default mode resolves `typescript`
-     * from svelte-check, not from the workspace.
+     * given package (`null`: not installed), and fails if the default mode loads it. The default
+     * mode resolves `typescript` from svelte-check, not from the workspace.
      *
-     * @param {string} typescriptDir
+     * @param {string | null} typescriptDir
      */
     const typescriptHook = (typescriptDir) => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-check-ts7-hook-'));
         temporaryDirectories.push(directory);
         const hook = path.join(directory, 'hook.cjs');
+        const packageJson = typescriptDir
+            ? `return ${JSON.stringify(path.join(typescriptDir, 'package.json'))};`
+            : `throw Object.assign(new Error("Cannot find module 'typescript/package.json'"), { code: 'MODULE_NOT_FOUND' });`;
         fs.writeFileSync(
             hook,
             `const Module = require('module');
 const resolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
-    if (request === 'typescript/package.json') return ${JSON.stringify(path.join(typescriptDir, 'package.json'))};
+    if (request === 'typescript/package.json') ${packageJson}
     if (request === 'typescript') throw new Error('TypeScript was loaded');
     return resolveFilename.call(this, request, ...rest);
 };
@@ -1379,6 +1408,7 @@ Module._resolveFilename = function (request, ...rest) {
                 /npm install --save-dev typescript@\^6/
             ]
         ));
+
     test('tsconfig without a content mapper for .svelte', () =>
         expectFailure(
             runSvelteCheck(createWorkspace({ fixture: testError, contentMappers: false }), {
@@ -1471,6 +1501,114 @@ Module._resolveFilename = function (request, ...rest) {
                   ];
         });
     }
+
+    console.log('\ntsrs\n');
+
+    const tsrs = createFakeTsrs();
+    const tsrsNote =
+        /svelte-check: experimental TypeScript 7 support, with TypeScript 7\.1\.0-beta\.tsrs7 \(tsrs\)/;
+    test('tsrs without TypeScript 5 or 6: the TypeScript 7 support without --experimental-ts7', () => {
+        const mapper = recordingContentMapper();
+        const result = runSvelteCheck(
+            createWorkspace({
+                tsconfig: {
+                    ...simpleTsconfig,
+                    contentMappers: [
+                        { package: 'recording-content-mapper', extensions: ['.svelte'] }
+                    ]
+                },
+                contentMappers: false,
+                typescript: null,
+                links: { tsrs, 'recording-content-mapper': mapper.dir },
+                files: appWithError
+            }),
+            { env: envWithoutOverride, nodeArgs: typescriptHook(null) }
+        );
+        const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
+        if (!tsrsNote.test(result.stderr)) {
+            issues.push(
+                `expected the TypeScript 7 note for tsrs on stderr, got:\n${result.stderr}`
+            );
+        }
+        // the content mapper parses with tsrs (found under its own name, loaded as `tsrs/sync`)
+        const recorded = mapper.recorded();
+        if (!recorded?.typescript || fs.realpathSync(recorded.typescript) !== tsrs) {
+            issues.push(`SVELTE_CONTENT_MAPPER_TYPESCRIPT is ${recorded?.typescript}`);
+        }
+        return issues;
+    });
+    test('tsrs without TypeScript 5 or 6: same diagnostics as TypeScript 7.1 (test-error)', () => {
+        const result = runSvelteCheck(
+            createWorkspace({ fixture: testError, typescript: null, links: { tsrs } }),
+            { nodeArgs: typescriptHook(null) }
+        );
+        if (result.failure || result.status !== 1) {
+            return [`run failed (${result.status}): ${result.failure ?? result.stderr}`];
+        }
+        return JSON.stringify(result.entries.map(key)) ===
+            JSON.stringify(ts7TestError.entries.map(key))
+            ? []
+            : [`different results than TypeScript 7.1:\n${result.entries.map(key).join('\n')}`];
+    });
+    test('tsrs next to TypeScript 6: the default mode, and the TypeScript 7 support with --experimental-ts7', () => {
+        const workspace = createWorkspace({
+            tsconfig: simpleTsconfig,
+            typescript: packages.typescript6,
+            links: { tsrs },
+            files: appWithError
+        });
+        const issues = [];
+        const defaultMode = runSvelteCheck(workspace);
+        issues.push(...expectEntries(defaultMode, ['App.svelte 2322 ERROR']));
+        if (/experimental TypeScript 7 support/.test(defaultMode.stderr)) {
+            issues.push(
+                `switched to the TypeScript 7 support without the flag:\n${defaultMode.stderr}`
+            );
+        }
+        const withFlag = runSvelteCheck(workspace, { args: ['--experimental-ts7'] });
+        issues.push(...expectEntries(withFlag, ['App.svelte 2322 ERROR']));
+        if (!tsrsNote.test(withFlag.stderr)) {
+            issues.push(
+                `expected the TypeScript 7 note for tsrs on stderr, got:\n${withFlag.stderr}`
+            );
+        }
+        return issues;
+    });
+    test('TypeScript 7.1 as `typescript` is used before tsrs', () => {
+        const result = runSvelteCheck(
+            createWorkspace({ tsconfig: simpleTsconfig, links: { tsrs }, files: appWithError }),
+            { nodeArgs: typescriptHook(packages.typescript71) }
+        );
+        const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
+        if (!/with TypeScript 7\.1\.\S+ \(typescript\)/.test(result.stderr)) {
+            issues.push(`expected TypeScript 7.1 as \`typescript\`, got:\n${result.stderr}`);
+        }
+        return issues;
+    });
+    test('tsrs without TypeScript 5 or 6 with --tsgo is an error', () => {
+        const result = runSvelteCheck(
+            createWorkspace({ fixture: testError, typescript: null, links: { tsrs } }),
+            { args: ['--tsgo'], nodeArgs: typescriptHook(null) }
+        );
+        return result.status !== 0 &&
+            /With tsrs 7\.1\.0-beta\.tsrs7 \(and no TypeScript 5 or 6 as `typescript`\), svelte-check uses its experimental TypeScript 7 support, which cannot be used with --tsgo/.test(
+                result.stderr
+            )
+            ? []
+            : [`expected an error, got exit ${result.status}:\n${result.stdout}\n${result.stderr}`];
+    });
+    test('tsrs that ports TypeScript 7.0 does not switch', () =>
+        expectFailure(
+            runSvelteCheck(
+                createWorkspace({
+                    fixture: testError,
+                    typescript: null,
+                    links: { tsrs: createFakeTsrs('7.0.0-tsrs1') }
+                }),
+                { nodeArgs: typescriptHook(null) }
+            ),
+            [/svelte-check requires TypeScript, but it could not find the `typescript` package/]
+        ));
 
     console.log('\nwatch mode\n');
 

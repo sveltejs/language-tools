@@ -13,8 +13,9 @@ import { loadTypeScript7, resolveTypeScript7, TypeScript7Package } from './types
 import { watch } from './watch';
 
 /**
- * svelte-check on TypeScript 7 (`--experimental-ts7`, implied by TypeScript 7.1 as `typescript`): TypeScript diagnostics from the project's
- * TypeScript 7.1+ through its API, with `.svelte` files transformed by the content mapper that the
+ * svelte-check on TypeScript 7 (`--experimental-ts7`, implied by TypeScript 7.1 as `typescript` or
+ * by tsrs 7.1 without TypeScript 5 or 6): TypeScript diagnostics from the project's TypeScript 7.1+
+ * (or tsrs) through its API, with `.svelte` files transformed by the content mapper that the
  * tsconfig configures.
  */
 export async function run(opts: SvelteCheckCliOptions) {
@@ -26,7 +27,7 @@ export async function run(opts: SvelteCheckCliOptions) {
     try {
         assertSvelte5(tsconfig);
         const typescriptPackage = resolveTypeScript7(tsconfig);
-        // which path runs, also when it's implied by TypeScript 7.1 as `typescript` (stderr keeps
+        // which path runs, also when it's implied by TypeScript 7.1 as `typescript` or by tsrs (stderr keeps
         // the machine-readable output as it is)
         console.error(
             `svelte-check: experimental TypeScript 7 support, with TypeScript ${typescriptPackage.version} (${typescriptPackage.moduleName})`

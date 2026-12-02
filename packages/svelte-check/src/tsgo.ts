@@ -41,7 +41,7 @@ export function tryParseTs7Version(tsconfigPath: string): PkgInfo | null {
 
 export function formatTsGoNotFoundError(flagName: string) {
     return (
-        `svelte-check ${flagName} requires TypeScript 7 installed as \`@typescript/native\` (or \`@typescript/native-preview\`) ` +
+        `svelte-check ${flagName} requires TypeScript 7 installed as \`@typescript/native\` (or \`@typescript/native-preview\`, or \`tsrs\`) ` +
         'next to TypeScript 6 as `typescript`. You can set up both versions with an npm alias:\n' +
         'npm install --save-dev typescript@~6 @typescript/native@npm:typescript@7\n' +
         'For TypeScript 7.1, svelte-check --experimental-ts7 is recommended instead (see the README).\n'
