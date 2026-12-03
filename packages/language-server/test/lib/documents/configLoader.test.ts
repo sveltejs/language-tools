@@ -384,11 +384,41 @@ describe('ConfigLoader', () => {
         );
         await configLoader.loadConfigs(normalizePath('/some/path'));
 
+        const config = configLoader.getConfig(normalizePath('/some/path/comp.svelte'));
+        assert.deepStrictEqual(Object.keys(config?.preprocess || {}).sort(), ['name', 'script']);
+        assert.strictEqual(config?.isFallbackConfig, true);
+        assert.strictEqual(config?.loadConfigError, undefined);
+    });
+
+    it('uses the config above a vite config without svelte plugin', async () => {
+        const packageA = normalizePath('/monorepo/packages/package-a');
+        const packageB = normalizePath('/monorepo/packages/package-b');
+        const configPaths = [
+            normalizePath('/monorepo/svelte.config.js'),
+            path.join(packageA, 'vite.config.ts'),
+            path.join(packageB, 'vite.config.ts')
+        ];
+        const configLoader = createConfigLoader(
+            mockFdir(['package-a/vite.config.ts', 'package-b/vite.config.ts']),
+            {
+                existsSync: (p) =>
+                    typeof p === 'string' &&
+                    configPaths.some((configPath) => p.endsWith(configPath))
+            },
+            (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+            process.features,
+            async (root) => (root === packageB ? viteConfig() : undefined)
+        );
+        await configLoader.loadConfigs(normalizePath('/monorepo/packages'));
+
+        await assertFindsConfig(
+            configLoader,
+            '/monorepo/packages/package-a/src/comp.svelte',
+            '/monorepo/svelte.config.js'
+        );
         assert.deepStrictEqual(
-            Object.keys(
-                configLoader.getConfig(normalizePath('/some/path/comp.svelte'))?.preprocess || {}
-            ).sort(),
-            ['name', 'script'].sort()
+            configLoader.getConfig(normalizePath('/monorepo/packages/package-b/src/comp.svelte')),
+            viteConfig()
         );
     });
 

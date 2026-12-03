@@ -40,6 +40,11 @@ export interface ExplicitConfigScope {
 
 type LoadConfigFromDirectoryFn = typeof loadConfigFromDirectory;
 
+interface LoadedSvelteConfig {
+    config: SvelteConfig;
+    configFilePath: string;
+}
+
 const DEFAULT_OPTIONS: CompileOptions = {
     dev: true
 };
@@ -250,7 +255,7 @@ export class ConfigLoader {
         }
     }
 
-    private async loadAndCacheConfig(configPath: string, directory: string) {
+    private async loadAndCacheConfig(configPath: string, directory: string): Promise<string> {
         const loadingConfig = this.configFilesAsync.get(configPath);
         if (loadingConfig) {
             await loadingConfig;
@@ -270,7 +275,7 @@ export class ConfigLoader {
         }
     }
 
-    private async loadConfig(configPath: string, directory: string) {
+    private async loadConfig(configPath: string, directory: string): Promise<LoadedSvelteConfig> {
         const configDirectory = this.path.dirname(configPath);
 
         if (this.disabled) {
@@ -288,12 +293,12 @@ export class ConfigLoader {
             };
         }
 
+        const isExplicitConfig =
+            !!this.explicitConfigScope &&
+            configPath === this.explicitConfigScope.configPath &&
+            this.isInExplicitConfigScope(directory);
         const result = await this.loadFromDirectory(
-            this.explicitConfigScope &&
-                configPath === this.explicitConfigScope.configPath &&
-                this.isInExplicitConfigScope(directory)
-                ? configPath
-                : configDirectory,
+            isExplicitConfig ? configPath : configDirectory,
             { traverse: false }
         );
 
@@ -347,6 +352,23 @@ export class ConfigLoader {
             Logger.log('No Svelte config found at ', errorConfigPath);
         }
 
+        if (!loadFailed && configSource === 'vite' && !isExplicitConfig) {
+            // Not a Svelte config, so treat it like there was no vite config: use the config above
+            // (for example a svelte.config.js at the monorepo root) or the fallback.
+            return (
+                (await this.loadConfigAbove(configDirectory, directory)) ?? {
+                    config: {
+                        ...this.useFallbackPreprocessor(directory, false, 'none'),
+                        compilerOptions: {
+                            ...DEFAULT_OPTIONS,
+                            ...NO_GENERATE
+                        }
+                    },
+                    configFilePath: configPath
+                }
+            );
+        }
+
         return {
             config: {
                 ...this.useFallbackPreprocessor(directory, true, configSource),
@@ -359,6 +381,22 @@ export class ConfigLoader {
             },
             configFilePath: errorConfigPath
         };
+    }
+
+    private async loadConfigAbove(
+        configDirectory: string,
+        directory: string
+    ): Promise<LoadedSvelteConfig | undefined> {
+        const parentDirectory = this.path.dirname(configDirectory);
+        const configPath =
+            parentDirectory !== configDirectory && this.searchConfigPathUpwards(parentDirectory);
+        if (!configPath) {
+            return;
+        }
+
+        const configFilePath = await this.loadAndCacheConfig(configPath, directory);
+        const config = await this.configFilesAsync.get(configPath);
+        return config && { config, configFilePath };
     }
 
     /**
