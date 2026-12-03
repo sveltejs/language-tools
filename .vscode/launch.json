@@ -17,6 +17,21 @@
             }
         },
         {
+            // Needs the TypeScript 7 extension in your VS Code (see e2e/README.md)
+            "name": "Run VS Code Extension with TypeScript 7 (e2e fixture)",
+            "type": "extensionHost",
+            "request": "launch",
+            "runtimeExecutable": "${execPath}",
+            "args": [
+                "${workspaceRoot}/e2e/fixtures/basic",
+                "--extensionDevelopmentPath=${workspaceRoot}/packages/svelte-vscode"
+            ],
+            "stopOnEntry": false,
+            "sourceMaps": true,
+            "outFiles": ["${workspaceRoot}/packages/svelte-vscode/dist/**/*.js"],
+            "preLaunchTask": "npm: watch"
+        },
+        {
             "type": "node",
             "request": "launch",
             "name": "Run 'svelte2tsx/repl/debug.ts' with debugger",

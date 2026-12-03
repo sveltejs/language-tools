@@ -56,7 +56,6 @@ export function getContentMapperConfigHint(
         'which TypeScript 7 needs to understand Svelte files. To use it, install ' +
         `\`${CONTENT_MAPPER_PACKAGE}\` as a dev dependency and add ${getContentMapperConfigSnippet()} ` +
         'to the tsconfig*.json or jsconfig*.json of the workspace that includes your Svelte files. ' +
-        'It is not found when it is only inherited through "extends" from a file with another name or from a package. ' +
         '(Content mappers need TypeScript 7.1 or higher.) ' +
         fallbackNote
     );

@@ -1,0 +1,13 @@
+{
+    "compilerOptions": {
+        "strict": true,
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "target": "esnext",
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "types": []
+    },
+    "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
+    "include": ["src"]
+}
