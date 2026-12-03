@@ -442,6 +442,7 @@ export const kitExports: Record<
     DELETE: createApiExport('DELETE'),
     OPTIONS: createApiExport('OPTIONS'),
     HEAD: createApiExport('HEAD'),
+    QUERY: createApiExport('QUERY'),
     fallback: createApiExport('fallback'),
     // param matching
     match: {
