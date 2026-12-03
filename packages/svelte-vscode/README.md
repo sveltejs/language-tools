@@ -108,11 +108,12 @@ The Svelte language server then turns its own TypeScript features off and keeps 
 
 #### How the mode is decided
 
-The decision is made for the whole workspace (it is assumed to be either all TypeScript 7 or all TypeScript 6), when the Svelte language server starts: if a `tsconfig*.json` or `jsconfig*.json` of the workspace folders (without `node_modules` and folders starting with `.`) mentions `contentMappers` and `svelte`, TypeScript 7 serves the TypeScript features of Svelte files. Changes to these files are picked up automatically.
+The decision is made for the whole workspace (it is assumed to be either all TypeScript 7 or all TypeScript 6), when the Svelte language server starts: if a `tsconfig*.json` or `jsconfig*.json` of the workspace folders (without `node_modules` and folders starting with `.`), or a config it extends, mentions `contentMappers` and `svelte`, TypeScript 7 serves the TypeScript features of Svelte files. Changes to `tsconfig*.json` and `jsconfig*.json` files are picked up automatically.
 
 Known limits:
 
--   A registration that is only inherited through `extends` from a file with another name (e.g. `base.json`), from `.svelte-kit/tsconfig.json` or from a package is not found. Put it into a `tsconfig*.json`/`jsconfig*.json` of the workspace.
+-   Changes to an extended config with another name (e.g. `base.json`) are only picked up when the Svelte language server restarts ("Svelte: Restart Language Server").
+-   An `extends` of a package is followed to the package's `tsconfig.json` or the file it names, not through the `tsconfig` field of the package's `package.json`.
 -   TypeScript 7 only loads content mappers from a `node_modules` inside an open workspace folder. In a monorepo with a hoisted `node_modules`, open the monorepo root. TypeScript 7 reads the workspace folders when its server starts, so after adding a folder, restart the TypeScript 7 server.
 
 ### Usage with Yarn 2 PnP

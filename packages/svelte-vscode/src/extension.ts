@@ -417,8 +417,9 @@ export function activateSvelteLanguageServer(
 
     /**
      * Content mapper mode is decided when the server starts (see the README, "TypeScript 7"): by
-     * whether a `tsconfig*.json`/`jsconfig*.json` mentions the mapper. When one changes and TS7
-     * could serve Svelte files, ask the server again and restart only if the mode would change.
+     * whether a `tsconfig*.json`/`jsconfig*.json` (or a config it extends) mentions the mapper.
+     * When one changes and TS7 could serve Svelte files, ask the server again and restart only if
+     * the mode would change. Extended configs with another name (`base.json`) aren't watched.
      * In TS6 mode the server watches the configs itself. Workspace folder changes restart
      * directly. A change while the server is not running (e.g. restarting) is not checked.
      */

@@ -12,6 +12,8 @@ packages/svelte-vscode/syntaxes/*.yaml
 packages/svelte-vscode/test/*/samples/**/*
 packages/typescript-plugin/src/**/*.js
 packages/typescript-plugin/src/**/*.d.ts
+e2e/.vscode-test/**
+e2e/.results/**
 **/dist
 .github/**
 .history/**
