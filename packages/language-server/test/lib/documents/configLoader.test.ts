@@ -503,16 +503,16 @@ describe('ConfigLoader', () => {
 
             assert.deepStrictEqual(
                 await configLoader.loadConfigForDirectory(normalizePath('/monorepo/packages/b')),
-                { config: configFrom(packageB), configFilePath: packageB }
+                configFrom(packageB)
             );
-            assert.deepStrictEqual(
-                await configLoader.loadConfigForDirectory(normalizePath('/monorepo/packages/a')),
-                { config: configFrom(root), configFilePath: root }
+            const rootConfig = await configLoader.loadConfigForDirectory(
+                normalizePath('/monorepo/packages/a')
             );
-            assert.deepStrictEqual(await configLoader.loadConfigForDirectory(packageC), {
-                config: configFrom(root),
-                configFilePath: root
-            });
+            assert.deepStrictEqual(rootConfig, configFrom(root));
+            // the same object, also through the vite config without the Svelte plugin, and when
+            // that one is cached already: svelte-check groups projects by it
+            assert.strictEqual(await configLoader.loadConfigForDirectory(packageC), rootConfig);
+            assert.strictEqual(await configLoader.loadConfigForDirectory(packageC), rootConfig);
         });
 
         it('uses the fallback without a config', async () => {
@@ -522,10 +522,7 @@ describe('ConfigLoader', () => {
                 (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
                 process.features
             );
-            const { config, configFilePath } = await configLoader.loadConfigForDirectory(
-                normalizePath('/some/path')
-            );
-            assert.strictEqual(configFilePath, undefined);
+            const config = await configLoader.loadConfigForDirectory(normalizePath('/some/path'));
             assert.strictEqual(config.isFallbackConfig, true);
             assert.strictEqual(config.loadConfigError, undefined);
         });
@@ -548,7 +545,7 @@ describe('ConfigLoader', () => {
             });
             assert.deepStrictEqual(
                 await configLoader.loadConfigForDirectory(normalizePath('/monorepo/app')),
-                { config: configFrom(explicit), configFilePath: explicit }
+                configFrom(explicit)
             );
         });
     });

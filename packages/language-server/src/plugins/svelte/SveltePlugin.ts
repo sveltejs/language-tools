@@ -109,7 +109,8 @@ export class SveltePlugin
         DocumentHighlightProvider
 {
     __name = 'svelte';
-    private docManager = new Map<Document, SvelteDocument>();
+    /** Weak: the compiled state of closed documents is released with them */
+    private docManager = new WeakMap<Document, SvelteDocument>();
 
     constructor(
         private configManager: LSConfigManager,

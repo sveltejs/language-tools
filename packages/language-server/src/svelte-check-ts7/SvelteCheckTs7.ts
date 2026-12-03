@@ -101,8 +101,8 @@ export class SvelteCheckTs7 {
     private readonly tsconfigDirectory: string;
     private readonly workspaceFolders: WorkspaceFolder[];
     private readonly cssServices: ReturnType<typeof createLanguageServices> | undefined;
-    /** Per Svelte config file, or per directory of projects without one */
-    private readonly configGroups = new Map<string, SvelteConfigGroup>();
+    /** Per Svelte config (the same object for all projects with the same config file) */
+    private readonly configGroups = new Map<SvelteConfig, SvelteConfigGroup>();
     /** Per directory whose Svelte config was looked up (normalized path) */
     private readonly configGroupsByDirectory = new Map<string, Promise<SvelteConfigGroup>>();
     private api: tsApiAsync.API | undefined;
@@ -235,7 +235,9 @@ export class SvelteCheckTs7 {
                 // The first snapshot reads everything. Changes from now on are for the next one.
                 this.pendingChanges = createFileChanges();
                 if (!this.api) {
-                    // The API process and the content mapper it starts inherit the environment
+                    // The API process and the content mapper it starts inherit the environment.
+                    // The API spawns its process asynchronously: this assumes one instance per
+                    // process (svelte-check), not several started at once with different configs.
                     if (this.options.configPath) {
                         process.env[CONTENT_MAPPER_CONFIG_ENV] = this.options.configPath;
                     } else {
@@ -318,7 +320,13 @@ export class SvelteCheckTs7 {
         for (const group of this.configGroups.values()) {
             for (const file of group.diagnostics.keys()) {
                 if (!svelteFilesToCheck.get(file)?.has(group)) {
+                    // e.g. checked early with the root tsconfig's Svelte config, but in a project
+                    // with another one, or not in a program at all
                     group.diagnostics.delete(file);
+                    const uri = pathToUrl(file);
+                    if (group.docManager.get(uri)) {
+                        group.docManager.closeDocument(uri);
+                    }
                 }
             }
         }
@@ -472,17 +480,14 @@ export class SvelteCheckTs7 {
         const directoryKey = normalizePath(directory);
         let group = this.configGroupsByDirectory.get(directoryKey);
         if (!group) {
-            group = configLoader
-                .loadConfigForDirectory(directory)
-                .then(({ config, configFilePath }) => {
-                    const key = configFilePath ? normalizePath(configFilePath) : directoryKey;
-                    let existing = this.configGroups.get(key);
-                    if (!existing) {
-                        existing = this.createConfigGroup(config);
-                        this.configGroups.set(key, existing);
-                    }
-                    return existing;
-                });
+            group = configLoader.loadConfigForDirectory(directory).then((config) => {
+                let existing = this.configGroups.get(config);
+                if (!existing) {
+                    existing = this.createConfigGroup(config);
+                    this.configGroups.set(config, existing);
+                }
+                return existing;
+            });
             this.configGroupsByDirectory.set(directoryKey, group);
         }
         return group;

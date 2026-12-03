@@ -259,40 +259,33 @@ export class ConfigLoader {
      * (a vite config without the Svelte plugin doesn't count, see `loadConfig`), or the explicit
      * config if the directory is in its scope. The fallback if there's none.
      *
-     * Unlike `getConfig`, this doesn't depend on which configs are loaded already.
-     * `configFilePath` is the file the config comes from, if any: projects with the same one share
-     * the config.
+     * Unlike `getConfig`, this doesn't depend on which configs are loaded already. Directories
+     * with the same config get the same object; each call without a config gets a new fallback.
      */
-    async loadConfigForDirectory(
-        directory: string
-    ): Promise<{ config: SvelteConfig; configFilePath?: string }> {
+    async loadConfigForDirectory(directory: string): Promise<SvelteConfig> {
         if (this.disabled) {
-            return { config: this.getDisabledConfig() };
+            return this.getDisabledConfig();
         }
 
         const configPath = this.searchConfigPathUpwards(directory);
         if (configPath) {
             try {
-                const configFilePath = await this.loadAndCacheConfig(configPath, directory);
-                const config =
-                    this.configFiles.get(configFilePath) ?? this.configFiles.get(configPath);
+                await this.loadAndCacheConfig(configPath, directory);
+                const config = await this.configFilesAsync.get(configPath);
                 if (config) {
-                    return { config, configFilePath };
+                    return config;
                 }
             } catch (error) {
                 // `loadConfig` reports failures as `loadConfigError`, this is for anything else
                 Logger.error('Error while loading config at ', configPath);
                 Logger.error(error);
                 return {
-                    config: {
-                        ...this.useFallbackPreprocessor(directory, true, 'none'),
-                        loadConfigError: error
-                    },
-                    configFilePath: configPath
+                    ...this.useFallbackPreprocessor(directory, true, 'none'),
+                    loadConfigError: error
                 };
             }
         }
-        return { config: this.useFallbackPreprocessor(directory, false, 'none') };
+        return this.useFallbackPreprocessor(directory, false, 'none');
     }
 
     private searchConfigPathUpwards(path: string) {
@@ -538,7 +531,7 @@ export class ConfigLoader {
                 } catch (error) {
                     Logger.error('Could not find the TypeScript project of', file, error);
                 }
-                const { config } = await this.loadConfigForDirectory(
+                const config = await this.loadConfigForDirectory(
                     directory ?? this.path.dirname(file)
                 );
                 this.projectConfigs.set(file, config);
