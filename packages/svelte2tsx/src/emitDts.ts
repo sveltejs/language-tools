@@ -6,6 +6,7 @@ import { tsFacade } from './ts-facade';
 export interface EmitDtsConfig {
     declarationDir: string;
     svelteShimsPath: string;
+    additionalPaths?: string[];
     libRoot?: string;
     tsconfig?: string;
 }
@@ -118,6 +119,7 @@ function loadTsconfig(config: EmitDtsConfig, svelteMap: SvelteMap) {
     // Add ambient functions so TS knows how to resolve its invocations in the
     // code output of svelte2tsx.
     filenames.push(config.svelteShimsPath);
+    filenames.push(...(config.additionalPaths || []));
 
     const absDeclarationDir = path.isAbsolute(config.declarationDir)
         ? config.declarationDir
