@@ -151,9 +151,13 @@ describe('ConfigLoader', () => {
     }
 
     it('should load all config files below and the one inside/above given directory', async () => {
+        const configs = [
+            normalizePath('/some/path/svelte.config.js'),
+            normalizePath('/some/path/below/svelte.config.js')
+        ];
         const configLoader = createConfigLoader(
             mockFdir(['svelte.config.js', 'below/svelte.config.js']),
-            { existsSync: () => true },
+            { existsSync: (p) => configs.includes(p as string) },
             (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
             process.features
         );
@@ -271,6 +275,109 @@ describe('ConfigLoader', () => {
             '/some/path/svelte.config.js'
         );
         assert.deepStrictEqual(nrImportCalls, 1);
+    });
+
+    for (const above of ['svelte.config.js', 'vite.config.js'] as const) {
+        it(`waits for a config closer to the file that is still loading (${above} above)`, async () => {
+            let loadInner!: () => void;
+            const innerLoading = new Promise<void>((resolve) => (loadInner = resolve));
+            const outer = normalizePath(`/some/path/${above}`);
+            const inner = normalizePath('/some/path/inner/svelte.config.js');
+            const configLoader = createConfigLoader(
+                mockFdir([above, 'inner/svelte.config.js']),
+                { existsSync: (p) => p === outer || p === inner },
+                async (module: URL) => {
+                    if (module.toString().includes('/inner/')) {
+                        await innerLoading;
+                    }
+                    return { default: { preprocess: module.toString() } };
+                },
+                process.features,
+                // a vite config without vite-plugin-svelte (e.g. for vitest): the fallback is used
+                async () => undefined
+            );
+            const crawl = configLoader.loadConfigs(normalizePath('/some/path'));
+            await new Promise((resolve) => setTimeout(resolve));
+            assert.ok(configLoader.getConfig(normalizePath('/some/path/comp.svelte')));
+
+            const file = normalizePath('/some/path/inner/comp.svelte');
+            // not the config above, it doesn't apply once the inner one is loaded
+            assert.strictEqual(configLoader.getConfig(file), undefined);
+            const awaited = configLoader.awaitConfig(file);
+            loadInner();
+            assert.deepStrictEqual(await awaited, configFrom(inner));
+            assert.deepStrictEqual(configLoader.getConfig(file), configFrom(inner));
+            await crawl;
+        });
+    }
+
+    it('uses a closer config that is loaded after the one above, without searching the file system for it', async () => {
+        const outer = normalizePath('/some/path/svelte.config.js');
+        const inner = normalizePath('/some/path/inner/svelte.config.js');
+        let nrExistsSyncCalls = 0;
+        const configLoader = createConfigLoader(
+            mockFdir(['svelte.config.js']),
+            {
+                existsSync: (p) => {
+                    nrExistsSyncCalls++;
+                    return p === outer || p === inner;
+                }
+            },
+            async (module: URL) => ({ default: { preprocess: module.toString() } }),
+            process.features
+        );
+        assert.deepStrictEqual(
+            await configLoader.awaitConfig(normalizePath('/some/path/comp.svelte')),
+            configFrom(outer)
+        );
+
+        // e.g. a document opened before the crawl of its project: the closer config isn't known
+        // yet, only the file system knows about it
+        const file = normalizePath('/some/path/inner/comp.svelte');
+        nrExistsSyncCalls = 0;
+        assert.deepStrictEqual(await configLoader.awaitConfig(file), configFrom(outer));
+        assert.deepStrictEqual(nrExistsSyncCalls, 0);
+
+        // the crawl of its project loads it, from then on it applies
+        await configLoader.loadConfigs(normalizePath('/some/path/inner'));
+        await assertFindsConfig(configLoader, '/some/path/inner/comp.svelte', inner);
+    });
+
+    it("doesn't wait for a closer config whose loading failed, the config above applies", async () => {
+        const errorSpy = spy(Logger, 'error');
+        try {
+            let failInner!: (error: Error) => void;
+            const configs = [
+                normalizePath('/some/path/svelte.config.js'),
+                normalizePath('/some/path/inner/svelte.config.js')
+            ];
+            const configLoader = new ConfigLoader(
+                mockFdir(['svelte.config.js', 'inner/svelte.config.js']),
+                { existsSync: (p: string) => configs.includes(p) } as any,
+                path,
+                process.features,
+                (async (directory: string) =>
+                    path.basename(directory) === 'inner'
+                        ? new Promise((_, reject) => (failInner = reject))
+                        : {
+                              config: { preprocess: 'outer' },
+                              configFilePath: path.join(directory, 'svelte.config.js'),
+                              configSource: 'svelte'
+                          }) as any
+            );
+            const crawl = configLoader.loadConfigs(normalizePath('/some/path'));
+            await new Promise((resolve) => setTimeout(resolve));
+
+            const file = normalizePath('/some/path/inner/comp.svelte');
+            const awaited = configLoader.awaitConfig(file);
+            failInner(new Error('kaboom'));
+            assert.deepStrictEqual((await awaited)?.preprocess, 'outer');
+            assert.deepStrictEqual(configLoader.getConfig(file)?.preprocess, 'outer');
+            await crawl;
+            assert.deepStrictEqual(errorSpy.called, true);
+        } finally {
+            errorSpy.restore();
+        }
     });
 
     it('can deal with missing config', () => {

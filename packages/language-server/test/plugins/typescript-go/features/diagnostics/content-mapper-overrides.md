@@ -7,9 +7,11 @@
 ## By design
 
 -   `fixtures/parser-error`, `fixtures/svelte-element-error`: the Svelte plugin reports the compiler error, the middleware drops the mapper's duplicate. TS6 reported it as a TS diagnostic, too.
+-   `fixtures/custom-renderer/svelte-options`: an element that doesn't fit a `use:` function is reported on the directive name (like TS6), instead of the tag name of `expected_tsgo.json` (`svelte-check --tsgo`, which maps through the source map).
 
 ## Need a TypeScript change or a mapper workaround
 
+-   `fixtures/custom-renderer/config`: an `{@attach ...}` that doesn't fit the element is reported over the attributes, starting one character after TS6's range.
 -   `fixtures/import-precedence`: TS7 resolves `./x.svelte` to the content-mapped `x.svelte` even when `x.svelte.d.ts` / `x.d.svelte.ts` exists next to it; TS6's language server preferred the declaration. That's TypeScript's resolver (the same code path as libraries that ship `.svelte` files with declarations). A fix in TypeScript would be the clean one, but it isn't strictly needed: the mapper could serve or forward to the sibling declaration (like the unmerged `6fe51282`, or the review's forwarding prototype); that workaround hasn't been selected.
 -   `fixtures/sveltekit-autotypings`, `fixtures/sveltekit-autotypings-arrow`: `data` comes from the `load` function of `+page.ts`, which TS6's language server typed by rewriting the `.ts` file. A content mapper only transforms the files it's registered for (`.svelte`), so `data` is `any`.
 

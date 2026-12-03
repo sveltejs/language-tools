@@ -100,6 +100,7 @@ function startServer() {
                 namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,
                 accessors: getAccessors(svelteOptions, fileName),
+                customRenderer: getCustomRenderer(svelteOptions, fileName),
                 parse: compiler.parse,
                 version: compiler.VERSION,
                 shimPaths: globalTypes,
@@ -392,6 +393,23 @@ function getAccessors(options: SvelteCompilerOptions, fileName: string): boolean
         }
     }
     return customElement == null ? undefined : !!customElement;
+}
+
+/** The default custom renderer module of the component, `<svelte:options customRenderer>` takes precedence */
+function getCustomRenderer(options: SvelteCompilerOptions, fileName: string): string | undefined {
+    let customRenderer: unknown = options.experimental?.customRenderer;
+    if (typeof customRenderer === 'function') {
+        try {
+            customRenderer = customRenderer({ filename: fileName });
+        } catch (error) {
+            console.warn(
+                `compilerOptions.experimental.customRenderer of the Svelte config threw for ${fileName}:`,
+                error
+            );
+            return undefined;
+        }
+    }
+    return typeof customRenderer === 'string' ? customRenderer : undefined;
 }
 
 function getScriptExtension(

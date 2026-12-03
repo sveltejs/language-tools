@@ -78,6 +78,7 @@
         "dist",
         "README.md",
         "LICENSE",
+        "svelte-custom-renderer.d.ts",
         "svelte-jsx.d.ts",
         "svelte-jsx-v4.d.ts",
         "svelte-native-jsx.d.ts",

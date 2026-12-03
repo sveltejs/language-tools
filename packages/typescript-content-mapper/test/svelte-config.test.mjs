@@ -124,6 +124,36 @@ describe('loadProjectSvelteConfig: reloading', () => {
         assert.equal(compilerOptions.customElement({ filename: '/a/B.svelte' }), false);
     });
 
+    it('keeps `experimental.customRenderer` (a module or a function), drops `true`', async () => {
+        const dir = createProject({}, { 'package.json': pkg });
+        const configFile = path.join(dir, 'svelte.config.js');
+        rewrite(
+            configFile,
+            "export default { compilerOptions: { experimental: { customRenderer: 'three-renderer', async: true } } };"
+        );
+        assert.deepEqual((await loadProjectSvelteConfig(dir)).compilerOptions, {
+            experimental: { customRenderer: 'three-renderer' }
+        });
+
+        rewrite(
+            configFile,
+            "export default { compilerOptions: { experimental: { customRenderer: ({ filename }) => filename.endsWith('.3d.svelte') ? 'three-renderer' : null } } };"
+        );
+        const { compilerOptions } = await loadProjectSvelteConfig(dir);
+        assert.equal(typeof compilerOptions.experimental.customRenderer, 'function');
+        assert.equal(
+            compilerOptions.experimental.customRenderer({ filename: '/a/B.3d.svelte' }),
+            'three-renderer'
+        );
+
+        // `true`: components opt in through `<svelte:options customRenderer>`, no default
+        rewrite(
+            configFile,
+            'export default { compilerOptions: { experimental: { customRenderer: true } } };'
+        );
+        assert.deepEqual((await loadProjectSvelteConfig(dir)).compilerOptions, {});
+    });
+
     it('evaluates an unchanged config only once (ES module and CommonJS)', async () => {
         for (const [name, pkgJson, exportDefault] of [
             ['svelte.config.js', pkg, 'export default'],

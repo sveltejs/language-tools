@@ -375,7 +375,11 @@ export function hasTsExtensions(fileName: string) {
 }
 
 export function isSvelte2tsxShimFile(fileName: string | undefined) {
-    return fileName?.endsWith('svelte-shims.d.ts') || fileName?.endsWith('svelte-shims-v4.d.ts');
+    return (
+        fileName?.endsWith('svelte-shims.d.ts') ||
+        fileName?.endsWith('svelte-shims-v4.d.ts') ||
+        fileName?.endsWith('svelte-custom-renderer.d.ts')
+    );
 }
 
 export function cloneRange(range: Range): Range {

@@ -12,6 +12,10 @@
     },
     "exclude": [
         "./accessors-customElement-configs/**/*",
+        "./custom-renderer/alias/**/*",
+        "./custom-renderer/config/**/*",
+        "./custom-renderer/config-opt-out/**/*",
+        "./custom-renderer/no-tags/**/*",
         "./svelte-native/**/*",
         "./node16/**/*",
         "project-reference/**/*"

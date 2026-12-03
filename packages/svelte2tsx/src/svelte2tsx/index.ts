@@ -31,6 +31,7 @@ function processSvelteTemplate(
         isTsFile?: boolean;
         rewriteExternalImports?: RewriteExternalImportsOptions;
         spanMapGenerator?: SpanMapGenerator | undefined;
+        customRenderer?: string | null;
     }
 ): TemplateProcessResult {
     const { htmlxAst, tags } = parseHtmlx(str.original, parse, options);
@@ -65,6 +66,11 @@ export interface Svelte2TsxOptions {
     };
     shimPaths?: string[];
     generateSpanMapping?: boolean;
+    /**
+     * The default custom renderer module for this component, as resolved from the
+     * `experimental.customRenderer` compiler option. `<svelte:options customRenderer>` takes precedence.
+     */
+    customRenderer?: string | null;
 }
 
 export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
@@ -108,7 +114,8 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         componentDocumentation,
         resolvedStores,
         usesAccessors,
-        isRunes
+        isRunes,
+        customRendererDeclaration
     } = processSvelteTemplate(ts, str, options.parse || parse, {
         ...options,
         svelte5Plus,
@@ -320,6 +327,10 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
             code
         };
     } else {
+        // prepended first so that it ends up after the triple-slash directives
+        if (customRendererDeclaration) {
+            str.prepend(customRendererDeclaration + '\n');
+        }
         if (options.shimPaths) {
             // a copy: callers like the content mapper pass the same array to every call
             for (const shimPath of [...options.shimPaths].reverse()) {

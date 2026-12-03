@@ -1,0 +1,10 @@
+[
+    {
+        "range": { "start": { "line": 5, "character": 6 }, "end": { "line": 5, "character": 10 } },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"bold\"' does not exist in type 'HTMLProps<\"text\", SVGAttributes<any>>'.",
+        "code": 2353,
+        "tags": []
+    }
+]

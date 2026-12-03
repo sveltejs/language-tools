@@ -28,7 +28,7 @@ export function replaceGeneratedNames(text: string): string {
  * directory, or copied to a hidden folder in the project's node_modules
  */
 const shimFileRegex =
-    /[\\/](svelte2tsx|\.svelte2tsx-language-server-files)[\\/](svelte-shims(-v4)?|svelte-jsx(-v4)?|svelte-native-jsx)\.d\.ts$/;
+    /[\\/](svelte2tsx|\.svelte2tsx-language-server-files)[\\/](svelte-shims(-v4)?|svelte-jsx(-v4)?|svelte-native-jsx|svelte-custom-renderer)\.d\.ts$/;
 
 export function isSvelte2tsxShimUri(uri: string): boolean {
     let path = uri;

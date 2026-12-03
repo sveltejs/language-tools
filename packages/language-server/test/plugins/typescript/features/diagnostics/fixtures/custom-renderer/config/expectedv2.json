@@ -1,0 +1,65 @@
+[
+    {
+        "range": { "start": { "line": 25, "character": 6 }, "end": { "line": 25, "character": 7 } },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"x\"' does not exist in type '{ content?: string | undefined; bold?: boolean | undefined; } & RendererAttachments<ThreeObject>'.",
+        "code": 2353,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 26, "character": 17 },
+            "end": { "line": 26, "character": 21 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Property 'geometry' is missing in type 'ThreeObject' but required in type 'Mesh'.",
+        "code": 2741,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 27, "character": 6 },
+            "end": { "line": 27, "character": 14 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Type 'string' is not assignable to type '[number, number, number]'.",
+        "code": 2322,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 28, "character": 6 },
+            "end": { "line": 28, "character": 11 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"class\"' does not exist in type '{ position?: [number, number, number] | undefined; onclick?: (() => void) | undefined; } & RendererAttachments<Mesh>'.",
+        "code": 2353,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 29, "character": 7 },
+            "end": { "line": 29, "character": 16 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"intensity\"' does not exist in type 'RendererAttachments<Light>'.",
+        "code": 2353,
+        "tags": []
+    },
+    {
+        "range": {
+            "start": { "line": 30, "character": 4 },
+            "end": { "line": 30, "character": 30 }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Argument of type '{ [x: symbol]: (node: Light) => void; }' is not assignable to parameter of type '{ content?: string | undefined; bold?: boolean | undefined; } & RendererAttachments<ThreeObject>'.\n  Type '{ [x: symbol]: (node: Light) => void; }' is not assignable to type 'RendererAttachments<ThreeObject>'.\n    'symbol' index signatures are incompatible.\n      Type '(node: Light) => void' is not assignable to type 'false | ((node: ThreeObject) => void | (() => void)) | null | undefined'.\n        Type '(node: Light) => void' is not assignable to type '(node: ThreeObject) => void | (() => void)'.\n          Types of parameters 'node' and 'node' are incompatible.\n            Property 'intensity' is missing in type 'ThreeObject' but required in type 'Light'.",
+        "code": 2345,
+        "tags": []
+    }
+]

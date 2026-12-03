@@ -8,6 +8,10 @@ export interface SvelteCompilerOptions {
     namespace?: string;
     accessors?: boolean;
     customElement?: boolean | ((options: { filename: string }) => boolean);
+    experimental?: {
+        /** The default custom renderer module of the components (`true`: none, components opt in) */
+        customRenderer?: string | ((options: { filename: string }) => unknown);
+    };
 }
 
 export interface ProjectSvelteConfig {
@@ -93,6 +97,15 @@ function pickCompilerOptions(options: Record<string, unknown>): SvelteCompilerOp
     }
     if (typeof options.customElement === 'boolean' || typeof options.customElement === 'function') {
         picked.customElement = options.customElement as SvelteCompilerOptions['customElement'];
+    }
+    const customRenderer = (options.experimental as Record<string, unknown> | undefined)
+        ?.customRenderer;
+    if (typeof customRenderer === 'string' || typeof customRenderer === 'function') {
+        picked.experimental = {
+            customRenderer: customRenderer as NonNullable<
+                SvelteCompilerOptions['experimental']
+            >['customRenderer']
+        };
     }
     return picked;
 }

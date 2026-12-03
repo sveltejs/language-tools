@@ -60,6 +60,7 @@ import { ComponentEvents } from '../svelte2tsx/nodes/ComponentEvents';
 import type { TsFacade } from '../facade';
 import { analyze } from 'periscopic';
 import { handleAttachTag } from './nodes/AttachTag';
+import { surroundWithIgnoreComments } from '../utils/ignore';
 import {
     getExternalImportRewrite,
     RewriteExternalImportsOptions
@@ -85,6 +86,49 @@ export interface TemplateProcessResult {
     resolvedStores: string[];
     usesAccessors: boolean;
     isRunes: boolean;
+    /**
+     * Declaration that needs to be added at the top level of the generated code
+     * if the component uses a custom renderer.
+     */
+    customRendererDeclaration?: string;
+}
+
+/**
+ * Identifier of the typings object used for the elements of a component that uses a custom renderer
+ */
+const CUSTOM_RENDERER_TYPINGS = '$$customRenderer';
+
+/**
+ * Returns the custom renderer module of the component: `<svelte:options customRenderer="...">`
+ * takes precedence over the renderer configured through the compiler options.
+ * `null` means the component renders to the DOM.
+ */
+function getCustomRenderer(ast: TemplateNode, configured: string | null | undefined) {
+    const options = (ast.children as BaseNode[] | undefined)?.find(
+        (node) => node.type === 'Options'
+    );
+    const attribute = (options?.attributes as BaseNode[] | undefined)?.find(
+        (attr) => attr.type === 'Attribute' && attr.name === 'customRenderer'
+    );
+
+    if (!attribute) {
+        return configured || null;
+    }
+
+    const value = Array.isArray(attribute.value) ? attribute.value[0] : undefined;
+    if (value?.type === 'Text') {
+        return value.data ?? value.raw ?? null;
+    }
+    if (
+        (value?.type === 'MustacheTag' || value?.type === 'ExpressionTag') &&
+        value.expression?.type === 'Literal' &&
+        typeof value.expression.value === 'string'
+    ) {
+        return value.expression.value;
+    }
+
+    // `customRenderer={null}` or something we can't statically analyze -> DOM
+    return null;
 }
 
 /**
@@ -107,9 +151,19 @@ export function convertHtmlxToJsx(
         isTsFile?: boolean;
         rewriteExternalImports?: RewriteExternalImportsOptions;
         spanMapGenerator?: SpanMapGenerator | undefined;
+        customRenderer?: string | null;
     } = { svelte5Plus: false }
 ): TemplateProcessResult {
     options.typingsNamespace = options.typingsNamespace || 'svelteHTML';
+    const customRenderer = getCustomRenderer(ast, options.customRenderer);
+    /**
+     * Elements of components that use a custom renderer get their typings from the renderer,
+     * except for the special `svelte:xxx` elements which are not handled by the renderer.
+     */
+    const getTypingsNamespace = (node: BaseNode) =>
+        customRenderer && (!node.name?.startsWith('svelte:') || node.name === 'svelte:element')
+            ? CUSTOM_RENDERER_TYPINGS
+            : options.typingsNamespace;
     const preserveAttributeCase = options.namespace === 'foreign';
     const emitJsDoc = options.emitJsDoc ?? false;
     const isTsFile = options.isTsFile ?? false;
@@ -455,7 +509,7 @@ export function convertHtmlxToJsx(
                                 element.child = new Element(
                                     str,
                                     node,
-                                    options.typingsNamespace,
+                                    getTypingsNamespace(node),
                                     options.spanMapGenerator,
                                     element
                                 );
@@ -464,7 +518,7 @@ export function convertHtmlxToJsx(
                                 element = new Element(
                                     str,
                                     node,
-                                    options.typingsNamespace,
+                                    getTypingsNamespace(node),
                                     options.spanMapGenerator
                                 );
                             }
@@ -683,7 +737,18 @@ export function convertHtmlxToJsx(
     //resolve stores
     const resolvedStores = stores.getStoreNames();
 
+    // The import is only used to infer the node types of the renderer. It's wrapped in ignore comments
+    // so that errors like an unresolvable renderer module (which the compiler reports anyway) are not shown.
+    const customRendererDeclaration = customRenderer
+        ? surroundWithIgnoreComments(
+              `const ${CUSTOM_RENDERER_TYPINGS} = __sveltets_2_customRenderer(${JSON.stringify(
+                  customRenderer
+              )}, () => import(${JSON.stringify(rewriteImportSpecifier(customRenderer))}));`
+          )
+        : undefined;
+
     return {
+        customRendererDeclaration,
         htmlAst: ast,
         moduleScriptTag,
         scriptTag,
@@ -717,15 +782,26 @@ export function htmlx2jsx(
         preserveAttributeCase: boolean;
         typingsNamespace: string;
         svelte5Plus: boolean;
+        customRenderer?: string | null;
     }
 ) {
     const { htmlxAst, tags } = parseHtmlx(htmlx, parse, { ...options });
     const str = new MagicString(htmlx);
 
-    convertHtmlxToJsx(options.typescript, str, htmlxAst, tags, {
-        ...options,
-        namespace: options?.preserveAttributeCase ? 'foreign' : undefined
-    });
+    const { customRendererDeclaration } = convertHtmlxToJsx(
+        options.typescript,
+        str,
+        htmlxAst,
+        tags,
+        {
+            ...options,
+            namespace: options?.preserveAttributeCase ? 'foreign' : undefined
+        }
+    );
+
+    if (customRendererDeclaration) {
+        str.prepend(customRendererDeclaration + '\n');
+    }
 
     return {
         map: str.generateMap({ hires: true }),

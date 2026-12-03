@@ -10,7 +10,7 @@ import { fdir } from 'fdir';
 import _path from 'path';
 import _fs from 'fs';
 import { URL } from 'url';
-import { FileMap } from './fileCollection';
+import { FileMap, FileSet } from './fileCollection';
 
 export type InternalPreprocessorGroup = PreprocessorGroup & {
     /**
@@ -73,7 +73,8 @@ const configRegexWithoutTs =
 export class ConfigLoader {
     private configFiles = new FileMap<SvelteConfig>();
     private configFilesAsync = new FileMap<Promise<SvelteConfig>>();
-    private filePathToConfigPath = new FileMap<string>();
+    /** The config files `loadAndCacheConfig` is loading, they're in `configFiles` when done */
+    private loadingConfigFiles = new FileSet();
     private disabled = false;
     private disabledConfig?: SvelteConfig;
     private loadSvelteConfigTs: boolean;
@@ -266,12 +267,18 @@ export class ConfigLoader {
                 configPath,
                 newConfig.then(({ config }) => config)
             );
-            const { config, configFilePath } = await newConfig;
-            this.configFiles.set(configFilePath, config);
-            if (configFilePath !== configPath) {
-                this.configFiles.set(configPath, config);
+            // Before the first `await`: a `getConfig` right after this started knows it's loading
+            this.loadingConfigFiles.add(configPath);
+            try {
+                const { config, configFilePath } = await newConfig;
+                this.configFiles.set(configFilePath, config);
+                if (configFilePath !== configPath) {
+                    this.configFiles.set(configPath, config);
+                }
+                return configFilePath;
+            } finally {
+                this.loadingConfigFiles.delete(configPath);
             }
-            return configFilePath;
         }
     }
 
@@ -406,6 +413,12 @@ export class ConfigLoader {
      * - if TS intellisense is turned off and the search did not run on tsconfig init
      * - if the file was opened not through the TS service crawl, but through the LSP
      *
+     * Also none while a config closer to the file than the loaded ones is still loading: it's not
+     * known yet which one applies (`awaitConfig` waits for it).
+     *
+     * Not cached: a config closer to the file can be loaded later (e.g. by the crawl of its
+     * project), it applies from then on.
+     *
      * @param file
      */
     getConfig(file: string): SvelteConfig | undefined {
@@ -413,34 +426,33 @@ export class ConfigLoader {
             return this.getDisabledConfig();
         }
 
-        const cached = this.filePathToConfigPath.get(file);
-        if (cached) {
-            return this.configFiles.get(cached);
-        }
-
-        let currentDir = file;
-        let nextDir = this.path.dirname(file);
-        while (currentDir !== nextDir) {
-            currentDir = nextDir;
-            const config = this.tryGetConfigForDirectory(file, currentDir);
-            if (config) {
-                return config;
-            }
-            nextDir = this.path.dirname(currentDir);
-        }
+        const found = this.findConfig(file);
+        return found.loading.length ? undefined : found.config;
     }
 
     /**
-     * Like `getConfig`, but will search for a config above if no config found.
+     * Like `getConfig`, but waits for the configs closer to the file that are still loading, and
+     * will search for a config above if no config found.
      */
     async awaitConfig(file: string): Promise<SvelteConfig | undefined> {
         if (this.disabled) {
             return this.getDisabledConfig();
         }
 
-        const config = this.getConfig(file);
-        if (config) {
-            return config;
+        // A config further up can be loaded while one closer to the file is still loading (the
+        // crawl loads them in parallel): wait for the closer ones. If one fails (logged by
+        // `loadConfig`), the next one above applies.
+        let found = this.findConfig(file);
+        while (found.loading.length) {
+            await Promise.all(
+                found.loading.map((configPath) =>
+                    this.configFilesAsync.get(configPath)?.catch(() => {})
+                )
+            );
+            found = this.findConfig(file);
+        }
+        if (found.config) {
+            return found.config;
         }
 
         const fileDirectory = this.path.dirname(file);
@@ -453,30 +465,46 @@ export class ConfigLoader {
         return this.getConfig(file);
     }
 
-    private tryGetConfigForDirectory(file: string, fromDirectory: string) {
-        if (this.explicitConfigScope && this.isInExplicitConfigScope(file)) {
-            const config = this.configFiles.get(this.explicitConfigScope.configPath);
-            if (config) {
-                this.filePathToConfigPath.set(file, this.explicitConfigScope.configPath);
-                return config;
+    /**
+     * The loaded config closest to the file, and the configs closer to the file than that which are
+     * still loading (`loading`).
+     */
+    private findConfig(
+        file: string
+    ):
+        | { config: SvelteConfig; configPath: string; loading: string[] }
+        | { config?: undefined; loading: string[] } {
+        const loading: string[] = [];
+        for (const configPath of this.getConfigPathCandidates(file)) {
+            if (this.loadingConfigFiles.has(configPath)) {
+                loading.push(configPath);
+                continue;
             }
+            const config = this.configFiles.get(configPath);
+            if (config) {
+                return { config, configPath, loading };
+            }
+        }
+        return { loading };
+    }
+
+    /** The config files that can apply to the file, closest first */
+    private *getConfigPathCandidates(file: string): Generator<string> {
+        if (this.explicitConfigScope && this.isInExplicitConfigScope(file)) {
+            yield this.explicitConfigScope.configPath;
         }
 
-        for (const ending of VITE_CONFIG_EXTENSIONS) {
-            const configPath = this.path.join(fromDirectory, `vite.config.${ending}`);
-            const config = this.configFiles.get(configPath);
-            if (config) {
-                this.filePathToConfigPath.set(file, configPath);
-                return config;
+        let currentDir = file;
+        let nextDir = this.path.dirname(file);
+        while (currentDir !== nextDir) {
+            currentDir = nextDir;
+            for (const ending of VITE_CONFIG_EXTENSIONS) {
+                yield this.path.join(currentDir, `vite.config.${ending}`);
             }
-        }
-        for (const ending of getSvelteConfigExtensions(this.loadSvelteConfigTs)) {
-            const configPath = this.path.join(fromDirectory, `svelte.config.${ending}`);
-            const config = this.configFiles.get(configPath);
-            if (config) {
-                this.filePathToConfigPath.set(file, configPath);
-                return config;
+            for (const ending of getSvelteConfigExtensions(this.loadSvelteConfigTs)) {
+                yield this.path.join(currentDir, `svelte.config.${ending}`);
             }
+            nextDir = this.path.dirname(currentDir);
         }
     }
 

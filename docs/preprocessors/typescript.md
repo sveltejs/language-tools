@@ -195,6 +195,75 @@ export function myAction(node: HTMLElement, parameter: Parameter): ActionReturn<
 }
 ```
 
+### How do I type the tags of a component that uses a custom renderer?
+
+Components that use a [custom renderer](https://svelte.dev/docs/svelte/custom-renderers), either through `<svelte:options customRenderer="...">` or the `experimental.customRenderer` compiler option in your config, get the typings of their tags (elements) from the renderer itself. Renderer authors declare them in the `tags` key of the type argument of `createRenderer` (see [typing tags](https://svelte.dev/docs/svelte/custom-renderers#Typing-tags)):
+
+```ts
+import { createRenderer } from 'svelte/renderer';
+
+export interface ThreeTags {
+    mesh: {
+        attributes: { position?: [number, number, number] };
+        // the node used for `bind:this`, `{@attach ...}` and `use:`
+        node: Mesh;
+    };
+    // replaces the built-in SVG typings for `<text>` inside components that use this renderer
+    text: { attributes: { content?: string } };
+}
+
+export default createRenderer<{
+    fragment: SceneFragment;
+    element: SceneObject;
+    text: SceneText;
+    comment: SceneMarker;
+    tags: ThreeTags;
+}>({
+    // ...
+});
+```
+
+-   Tags declared by the renderer completely replace the built-in DOM typings of elements with the same name, so `<text>` above is no longer checked against the SVG attributes.
+-   Only the listed attributes are accepted, including `class` and `style`. A tag without `attributes` accepts none.
+-   Attachments are always accepted, and receive the tag's `node`. Tags without a `node` use the renderer's `element` type.
+-   Tags that the renderer doesn't declare fall back to the regular typings, which includes your `SvelteHTMLElements` augmentations. To stop that fallback altogether, add a string index signature such as `[name: string]: { attributes: any }`.
+-   It doesn't matter how a component refers to the renderer (package name, alias or relative path), the typings come from the module it resolves to.
+
+To add tags to a renderer, augment its exported interface:
+
+```ts
+// additional-svelte-typings.d.ts
+import type { Group } from 'three-renderer';
+
+declare module 'three-renderer' {
+    interface ThreeTags {
+        group: { attributes: { visible?: boolean }; node: Group };
+    }
+}
+
+export {}; // ensure this is not an ambient module, else types will be overridden instead of augmented
+```
+
+For renderers without typings, or to change the typings of a renderer locally, use the `SvelteCustomRendererElements` and `SvelteCustomRendererNodes` interfaces of `svelte/elements`. They're keyed by the renderer module, written exactly as it appears in `<svelte:options>` or in the config, and take precedence over the typings of the renderer:
+
+```ts
+declare module 'svelte/elements' {
+    export interface SvelteCustomRendererElements {
+        'three-renderer': {
+            text: { content?: string; bold?: boolean };
+        };
+    }
+
+    export interface SvelteCustomRendererNodes {
+        'three-renderer': {
+            text: SceneText;
+        };
+    }
+}
+
+export {};
+```
+
 ### I'm getting deprecation warnings for svelte.JSX / I want to migrate to the new typings
 
 Since `svelte-check` version 3 and VS Code extension version 106, a different transformation is used to get intellisense for Svelte files. This also leads to the old way of enhancing HTML typings being deprecated. You should migrate all usages of `svelte.JSX` away to either `svelte/elements` or the new `svelteHTML` namespace.

@@ -142,10 +142,17 @@ describe('TS7 middleware language feature transforms', () => {
             'file:///repo/node_modules/.pnpm/svelte2tsx%400.7.0/node_modules/svelte2tsx/svelte-jsx-v4.d.ts',
             Range.create(1, 1, 1, 5)
         );
+        const customRenderer = Location.create(
+            'file:///repo/node_modules/.svelte2tsx-language-server-files/svelte-custom-renderer.d.ts',
+            Range.create(1, 1, 1, 5)
+        );
         const user = Location.create('file:///repo/src/Child.svelte', Range.create(1, 31, 1, 36));
 
         it('drops svelte2tsx shim locations and duplicates', () => {
-            assert.deepStrictEqual(transformLocations([shim, user, jsx, { ...user }]), [user]);
+            assert.deepStrictEqual(
+                transformLocations([shim, user, jsx, customRenderer, { ...user }]),
+                [user]
+            );
             assert.strictEqual(transformLocations(shim), null);
             assert.strictEqual(transformLocations(user), user);
         });
