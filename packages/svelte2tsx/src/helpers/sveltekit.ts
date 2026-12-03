@@ -330,6 +330,7 @@ function upsertKitRouteFile(
     insertApiMethod('DELETE');
     insertApiMethod('OPTIONS');
     insertApiMethod('HEAD');
+    insertApiMethod('QUERY');
     insertApiMethod('fallback');
 
     return { addedCode, originalText: source.getFullText() };
