@@ -18,6 +18,8 @@ export type FileNotifications = tsApiAsync.FileNotifications;
 export interface ProjectFileDiagnostics {
     /** Access to that project's program, e.g. for post-processing */
     program: TsApiAccess;
+    /** That project's tsconfig (as in `ProgramFile.tsconfigs`) */
+    tsconfig: string;
     diagnostics: ApiDiagnostic[];
 }
 
@@ -252,14 +254,15 @@ export class Ts7Project {
         };
         results.forEach((projectResult, index) => {
             const program = this.programAccess(projects[index]);
+            const tsconfig = configFileName(projects[index]);
             if (projectResult.semanticallyChecked) {
-                result.semanticallyChecked.set(configFileName(projects[index]), program);
+                result.semanticallyChecked.set(tsconfig, program);
             }
             result.config.push(...projectResult.config);
             result.program.push(...projectResult.program);
             for (const [fileName, diagnostics] of projectResult.files) {
                 const list = result.files.get(fileName) ?? [];
-                list.push({ program, diagnostics });
+                list.push({ program, tsconfig, diagnostics });
                 result.files.set(fileName, list);
             }
         });

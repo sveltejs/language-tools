@@ -1165,8 +1165,112 @@ async function main() {
             ]
         ));
 
+    console.log('\nthe Svelte config: the one of each TypeScript project\n');
+
+    // `export let` is an error in runes mode only
+    const legacyComponent = '<script>\n\texport let name = "";\n</script>\n\n<p>{name}</p>\n';
+    /** @param {boolean} enabled */
+    const runesConfig = (enabled) => `export default { compilerOptions: { runes: ${enabled} } };\n`;
+    test("the tsconfig's Svelte config, not the one nearest to a file (like compiler options)", () =>
+        expectEntries(
+            runSvelteCheck(
+                createWorkspace({
+                    tsconfig: simpleTsconfig,
+                    files: {
+                        'svelte.config.js': runesConfig(true),
+                        'packages/a/Legacy.svelte': legacyComponent,
+                        // next to no tsconfig: not the config of a TypeScript project
+                        'packages/b/svelte.config.js': runesConfig(false),
+                        'packages/b/Legacy.svelte': legacyComponent
+                    }
+                }),
+                { args: ['--experimental-ts7'] }
+            ),
+            [
+                'packages/a/Legacy.svelte legacy_export_invalid ERROR',
+                'packages/b/Legacy.svelte legacy_export_invalid ERROR'
+            ]
+        ));
+    test('each referenced project with its Svelte config, a file in several projects with each of them', () => {
+        const project = JSON.stringify({
+            ...simpleTsconfig,
+            include: ['**/*', '../shared/**/*'],
+            contentMappers: [{ package: CONTENT_MAPPER, extensions: ['.svelte'] }]
+        });
+        return expectEntries(
+            runSvelteCheck(
+                createWorkspace({
+                    tsconfig: { files: [], references: [{ path: './b' }, { path: './c' }] },
+                    contentMappers: false,
+                    files: {
+                        'svelte.config.js': runesConfig(true),
+                        'b/tsconfig.json': project,
+                        'b/svelte.config.js': runesConfig(false),
+                        'b/Legacy.svelte': legacyComponent,
+                        // the config above
+                        'c/tsconfig.json': project,
+                        'c/Legacy.svelte': legacyComponent,
+                        // b: the warning; c: the runes mode error, which ends the compilation
+                        'shared/Shared.svelte': legacyComponent + '<img src="x.png" />\n',
+                        // the same warning in both: reported once
+                        'shared/Image.svelte': '<img src="x.png" />\n'
+                    }
+                }),
+                { args: ['--experimental-ts7'] }
+            ),
+            [
+                'c/Legacy.svelte legacy_export_invalid ERROR',
+                'shared/Image.svelte a11y_missing_attribute WARNING',
+                'shared/Shared.svelte a11y_missing_attribute WARNING',
+                'shared/Shared.svelte legacy_export_invalid ERROR'
+            ]
+        );
+    });
+    test('--config: the Svelte config of all projects, also for TypeScript (the content mapper)', () => {
+        const files = {
+            'svelte.config.js': 'export default {};\n',
+            'config/svelte.config.js':
+                "export default {\n\tcompilerOptions: {\n\t\taccessors: true,\n\t\twarningFilter: (warning) =>\n\t\t\t!['a11y_missing_attribute', 'options_deprecated_accessors'].includes(warning.code)\n\t}\n};\n",
+            // with `accessors`, `foo` is a `number` property of the component instance, else `any`
+            'Child.svelte':
+                '<script lang="ts">\n\texport let foo: number = 1;\n</script>\n\n<img src="x.png" />\n<p>{foo}</p>\n',
+            'read.ts':
+                "import type Child from './Child.svelte';\n\nexport const read = (child: Child): string => child.foo;\n"
+        };
+        return [
+            ...expectEntries(
+                runSvelteCheck(createWorkspace({ tsconfig: simpleTsconfig, files }), {
+                    args: ['--experimental-ts7']
+                }),
+                ['Child.svelte a11y_missing_attribute WARNING']
+            ),
+            ...expectEntries(
+                runSvelteCheck(createWorkspace({ tsconfig: simpleTsconfig, files }), {
+                    args: ['--experimental-ts7', '--config', './config/svelte.config.js']
+                }),
+                ['read.ts 2322 ERROR']
+            )
+        ];
+    });
+
     console.log('\nlike tsc\n');
 
+    test('program-wide errors are errors, e.g. a referenced project without `composite`', () =>
+        expectEntries(
+            runSvelteCheck(
+                createWorkspace({
+                    tsconfig: { ...simpleTsconfig, references: [{ path: './lib' }] },
+                    files: {
+                        ...appWithError,
+                        'lib/tsconfig.json': JSON.stringify(simpleTsconfig),
+                        'lib/index.ts': 'export const x = 1;\n'
+                    }
+                }),
+                { args: ['--experimental-ts7'] }
+            ),
+            // and like tsc, it ends the check of the project
+            ['tsconfig.json 6306 ERROR']
+        ));
     test('syntax errors stop the semantic check (tsc order)', () =>
         expectEntries(
             runSvelteCheck(

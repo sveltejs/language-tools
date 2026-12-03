@@ -35,6 +35,12 @@ const CONFIG_FILE_NAMES = [
 ];
 
 /**
+ * A Svelte config file to use for all projects instead of the one found for each project. svelte-check
+ * sets it for its TypeScript 7 API session when it's given `--config` (see `SvelteCheckTs7.ts`).
+ */
+export const EXPLICIT_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
+
+/**
  * Loads the Svelte config of a project, i.e. the `vite.config` (vite-plugin-svelte or SvelteKit)
  * or `svelte.config` in `dir` or above, as it is on disk now.
  *
@@ -45,8 +51,26 @@ const CONFIG_FILE_NAMES = [
  *
  * Limits (documented in the README): files a config imports are not watched or evaluated again, and
  * every evaluated version of an ES module config stays in memory (config edits are rare).
+ *
+ * With `EXPLICIT_CONFIG_ENV`, that file instead, for every project.
  */
-export async function loadProjectSvelteConfig(dir: string): Promise<ProjectSvelteConfig> {
+export async function loadProjectSvelteConfig(
+    dir: string,
+    env: Record<string, string | undefined> = process.env
+): Promise<ProjectSvelteConfig> {
+    const explicitConfig = env[EXPLICIT_CONFIG_ENV];
+    if (explicitConfig) {
+        const configFile = path.resolve(explicitConfig);
+        const contents = readConfigContents([configFile]);
+        const { compilerOptions } = await load(configFile, hash(contents));
+        return {
+            compilerOptions,
+            configFilePath: configFile,
+            identity: hash(contents),
+            watchedFiles: [configFile]
+        };
+    }
+
     const searchDir = path.resolve(dir);
     const version = hash(readConfigContents(getWatchedFiles(searchDir)));
     const { compilerOptions, configFilePath } = await load(searchDir, version);

@@ -31,6 +31,7 @@ import {
     WorkspaceFolder
 } from 'vscode-languageserver';
 import { IPCMessageReader, IPCMessageWriter, createConnection } from 'vscode-languageserver/node';
+import { dirname } from 'path';
 import {
     DiagnosticsManager,
     PullDiagnosticsManager,
@@ -50,7 +51,13 @@ import {
     OnWatchFileChangesPara,
     LSAndTSDocResolver
 } from './plugins';
-import { debounceThrottle, isNotNullOrUndefined, normalizeUri, urlToPath } from './utils';
+import {
+    debounceThrottle,
+    isNotNullOrUndefined,
+    normalizeUri,
+    pathToUrl,
+    urlToPath
+} from './utils';
 import { FallbackWatcher } from './lib/FallbackWatcher';
 import { configLoader } from './lib/documents/configLoader';
 import { setIsTrusted } from './importPackage';
@@ -245,6 +252,16 @@ export function startServer(options?: LSOptions) {
                   evt.initializationOptions?.tsGoContentMapperOptions,
                   configManager
               );
+        // Like for the content mapper (and in svelte-check), the Svelte config of a Svelte file is
+        // the one of its TypeScript project
+        configLoader.setProjectDirectoryResolver(
+            tsApiService
+                ? async (file) => {
+                      const tsconfig = await tsApiService.getTsconfigOfFile(pathToUrl(file));
+                      return tsconfig && dirname(tsconfig);
+                  }
+                : undefined
+        );
         tsgoResponseTransformer = templateAstLoader
             ? new TsgoResponseTransformer(
                   docManager,

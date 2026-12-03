@@ -105,6 +105,7 @@ The Svelte language server then turns its own TypeScript features off and keeps 
 -   Updating imports when renaming or moving files: TypeScript 7 updates the imports in `.ts`/`.js` files; the imports in Svelte files are updated by this extension. It searches the projects TypeScript 7 has loaded (not the whole workspace) and only updates relative imports (not aliases like `$lib/…`, nor imports with a query like `?raw`).
 -   SvelteKit route files (`+page.ts` etc.) are not typed implicitly: TypeScript 7 does not let a content mapper change `.ts` files. Annotate them with the generated types, e.g. `export const load: PageLoad = …` with `import type { PageLoad } from './$types'`.
 -   TypeScript 7 offers fewer quick fixes and refactorings than TypeScript 6 (for now mainly adding imports).
+-   The Svelte config (`svelte.config.*`, or `vite.config.*` with the Svelte plugin) of a Svelte file is the one of its TypeScript project. In TypeScript 6 mode, it's the one closest to the file. For a Svelte file in no tsconfig, it's the one closest to the file in both modes. (This only makes any difference if you have e.g. a `vite.config.*` in a folder without a `tsconfig.json` and expect it to get picked up)
 
 #### How the mode is decided
 
