@@ -93,6 +93,41 @@ export class TsApiService {
         }
     }
 
+    /**
+     * The tsconfig of the file's default project, `undefined` if no tsconfig contains the file.
+     * Like `didOpen`, the API session opens the file first, which finds and loads its project even
+     * if the client hasn't opened the file in TS7 yet, and releases it again (TS7 counts the opens
+     * per client, the client's own stays).
+     */
+    async getTsconfigOfFile(uri: string): Promise<string | undefined> {
+        let snapshot: Awaited<ReturnType<typeof this.openFile>>;
+        try {
+            snapshot = await this.openFile(uri);
+        } catch (error) {
+            // TS7 fails the request for a file it can't load into any project: a Svelte file in
+            // no tsconfig (the inferred project has no content mapper)
+            if (String(error).includes('no project found')) {
+                return undefined;
+            }
+            throw error;
+        }
+        try {
+            return snapshot.operation.openedFiles[0].project.configFileName;
+        } finally {
+            snapshot
+                .dispose()
+                .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
+            this.tsApi
+                .getCurrentLanguageServerSnapshot({ closeFiles: [{ uri }] })
+                .then((released) => released.dispose())
+                .catch((error) => Logger.error('Failed to close a file in TypeScript', error));
+        }
+    }
+
+    private openFile(uri: string) {
+        return this.tsApi.getCurrentLanguageServerSnapshot({ openFiles: [{ uri }] });
+    }
+
     /** Runs `fn` against all projects loaded in the language server's current snapshot */
     async withLoadedProjects<T>(
         fn: (projects: readonly tsApiAsync.Project[]) => Promise<T>

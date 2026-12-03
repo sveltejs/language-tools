@@ -104,6 +104,10 @@ Add the content mapper to the tsconfig that includes your Svelte files, at the t
 
 Also make sure that its `include` (or `files`) covers your Svelte files. TypeScript only checks the Svelte files that are part of a program, as in the default mode, and without a content mapper for `.svelte` it silently leaves them out.
 
+#### Svelte config
+
+There's one Svelte config (`svelte.config.*`, or `vite.config.*` with `@sveltejs/vite-plugin-svelte`) per TypeScript project: the one in the directory of its tsconfig, or the first one above. It applies to all Svelte files of the project, for the TypeScript and the Svelte compiler diagnostics. When using TS6, the config nearest to each Svelte file is used instead, so if you have a monorepo with a shared tsconfig and switch to TS7, the Svelte configs of the packages below it aren't used anymore. To check packages with their own Svelte config, give them their own tsconfig and reference them from the tsconfig svelte-check checks (`"references"`), or run `svelte-check` in each of the packages separatly (preferred). A Svelte file in several projects is checked with the config of each of them. `--config` sets the Svelte config of all projects.
+
 #### Usage
 
 ```sh

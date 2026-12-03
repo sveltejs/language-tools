@@ -50,6 +50,22 @@ describe('loadProjectSvelteConfig', () => {
         assert.ok(config.watchedFiles.includes(path.join(dir, 'svelte.config.js')));
         assert.ok(!config.watchedFiles.includes(path.join(path.dirname(dir), 'svelte.config.js')));
     });
+
+    it('uses the explicit config of svelte-check --config instead, and only watches that', async () => {
+        const dir = createProject({}, { 'package.json': pkg, 'app/tsconfig.json': '{}' });
+        writeFile(
+            path.join(dir, 'app', 'svelte.config.js'),
+            "export default { compilerOptions: { namespace: 'foreign' } };"
+        );
+        const explicit = path.join(dir, 'config', 'svelte.config.js');
+        writeFile(explicit, 'export default { compilerOptions: { accessors: true } };');
+        const config = await loadProjectSvelteConfig(path.join(dir, 'app'), {
+            SVELTE_TS_CONTENT_MAPPER_CONFIG: explicit
+        });
+        assert.deepEqual(config.compilerOptions, { accessors: true });
+        assert.equal(config.configFilePath, explicit);
+        assert.deepEqual(config.watchedFiles, [explicit]);
+    });
 });
 
 describe('loadProjectSvelteConfig: reloading', () => {

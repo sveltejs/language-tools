@@ -14,6 +14,10 @@ Install it next to `typescript` and `svelte`, and register it in your `tsconfig.
 
 TypeScript takes the `extensions` (`.svelte`) from the mapper's package. `tsc` needs `--runExternalCode` to run content mappers.
 
+## Which Svelte config applies
+
+Each TypeScript project has one Svelte config: the first `vite.config.*` with a Svelte (or SvelteKit) plugin, or `svelte.config.*`, in the directory of its tsconfig or above.
+
 ## Which TypeScript parses the scripts
 
 The mapper has no TypeScript of its own. It uses the first of:

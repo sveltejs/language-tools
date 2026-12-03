@@ -38,6 +38,12 @@ export interface ExplicitConfigScope {
     rootDirectory: string;
 }
 
+/**
+ * The directory whose Svelte config applies to a file: the one of the tsconfig of its TypeScript
+ * project, `undefined` if it's in none (see `setProjectDirectoryResolver`)
+ */
+export type ProjectDirectoryResolver = (file: string) => Promise<string | undefined>;
+
 type LoadConfigFromDirectoryFn = typeof loadConfigFromDirectory;
 
 interface LoadedSvelteConfig {
@@ -79,6 +85,10 @@ export class ConfigLoader {
     private loadSvelteConfigTs: boolean;
     private explicitConfigScope?: ExplicitConfigScope;
     private fallbackWithoutTypeScript = false;
+    private projectDirectoryResolver?: ProjectDirectoryResolver;
+    /** With `projectDirectoryResolver`: the config of each file, while and once it's resolved */
+    private projectConfigsAsync = new FileMap<Promise<SvelteConfig>>();
+    private projectConfigs = new FileMap<SvelteConfig>();
 
     constructor(
         private globSync: typeof fdir,
@@ -108,6 +118,19 @@ export class ConfigLoader {
      */
     setFallbackWithoutTypeScript(withoutTypeScript: boolean): void {
         this.fallbackWithoutTypeScript = withoutTypeScript;
+    }
+
+    /**
+     * TypeScript 7 (content mapper mode): the Svelte config of a file is the one of its TypeScript
+     * project, like the content mapper uses it: the one inside or above the directory of the
+     * project's tsconfig (see `loadConfigForDirectory`). `resolver` returns that directory, or
+     * `undefined` for a file in no configured project, which gets the config of its own directory.
+     * Without a resolver, the config closest to the file applies.
+     */
+    setProjectDirectoryResolver(resolver: ProjectDirectoryResolver | undefined): void {
+        this.projectDirectoryResolver = resolver;
+        this.projectConfigsAsync = new FileMap();
+        this.projectConfigs = new FileMap();
     }
 
     /**
@@ -228,6 +251,48 @@ export class ConfigLoader {
         const path = this.path.join(directory, 'svelte.config.js');
         this.configFilesAsync.set(path, Promise.resolve(fallback));
         this.configFiles.set(path, fallback);
+    }
+
+    /**
+     * The Svelte config of a project in `directory` (the directory of its tsconfig), loaded if
+     * necessary: the first one inside or above the directory, like `@sveltejs/load-config` finds it
+     * (a vite config without the Svelte plugin doesn't count, see `loadConfig`), or the explicit
+     * config if the directory is in its scope. The fallback if there's none.
+     *
+     * Unlike `getConfig`, this doesn't depend on which configs are loaded already.
+     * `configFilePath` is the file the config comes from, if any: projects with the same one share
+     * the config.
+     */
+    async loadConfigForDirectory(
+        directory: string
+    ): Promise<{ config: SvelteConfig; configFilePath?: string }> {
+        if (this.disabled) {
+            return { config: this.getDisabledConfig() };
+        }
+
+        const configPath = this.searchConfigPathUpwards(directory);
+        if (configPath) {
+            try {
+                const configFilePath = await this.loadAndCacheConfig(configPath, directory);
+                const config =
+                    this.configFiles.get(configFilePath) ?? this.configFiles.get(configPath);
+                if (config) {
+                    return { config, configFilePath };
+                }
+            } catch (error) {
+                // `loadConfig` reports failures as `loadConfigError`, this is for anything else
+                Logger.error('Error while loading config at ', configPath);
+                Logger.error(error);
+                return {
+                    config: {
+                        ...this.useFallbackPreprocessor(directory, true, 'none'),
+                        loadConfigError: error
+                    },
+                    configFilePath: configPath
+                };
+            }
+        }
+        return { config: this.useFallbackPreprocessor(directory, false, 'none') };
     }
 
     private searchConfigPathUpwards(path: string) {
@@ -412,6 +477,10 @@ export class ConfigLoader {
         if (this.disabled) {
             return this.getDisabledConfig();
         }
+        if (this.projectDirectoryResolver && file) {
+            // known once `awaitConfig` resolved it
+            return this.projectConfigs.get(file);
+        }
 
         const cached = this.filePathToConfigPath.get(file);
         if (cached) {
@@ -437,6 +506,9 @@ export class ConfigLoader {
         if (this.disabled) {
             return this.getDisabledConfig();
         }
+        if (this.projectDirectoryResolver && file) {
+            return this.awaitProjectConfig(file, this.projectDirectoryResolver);
+        }
 
         const config = this.getConfig(file);
         if (config) {
@@ -451,6 +523,30 @@ export class ConfigLoader {
             await this.addFallbackConfig(fileDirectory);
         }
         return this.getConfig(file);
+    }
+
+    private awaitProjectConfig(
+        file: string,
+        resolver: ProjectDirectoryResolver
+    ): Promise<SvelteConfig> {
+        let config = this.projectConfigsAsync.get(file);
+        if (!config) {
+            config = (async () => {
+                let directory: string | undefined;
+                try {
+                    directory = await resolver(file);
+                } catch (error) {
+                    Logger.error('Could not find the TypeScript project of', file, error);
+                }
+                const { config } = await this.loadConfigForDirectory(
+                    directory ?? this.path.dirname(file)
+                );
+                this.projectConfigs.set(file, config);
+                return config;
+            })();
+            this.projectConfigsAsync.set(file, config);
+        }
+        return config;
     }
 
     private tryGetConfigForDirectory(file: string, fromDirectory: string) {
