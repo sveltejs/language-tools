@@ -58,6 +58,35 @@ describe('span maps', function () {
     });
 });
 
+describe('span maps: one-character edits', () => {
+    it('keeps the authored text after the edit verbatim (the generics attribute)', () => {
+        const value = 'T extends { id: string }, K extends keyof T';
+        const input = `<script lang="ts" generics="${value}">\n    export let item: T;\n    export let key: K;\n</script>\n{item[key]}`;
+        const { code, spanMappings } = svelte2tsx(input, {
+            filename: 'Input.svelte',
+            isTsFile: true,
+            mode: 'ts',
+            generateSpanMapping: true
+        });
+        const start = input.indexOf(value);
+        const index = spanMappings.findIndex(([, , originalStart]) => originalStart === start);
+        const [virtualStart, virtualLength, , originalLength, kind] = spanMappings[index];
+        // one Verbatim segment, so that completions, hover and rename work in the whole value
+        assert.deepStrictEqual([kind, originalLength], [SpanMapKind.Verbatim, value.length]);
+        assert.strictEqual(code.slice(virtualStart, virtualStart + virtualLength), value);
+        // after the atom of the edit (the quote becomes `<`)
+        const atom = spanMappings[index - 1];
+        assert.deepStrictEqual(atom.slice(0, 5), [
+            virtualStart - 1,
+            1,
+            start - 1,
+            1,
+            SpanMapKind.Atom
+        ]);
+        assert.strictEqual(code[virtualStart - 1], '<');
+    });
+});
+
 describe('span maps: attribute names', () => {
     it('keeps one-character attribute names verbatim (completions at `<Child v|`)', () => {
         const input = '<script lang="ts">import Child from "./Child.svelte";</script>\n<Child v />';
