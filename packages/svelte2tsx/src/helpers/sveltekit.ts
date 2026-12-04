@@ -309,7 +309,7 @@ function upsertKitRouteFile(
     addTypeToVariable(exports, surround, insert, isTsFile, 'ssr', `boolean`);
     addTypeToVariable(exports, surround, insert, isTsFile, 'csr', `boolean`);
 
-    // add types to GET/PUT/POST/PATCH/DELETE/OPTIONS/HEAD if not explicitly typed
+    // add types to GET/PUT/POST/PATCH/DELETE/OPTIONS/HEAD/QUERY if not explicitly typed
     const insertApiMethod = (name: string) => {
         addTypeToFunction(
             ts,
@@ -330,6 +330,7 @@ function upsertKitRouteFile(
     insertApiMethod('DELETE');
     insertApiMethod('OPTIONS');
     insertApiMethod('HEAD');
+    insertApiMethod('QUERY');
     insertApiMethod('fallback');
 
     return { addedCode, originalText: source.getFullText() };

@@ -28,10 +28,7 @@ export class GlobalVars {
         }
 
         this.watchedFiles = filesToWatch;
-        if (this.fsWatcher) {
-            this.fsWatcher.close();
-            this.globalVars.clear();
-        }
+        this.stopWatching();
 
         const paths = new Set<string>();
         const includePatterns = new Set<string>();
@@ -59,6 +56,13 @@ export class GlobalVars {
                 this.updateForFile(file);
             })
             .addListener('unlink', (file) => this.globalVars.delete(file));
+    }
+
+    stopWatching() {
+        if (this.fsWatcher) {
+            this.fsWatcher.close();
+            this.globalVars.clear();
+        }
     }
 
     private createIgnoreMatcher(includePatterns: Set<string>) {

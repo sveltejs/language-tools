@@ -11,7 +11,6 @@ import _path from 'path';
 import _fs from 'fs';
 import { URL } from 'url';
 import { FileMap } from './fileCollection';
-import ts from 'typescript';
 
 export type InternalPreprocessorGroup = PreprocessorGroup & {
     /**
@@ -39,7 +38,18 @@ export interface ExplicitConfigScope {
     rootDirectory: string;
 }
 
+/**
+ * The directory whose Svelte config applies to a file: the one of the tsconfig of its TypeScript
+ * project, `undefined` if it's in none (see `setProjectDirectoryResolver`)
+ */
+export type ProjectDirectoryResolver = (file: string) => Promise<string | undefined>;
+
 type LoadConfigFromDirectoryFn = typeof loadConfigFromDirectory;
+
+interface LoadedSvelteConfig {
+    config: SvelteConfig;
+    configFilePath: string;
+}
 
 const DEFAULT_OPTIONS: CompileOptions = {
     dev: true
@@ -71,8 +81,14 @@ export class ConfigLoader {
     private configFilesAsync = new FileMap<Promise<SvelteConfig>>();
     private filePathToConfigPath = new FileMap<string>();
     private disabled = false;
+    private disabledConfig?: SvelteConfig;
     private loadSvelteConfigTs: boolean;
     private explicitConfigScope?: ExplicitConfigScope;
+    private fallbackWithoutTypeScript = false;
+    private projectDirectoryResolver?: ProjectDirectoryResolver;
+    /** With `projectDirectoryResolver`: the config of each file, while and once it's resolved */
+    private projectConfigsAsync = new FileMap<Promise<SvelteConfig>>();
+    private projectConfigs = new FileMap<SvelteConfig>();
 
     constructor(
         private globSync: typeof fdir,
@@ -92,6 +108,45 @@ export class ConfigLoader {
      */
     setDisabled(disabled: boolean): void {
         this.disabled = disabled;
+    }
+
+    /**
+     * Keep TypeScript out of the automatic fallback preprocessing, used when there's no Svelte
+     * config: svelte-preprocess doesn't transpile TypeScript, and the barebones TypeScript
+     * preprocessor isn't used. For svelte-check on TypeScript 7, which has no JS compiler API (and
+     * Svelte 5, which parses TypeScript itself).
+     */
+    setFallbackWithoutTypeScript(withoutTypeScript: boolean): void {
+        this.fallbackWithoutTypeScript = withoutTypeScript;
+    }
+
+    /**
+     * TypeScript 7 (content mapper mode): the Svelte config of a file is the one of its TypeScript
+     * project, like the content mapper uses it: the one inside or above the directory of the
+     * project's tsconfig (see `loadConfigForDirectory`). `resolver` returns that directory, or
+     * `undefined` for a file in no configured project, which gets the config of its own directory.
+     * Without a resolver, the config closest to the file applies.
+     */
+    setProjectDirectoryResolver(resolver: ProjectDirectoryResolver | undefined): void {
+        this.projectDirectoryResolver = resolver;
+        this.projectConfigsAsync = new FileMap();
+        this.projectConfigs = new FileMap();
+    }
+
+    /**
+     * Config loading is disabled: don't search for config files, use the fallback right away.
+     * Workspace packages are not resolved in that case either (see `importPackage.ts`),
+     * so this is the built-in TypeScript-only preprocessor.
+     */
+    private getDisabledConfig(): SvelteConfig {
+        return (this.disabledConfig ??= {
+            ...this.useFallbackPreprocessor('', false, 'none'),
+            compilerOptions: {
+                ...DEFAULT_OPTIONS,
+                ...NO_GENERATE
+            },
+            loadConfigError: new Error('Config loading is disabled')
+        });
     }
 
     /**
@@ -119,6 +174,10 @@ export class ConfigLoader {
      * @param directory Directory where to load the configs from
      */
     async loadConfigs(directory: string): Promise<void> {
+        if (this.disabled) {
+            return;
+        }
+
         // TODO at some point we gotta find a good way to not do this anymore. Nowadays most if not all projects have one svelte.config/vite.config file at the root of the project,
         // no need to traverse each time when there's a tsconfig.json. Something like "if Svelte 5 && tsconfig.json found then don't?"
         const targetRegex = this.loadSvelteConfigTs ? configRegex : configRegexWithoutTs;
@@ -194,6 +253,41 @@ export class ConfigLoader {
         this.configFiles.set(path, fallback);
     }
 
+    /**
+     * The Svelte config of a project in `directory` (the directory of its tsconfig), loaded if
+     * necessary: the first one inside or above the directory, like `@sveltejs/load-config` finds it
+     * (a vite config without the Svelte plugin doesn't count, see `loadConfig`), or the explicit
+     * config if the directory is in its scope. The fallback if there's none.
+     *
+     * Unlike `getConfig`, this doesn't depend on which configs are loaded already. Directories
+     * with the same config get the same object; each call without a config gets a new fallback.
+     */
+    async loadConfigForDirectory(directory: string): Promise<SvelteConfig> {
+        if (this.disabled) {
+            return this.getDisabledConfig();
+        }
+
+        const configPath = this.searchConfigPathUpwards(directory);
+        if (configPath) {
+            try {
+                await this.loadAndCacheConfig(configPath, directory);
+                const config = await this.configFilesAsync.get(configPath);
+                if (config) {
+                    return config;
+                }
+            } catch (error) {
+                // `loadConfig` reports failures as `loadConfigError`, this is for anything else
+                Logger.error('Error while loading config at ', configPath);
+                Logger.error(error);
+                return {
+                    ...this.useFallbackPreprocessor(directory, true, 'none'),
+                    loadConfigError: error
+                };
+            }
+        }
+        return this.useFallbackPreprocessor(directory, false, 'none');
+    }
+
     private searchConfigPathUpwards(path: string) {
         if (this.explicitConfigScope && this.isInExplicitConfigScope(path)) {
             return this.explicitConfigScope.configPath;
@@ -219,7 +313,7 @@ export class ConfigLoader {
         }
     }
 
-    private async loadAndCacheConfig(configPath: string, directory: string) {
+    private async loadAndCacheConfig(configPath: string, directory: string): Promise<string> {
         const loadingConfig = this.configFilesAsync.get(configPath);
         if (loadingConfig) {
             await loadingConfig;
@@ -239,7 +333,7 @@ export class ConfigLoader {
         }
     }
 
-    private async loadConfig(configPath: string, directory: string) {
+    private async loadConfig(configPath: string, directory: string): Promise<LoadedSvelteConfig> {
         const configDirectory = this.path.dirname(configPath);
 
         if (this.disabled) {
@@ -257,12 +351,12 @@ export class ConfigLoader {
             };
         }
 
+        const isExplicitConfig =
+            !!this.explicitConfigScope &&
+            configPath === this.explicitConfigScope.configPath &&
+            this.isInExplicitConfigScope(directory);
         const result = await this.loadFromDirectory(
-            this.explicitConfigScope &&
-                configPath === this.explicitConfigScope.configPath &&
-                this.isInExplicitConfigScope(directory)
-                ? configPath
-                : configDirectory,
+            isExplicitConfig ? configPath : configDirectory,
             { traverse: false }
         );
 
@@ -316,6 +410,23 @@ export class ConfigLoader {
             Logger.log('No Svelte config found at ', errorConfigPath);
         }
 
+        if (!loadFailed && configSource === 'vite' && !isExplicitConfig) {
+            // Not a Svelte config, so treat it like there was no vite config: use the config above
+            // (for example a svelte.config.js at the monorepo root) or the fallback.
+            return (
+                (await this.loadConfigAbove(configDirectory, directory)) ?? {
+                    config: {
+                        ...this.useFallbackPreprocessor(directory, false, 'none'),
+                        compilerOptions: {
+                            ...DEFAULT_OPTIONS,
+                            ...NO_GENERATE
+                        }
+                    },
+                    configFilePath: configPath
+                }
+            );
+        }
+
         return {
             config: {
                 ...this.useFallbackPreprocessor(directory, true, configSource),
@@ -330,6 +441,22 @@ export class ConfigLoader {
         };
     }
 
+    private async loadConfigAbove(
+        configDirectory: string,
+        directory: string
+    ): Promise<LoadedSvelteConfig | undefined> {
+        const parentDirectory = this.path.dirname(configDirectory);
+        const configPath =
+            parentDirectory !== configDirectory && this.searchConfigPathUpwards(parentDirectory);
+        if (!configPath) {
+            return;
+        }
+
+        const configFilePath = await this.loadAndCacheConfig(configPath, directory);
+        const config = await this.configFilesAsync.get(configPath);
+        return config && { config, configFilePath };
+    }
+
     /**
      * Returns config associated to file. If no config is found, the file
      * was called in a context where no config file search was done before,
@@ -340,6 +467,14 @@ export class ConfigLoader {
      * @param file
      */
     getConfig(file: string): SvelteConfig | undefined {
+        if (this.disabled) {
+            return this.getDisabledConfig();
+        }
+        if (this.projectDirectoryResolver && file) {
+            // known once `awaitConfig` resolved it
+            return this.projectConfigs.get(file);
+        }
+
         const cached = this.filePathToConfigPath.get(file);
         if (cached) {
             return this.configFiles.get(cached);
@@ -361,6 +496,13 @@ export class ConfigLoader {
      * Like `getConfig`, but will search for a config above if no config found.
      */
     async awaitConfig(file: string): Promise<SvelteConfig | undefined> {
+        if (this.disabled) {
+            return this.getDisabledConfig();
+        }
+        if (this.projectDirectoryResolver && file) {
+            return this.awaitProjectConfig(file, this.projectDirectoryResolver);
+        }
+
         const config = this.getConfig(file);
         if (config) {
             return config;
@@ -374,6 +516,30 @@ export class ConfigLoader {
             await this.addFallbackConfig(fileDirectory);
         }
         return this.getConfig(file);
+    }
+
+    private awaitProjectConfig(
+        file: string,
+        resolver: ProjectDirectoryResolver
+    ): Promise<SvelteConfig> {
+        let config = this.projectConfigsAsync.get(file);
+        if (!config) {
+            config = (async () => {
+                let directory: string | undefined;
+                try {
+                    directory = await resolver(file);
+                } catch (error) {
+                    Logger.error('Could not find the TypeScript project of', file, error);
+                }
+                const config = await this.loadConfigForDirectory(
+                    directory ?? this.path.dirname(file)
+                );
+                this.projectConfigs.set(file, config);
+                return config;
+            })();
+            this.projectConfigsAsync.set(file, config);
+        }
+        return config;
     }
 
     private tryGetConfigForDirectory(file: string, fromDirectory: string) {
@@ -416,24 +582,36 @@ export class ConfigLoader {
             );
             return {
                 preprocess: sveltePreprocess({
-                    // 4.x does not have transpileOnly anymore, but if the user has version 3.x
-                    // in his repo, that one is loaded instead, for which we still need this.
-                    typescript: {
-                        transpileOnly: true,
-                        compilerOptions: { sourceMap: true, inlineSourceMap: false }
-                    }
+                    typescript: this.fallbackWithoutTypeScript
+                        ? false
+                        : {
+                              // 4.x does not have transpileOnly anymore, but if the user has version 3.x
+                              // in his repo, that one is loaded instead, for which we still need this.
+                              transpileOnly: true,
+                              compilerOptions: { sourceMap: true, inlineSourceMap: false }
+                          }
                 }),
                 isFallbackConfig: true
             };
         } catch (e) {
+            if (this.fallbackWithoutTypeScript) {
+                return { isFallbackConfig: true };
+            }
             // User doesn't have svelte-preprocess installed, provide a barebones TS preprocessor
             return {
                 preprocess: {
                     // @ts-ignore name property exists in Svelte 4 onwards
                     name: 'svelte-language-tools-ts-fallback-preprocessor',
-                    script: ({ content, attributes, filename }) => {
+                    script: async ({ content, attributes, filename }) => {
                         if (attributes.lang !== 'ts') return;
 
+                        // loaded lazily, so that loading the config doesn't load TypeScript
+                        const { default: ts } = await import('typescript');
+                        if (typeof ts?.transpileModule !== 'function') {
+                            // TypeScript 7 installed as `typescript` has no JS compiler API.
+                            // Svelte 5 compiles TypeScript (without enums etc.) itself.
+                            return;
+                        }
                         const { outputText, sourceMapText } = ts.transpileModule(content, {
                             fileName: filename,
                             compilerOptions: {

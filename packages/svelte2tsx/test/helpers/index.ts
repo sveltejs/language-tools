@@ -112,6 +112,14 @@ describe('Internal Helpers - upsertKitFile', () => {
         );
     });
 
+    it('upserts QUERY async function', () => {
+        upsert(
+            '+server.ts',
+            `export async function QUERY(e) {}`,
+            `export async function QUERY(e: import('./$types.js').RequestEvent) : Promise<Response> {}`
+        );
+    });
+
     it('upserts load const with paranthesis', () => {
         upsert(
             '+page.ts',

@@ -1,6 +1,8 @@
-import * as syncApi from '@typescript/native/unstable/sync';
-import * as syncAst from '@typescript/native/unstable/ast';
-import * as syncFs from '@typescript/native/unstable/fs';
+// Types only: at runtime, the modules are loaded from the project's TypeScript 7,
+// from `/unstable/*` with TypeScript 7.0 (see below)
+import type * as syncApi from '@typescript/native/sync';
+import type * as syncAst from '@typescript/native/ast';
+import type * as syncFs from '@typescript/native/fs';
 import { pathToFileURL } from 'url';
 
 interface PkgInfo {
@@ -14,16 +16,23 @@ interface PkgInfo {
     bin: Record<string, string>;
 }
 
-export function tryParseTsGoVersion(tsconfigPath: string): PkgInfo | null {
+/**
+ * package.json `name` of each accepted TypeScript 7 package, mapped to its compiler bin.
+ * `typescript` also covers the `@typescript/native` alias. tsrs is a Rust port of TypeScript 7.
+ */
+export const TS7_BINS: Record<string, string> = {
+    typescript: 'tsc',
+    '@typescript/native-preview': 'tsgo',
+    tsrs: 'tsrs'
+};
+
+export function tryParseTs7Version(tsconfigPath: string): PkgInfo | null {
     const pkg =
         tryParsePkg(tsconfigPath, '@typescript/native') ??
-        tryParsePkg(tsconfigPath, '@typescript/native-preview');
+        tryParsePkg(tsconfigPath, '@typescript/native-preview') ??
+        tryParsePkg(tsconfigPath, 'tsrs');
 
-    if (
-        pkg &&
-        (pkg.pkgJsonName === 'typescript' || pkg.pkgJsonName === '@typescript/native-preview') &&
-        pkg.major >= 7
-    ) {
+    if (pkg && pkg.pkgJsonName in TS7_BINS && pkg.major >= 7) {
         return pkg;
     }
 
@@ -32,9 +41,10 @@ export function tryParseTsGoVersion(tsconfigPath: string): PkgInfo | null {
 
 export function formatTsGoNotFoundError(flagName: string) {
     return (
-        `svelte-check ${flagName} requires TypeScript 7 to be installed in the workspace.` +
-        `You can setup TypeScript 7 with an npm alias via the following command.\n` +
-        `npm install --save-dev typescript@~6 @typescript/native@npm:typescript@7\n`
+        `svelte-check ${flagName} requires TypeScript 7 installed as \`@typescript/native\` (or \`@typescript/native-preview\`, or \`tsrs\`) ` +
+        'next to TypeScript 6 as `typescript`. You can set up both versions with an npm alias:\n' +
+        'npm install --save-dev typescript@~6 @typescript/native@npm:typescript@7\n' +
+        'For TypeScript 7.1, svelte-check --experimental-ts7 is recommended instead (see the README).\n'
     );
 }
 

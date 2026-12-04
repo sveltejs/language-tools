@@ -1,0 +1,21 @@
+{
+    "name": "@svelte/e2e",
+    "private": true,
+    "description": "End-to-end harness: runs the Svelte extension together with the TypeScript 7 extension in a real VS Code",
+    "type": "module",
+    "scripts": {
+        "postinstall": "node scripts/link-fixtures.mjs",
+        "e2e": "node scripts/run.mjs fixtures",
+        "e2e:features": "node scripts/run.mjs features && node scripts/run.mjs features-ts6",
+        "e2e:lifecycle": "node scripts/run.mjs lifecycle && node scripts/run.mjs hoisted && node scripts/run.mjs old-server",
+        "e2e:all": "pnpm e2e && pnpm e2e:features && pnpm e2e:lifecycle",
+        "e2e:project": "node scripts/run.mjs project",
+        "lsp-dump": "node scripts/lsp-dump.mjs"
+    },
+    "devDependencies": {
+        "@vscode/test-electron": "^3.1.0",
+        "svelte": "^5.57.3",
+        "typescript-next": "npm:typescript@7.1.0-dev.20261125.1",
+        "vscode-jsonrpc": "^8.2.0"
+    }
+}

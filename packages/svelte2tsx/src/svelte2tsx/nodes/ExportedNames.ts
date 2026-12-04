@@ -1,22 +1,24 @@
 import MagicString from 'magic-string';
-import ts from 'typescript';
+import type ts from 'typescript';
+import type { TsFacade } from '../../facade';
 import { internalHelpers } from '../../helpers';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
 import { preprendStr, overwriteStr } from '../../utils/magic-string';
 import {
     findExportKeyword,
-    getLastLeadingDoc,
+    getLastLeadingDocComment,
     isInterfaceOrTypeDeclaration,
     nextLineOrNonWhitespace
 } from '../utils/tsAst';
 import { HoistableInterfaces } from './HoistableInterfaces';
 import { isKitErrorFile } from '../../helpers/sveltekit';
-import { mapGenerated, SpanMapGenerator } from '../../utils/spanMap';
+import { mapCopy, mapGenerated, SpanMapGenerator } from '../../utils/spanMap';
 
 export function is$$PropsDeclaration(
+    ts: TsFacade,
     node: ts.Node
 ): node is ts.TypeAliasDeclaration | ts.InterfaceDeclaration {
-    return isInterfaceOrTypeDeclaration(node) && node.name.text === '$$Props';
+    return isInterfaceOrTypeDeclaration(ts, node) && node.name.text === '$$Props';
 }
 
 interface ExportedName {
@@ -26,10 +28,25 @@ interface ExportedName {
     required?: boolean;
     doc?: string;
     isNamedExport?: boolean;
+    /**
+     * Original starts of the public name: in declaration mode, their copies in
+     * the props and exports types map there
+     */
+    nameStart?: number;
+    /**
+     * Original starts of the public `type`: in declaration mode, their copies in
+     * the props and exports types map there
+     */
+    typeStart?: number;
+    /**
+     * Original starts of the public `doc`: in declaration mode, their copies in
+     * the props and exports types map there
+     */
+    docStart?: number;
 }
 
 export class ExportedNames {
-    public hoistableInterfaces = new HoistableInterfaces();
+    public hoistableInterfaces: HoistableInterfaces;
     public usesAccessors = false;
     /**
      * Uses the `$$Props` type
@@ -50,6 +67,8 @@ export class ExportedNames {
         comment: '',
         /** The TS type */
         type: '',
+        /** Original start of `type` or `comment`, if it's the user's */
+        start: undefined as number | undefined,
         bindings: [] as string[]
     };
     /** Map of all props and exports. Exposing it publicly is no longer necessary for runes mode */
@@ -61,9 +80,11 @@ export class ExportedNames {
         }
     >();
     private doneDeclarationTransformation = new Set<ts.VariableDeclarationList>();
-    private getters = new Set<string>();
+    /** Name → original start of the name */
+    private getters = new Map<string, number>();
 
     constructor(
+        private ts: TsFacade,
         private str: MagicString,
         private astOffset: number,
         private basename: string,
@@ -72,7 +93,9 @@ export class ExportedNames {
         private isRunes: boolean,
         private emitJsDoc: boolean,
         private spanMapGenerator?: SpanMapGenerator
-    ) {}
+    ) {
+        this.hoistableInterfaces = new HoistableInterfaces(ts);
+    }
 
     /**
      * Emits a Kit type annotation (e.g. `: import('./$types.js').PageData`) either as a
@@ -90,10 +113,10 @@ export class ExportedNames {
     }
 
     handleVariableStatement(node: ts.VariableStatement, parent: ts.Node): void {
-        const exportModifier = findExportKeyword(node);
+        const exportModifier = findExportKeyword(this.ts, node);
         if (exportModifier) {
-            const isLet = node.declarationList.flags === ts.NodeFlags.Let;
-            const isConst = node.declarationList.flags === ts.NodeFlags.Const;
+            const isLet = node.declarationList.flags === this.ts.NodeFlags.Let;
+            const isConst = node.declarationList.flags === this.ts.NodeFlags.Const;
 
             this.handleExportedVariableDeclarationList(node.declarationList, (_, ...args) =>
                 this.addExportForBindingPattern(...args)
@@ -102,10 +125,10 @@ export class ExportedNames {
                 this.propTypeAssertToUserDefined(node.declarationList);
             } else if (isConst) {
                 node.declarationList.forEachChild((n) => {
-                    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
+                    if (this.ts.isVariableDeclaration(n) && this.ts.isIdentifier(n.name)) {
                         this.addGetter(n.name);
 
-                        const type = n.type || ts.getJSDocType(n);
+                        const type = n.type || this.ts.getJSDocType(n);
                         const isKitExport =
                             internalHelpers.isKitRouteFile(this.basename) &&
                             n.name.getText() === 'snapshot';
@@ -121,7 +144,7 @@ export class ExportedNames {
                 });
             }
             this.removeExport(exportModifier.getStart(), exportModifier.end);
-        } else if (ts.isSourceFile(parent)) {
+        } else if (this.ts.isSourceFile(parent)) {
             this.handleExportedVariableDeclarationList(
                 node.declarationList,
                 this.addPossibleExport.bind(this)
@@ -129,7 +152,7 @@ export class ExportedNames {
             for (const declaration of node.declarationList.declarations) {
                 if (
                     declaration.initializer !== undefined &&
-                    ts.isCallExpression(declaration.initializer) &&
+                    this.ts.isCallExpression(declaration.initializer) &&
                     declaration.initializer.expression.getText() === '$props'
                 ) {
                     // @ts-expect-error TS is too stupid to narrow this properly
@@ -141,7 +164,7 @@ export class ExportedNames {
     }
 
     handleExportFunctionOrClass(node: ts.ClassDeclaration | ts.FunctionDeclaration): void {
-        const exportModifier = findExportKeyword(node);
+        const exportModifier = findExportKeyword(this.ts, node);
         if (!exportModifier) {
             return;
         }
@@ -157,7 +180,7 @@ export class ExportedNames {
 
     handleExportDeclaration(node: ts.ExportDeclaration): void {
         const { exportClause } = node;
-        if (ts.isNamedExports(exportClause)) {
+        if (this.ts.isNamedExports(exportClause)) {
             for (const ne of exportClause.elements) {
                 if (ne.propertyName) {
                     this.addExport(ne.propertyName, false, ne.name, undefined, undefined, true);
@@ -177,11 +200,11 @@ export class ExportedNames {
     ): void {
         const bindingLocalNames: string[] = [];
         // Check if the $props() rune uses $bindable()
-        if (ts.isObjectBindingPattern(node.name)) {
+        if (this.ts.isObjectBindingPattern(node.name)) {
             for (const element of node.name.elements) {
                 if (
-                    ts.isIdentifier(element.name) &&
-                    (!element.propertyName || ts.isIdentifier(element.propertyName)) &&
+                    this.ts.isIdentifier(element.name) &&
+                    (!element.propertyName || this.ts.isIdentifier(element.propertyName)) &&
                     !element.dotDotDotToken
                 ) {
                     const name = element.propertyName
@@ -192,10 +215,13 @@ export class ExportedNames {
                         let call = element.initializer;
                         // if it's an as expression we need to check wether the as
                         // expression expression is a call
-                        if (ts.isAsExpression(call)) {
+                        if (this.ts.isAsExpression(call)) {
                             call = call.expression;
                         }
-                        if (ts.isCallExpression(call) && ts.isIdentifier(call.expression)) {
+                        if (
+                            this.ts.isCallExpression(call) &&
+                            this.ts.isIdentifier(call.expression)
+                        ) {
                             if (call.expression.text === '$bindable') {
                                 this.$props.bindings.push(name);
                                 bindingLocalNames.push(element.name.text);
@@ -221,8 +247,9 @@ export class ExportedNames {
 
             const props_type = node.type;
             const type_name = props_type.getText();
-            if (ts.isTypeReferenceNode(props_type)) {
+            if (this.ts.isTypeReferenceNode(props_type)) {
                 this.$props.type = type_name;
+                this.$props.start = this.startOf(props_type);
             } else {
                 // Create a virtual type alias for the unnamed generic and reuse it for the props return type
                 // so that rename, find references etc works seamlessly across components
@@ -254,7 +281,9 @@ export class ExportedNames {
             let start = -1;
             let comment: string;
             // reverse because we want to look at the last comment before the node first
-            for (const c of [...(ts.getLeadingCommentRanges(text, node.pos) || [])].reverse()) {
+            for (const c of [
+                ...(this.ts.getLeadingCommentRanges(text, node.pos) || [])
+            ].reverse()) {
                 const potential_match = text.substring(c.pos, c.end);
                 if (/@type\b/.test(potential_match)) {
                     comment = potential_match;
@@ -264,7 +293,7 @@ export class ExportedNames {
             }
             if (!comment) {
                 for (const c of [
-                    ...(ts.getLeadingCommentRanges(text, node.parent.pos) || []).reverse()
+                    ...(this.ts.getLeadingCommentRanges(text, node.parent.pos) || []).reverse()
                 ]) {
                     const potential_match = text.substring(c.pos, c.end);
                     if (/@type\b/.test(potential_match)) {
@@ -287,6 +316,7 @@ export class ExportedNames {
                 // Complex comment or simple `@type {AType}` comment which we just use as-is.
                 // For the former this means things like rename won't work properly across components.
                 this.$props.comment = comment || '';
+                this.$props.start = comment ? start : undefined;
             }
         }
 
@@ -303,18 +333,19 @@ export class ExportedNames {
         const isKitRouteFile = internalHelpers.isKitRouteFile(this.basename);
         const isKitLayoutFile = isKitRouteFile && this.basename.includes('layout');
 
-        if (ts.isObjectBindingPattern(node.name)) {
+        if (this.ts.isObjectBindingPattern(node.name)) {
             for (const element of node.name.elements) {
                 if (
-                    !ts.isIdentifier(element.name) ||
-                    (element.propertyName && !ts.isIdentifier(element.propertyName)) ||
+                    !this.ts.isIdentifier(element.name) ||
+                    (element.propertyName && !this.ts.isIdentifier(element.propertyName)) ||
                     !!element.dotDotDotToken
                 ) {
                     withUnknown = true;
                 } else {
-                    const name = element.propertyName
-                        ? (element.propertyName as ts.Identifier).text
-                        : element.name.text;
+                    const nameNode = (element.propertyName as ts.Identifier) ?? element.name;
+                    const name = nameNode.text;
+                    // the prop names of the generated props type are copies
+                    const propName = this.copy(name, this.startOf(nameNode));
                     if (isKitRouteFile) {
                         // TODO once we know we can assume SvelteKit 2.16+, simplify this to always using LayoutProps/PageProps
                         if (name === 'data') {
@@ -340,37 +371,37 @@ export class ExportedNames {
                         }
                     } else if (element.initializer) {
                         const initializer =
-                            ts.isCallExpression(element.initializer) &&
-                            ts.isIdentifier(element.initializer.expression) &&
+                            this.ts.isCallExpression(element.initializer) &&
+                            this.ts.isIdentifier(element.initializer.expression) &&
                             element.initializer.expression.text === '$bindable'
                                 ? element.initializer.arguments[0]
                                 : element.initializer;
 
                         const type = !initializer
                             ? 'any'
-                            : ts.isAsExpression(initializer)
+                            : this.ts.isAsExpression(initializer)
                               ? initializer.type.getText()
-                              : ts.isStringLiteral(initializer)
+                              : this.ts.isStringLiteral(initializer)
                                 ? 'string'
-                                : ts.isNumericLiteral(initializer)
+                                : this.ts.isNumericLiteral(initializer)
                                   ? 'number'
-                                  : initializer.kind === ts.SyntaxKind.TrueKeyword ||
-                                      initializer.kind === ts.SyntaxKind.FalseKeyword
+                                  : initializer.kind === this.ts.SyntaxKind.TrueKeyword ||
+                                      initializer.kind === this.ts.SyntaxKind.FalseKeyword
                                     ? 'boolean'
-                                    : ts.isIdentifier(initializer) &&
+                                    : this.ts.isIdentifier(initializer) &&
                                         initializer.text !== 'undefined'
                                       ? `typeof ${initializer.text}`
-                                      : ts.isArrowFunction(initializer)
+                                      : this.ts.isArrowFunction(initializer)
                                         ? 'Function'
-                                        : ts.isObjectLiteralExpression(initializer)
+                                        : this.ts.isObjectLiteralExpression(initializer)
                                           ? 'Record<string, any>'
-                                          : ts.isArrayLiteralExpression(initializer)
+                                          : this.ts.isArrayLiteralExpression(initializer)
                                             ? 'any[]'
                                             : 'any';
 
-                        props.push(`${name}?: ${type}`);
+                        props.push(`${propName}?: ${type}`);
                     } else {
-                        props.push(`${name}: any`);
+                        props.push(`${propName}: any`);
                     }
                 }
             }
@@ -392,26 +423,28 @@ export class ExportedNames {
         }
 
         // Create a virtual type alias for the unnamed generic and reuse it for the props return type
-        // so that rename, find references etc works seamlessly across components
+        // so that rename, find references etc works seamlessly across components.
+        // The alias is always declared, because the props return type refers to it. The variable is only
+        // annotated with it if props were found: `let props = $props()` stays `any`, and names that a
+        // SvelteKit route file doesn't type aren't errors.
+        const annotate = props.length > 0 || withUnknown;
         if (this.isTsFile) {
             this.$props.type = '$$ComponentProps';
-            if (props.length > 0 || withUnknown) {
-                preprendStr(
-                    this.str,
-                    this.getInsertPosForComponentProps(node),
-                    surroundWithIgnoreComments(`;type $$ComponentProps = ${propsStr};`)
-                );
+            preprendStr(
+                this.str,
+                this.getInsertPosForComponentProps(node),
+                surroundWithIgnoreComments(`;type $$ComponentProps = ${propsStr};`)
+            );
+            if (annotate) {
                 preprendStr(this.str, node.name.end + this.astOffset, `: ${this.$props.type}`);
             }
         } else {
             this.$props.comment = '/** @type {$$ComponentProps} */';
-            if (props.length > 0 || withUnknown) {
-                preprendStr(
-                    this.str,
-                    node.pos + this.astOffset,
-                    `/** @typedef {${propsStr}} $$ComponentProps */${this.$props.comment}`
-                );
-            }
+            preprendStr(
+                this.str,
+                node.pos + this.astOffset,
+                `/** @typedef {${propsStr}} $$ComponentProps */${annotate ? this.$props.comment : ''}`
+            );
         }
     }
 
@@ -421,8 +454,9 @@ export class ExportedNames {
         const index = tsAst.statements.indexOf(node.parent.parent);
         if (index > 0) {
             const previousStatement = tsAst.statements[index - 1];
-            if (ts.isImportDeclaration(previousStatement)) {
+            if (this.ts.isImportDeclaration(previousStatement)) {
                 return nextLineOrNonWhitespace(
+                    this.ts,
                     this.str.original,
                     previousStatement.end + this.astOffset
                 );
@@ -451,7 +485,7 @@ export class ExportedNames {
         const handleTypeAssertion = (declaration: ts.VariableDeclaration) => {
             const identifier = declaration.name;
             const tsType = declaration.type;
-            const jsDocType = ts.getJSDocType(declaration);
+            const jsDocType = this.ts.getJSDocType(declaration);
             const type = tsType || jsDocType;
             const name = identifier.getText();
             const isKitExport =
@@ -474,7 +508,7 @@ export class ExportedNames {
             const end = declaration.end + this.astOffset;
 
             if (
-                ts.isIdentifier(identifier) &&
+                this.ts.isIdentifier(identifier) &&
                 // Ensure initialization for proper control flow and to avoid "possibly undefined" type errors.
                 // Also ensure prop is typed as any with a type annotation in TS strict mode
                 (!declaration.initializer ||
@@ -483,7 +517,7 @@ export class ExportedNames {
                     // Edge case: TS infers `export let bla = false` to type `false`.
                     // prevent that by adding the any-wrap in this case, too.
                     (!type &&
-                        [ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.TrueKeyword].includes(
+                        [this.ts.SyntaxKind.FalseKeyword, this.ts.SyntaxKind.TrueKeyword].includes(
                             declaration.initializer.kind
                         )))
             ) {
@@ -516,11 +550,11 @@ export class ExportedNames {
         };
 
         const findComma = (target: ts.Node) =>
-            target.getChildren().filter((child) => child.kind === ts.SyntaxKind.CommaToken);
+            target.getChildren().filter((child) => child.kind === this.ts.SyntaxKind.CommaToken);
         const splitDeclaration = () => {
             const commas = node
                 .getChildren()
-                .filter((child) => child.kind === ts.SyntaxKind.SyntaxList)
+                .filter((child) => child.kind === this.ts.SyntaxKind.SyntaxList)
                 .map(findComma)
                 .reduce((current, previous) => [...current, ...previous], []);
 
@@ -546,17 +580,17 @@ export class ExportedNames {
         list: ts.VariableDeclarationList,
         add: ExportedNames['addPossibleExport']
     ) {
-        const isLet = list.flags === ts.NodeFlags.Let;
-        ts.forEachChild(list, (node) => {
-            if (ts.isVariableDeclaration(node)) {
-                if (ts.isIdentifier(node.name)) {
+        const isLet = list.flags === this.ts.NodeFlags.Let;
+        this.ts.forEachChild(list, (node) => {
+            if (this.ts.isVariableDeclaration(node)) {
+                if (this.ts.isIdentifier(node.name)) {
                     add(list, node.name, isLet, node.name, node.type, !node.initializer);
                 } else if (
-                    ts.isObjectBindingPattern(node.name) ||
-                    ts.isArrayBindingPattern(node.name)
+                    this.ts.isObjectBindingPattern(node.name) ||
+                    this.ts.isArrayBindingPattern(node.name)
                 ) {
-                    ts.forEachChild(node.name, (element) => {
-                        if (ts.isBindingElement(element)) {
+                    this.ts.forEachChild(node.name, (element) => {
+                        if (this.ts.isBindingElement(element)) {
                             add(list, element.name, isLet);
                         }
                     });
@@ -569,7 +603,12 @@ export class ExportedNames {
         if (!node) {
             return;
         }
-        this.getters.add(node.text);
+        this.getters.set(node.text, node.getStart() + this.astOffset);
+    }
+
+    /** `text`, a copy of the original text at `originalStart`, mapped there in declaration mode */
+    private copy(text: string, originalStart: number | undefined): string {
+        return mapCopy(this.spanMapGenerator, text, originalStart);
     }
 
     createClassGetters(generics = ''): string {
@@ -577,38 +616,38 @@ export class ExportedNames {
             // In runes mode, exports are no longer part of props
             return Array.from(this.getters)
                 .map(
-                    (name) =>
-                        `\n    get ${name}() { return ${internalHelpers.renderName}${generics}().exports.${name} }`
+                    ([name, start]) =>
+                        `\n    get ${this.copy(name, start)}() { return ${internalHelpers.renderName}${generics}().exports.${name} }`
                 )
                 .join('');
         } else {
             return Array.from(this.getters)
                 .map(
-                    (name) =>
+                    ([name, start]) =>
                         // getters are const/classes/functions, which are always defined.
                         // We have to remove the `| undefined` from the type here because it was necessary to
                         // be added in a previous step so people are not expected to provide these as props.
-                        `\n    get ${name}() { return __sveltets_2_nonNullable(this.$$prop_def.${name}) }`
+                        `\n    get ${this.copy(name, start)}() { return __sveltets_2_nonNullable(this.$$prop_def.${name}) }`
                 )
                 .join('');
         }
     }
 
     createClassAccessors(): string {
-        const accessors: string[] = [];
+        const accessors: Array<[name: string, start: number | undefined]> = [];
         for (const value of this.exports.values()) {
             if (this.getters.has(value.identifierText)) {
                 continue;
             }
 
-            accessors.push(value.identifierText);
+            accessors.push([value.identifierText, value.nameStart]);
         }
 
         return accessors
             .map(
-                (name) =>
-                    `\n    get ${name}() { return this.$$prop_def.${name} }` +
-                    `\n    /**accessor*/\n    set ${name}(_) {}`
+                ([name, start]) =>
+                    `\n    get ${this.copy(name, start)}() { return this.$$prop_def.${name} }` +
+                    `\n    /**accessor*/\n    set ${this.copy(name, start)}(_) {}`
             )
             .join('');
     }
@@ -625,18 +664,22 @@ export class ExportedNames {
         type: ts.TypeNode = null,
         required = false
     ) {
-        if (!ts.isIdentifier(name)) {
+        if (!this.ts.isIdentifier(name)) {
             return;
         }
 
-        if (target && ts.isIdentifier(target)) {
+        if (target && this.ts.isIdentifier(target)) {
+            const doc = this.getDoc(target);
             this.possibleExports.set(name.text, {
                 declaration,
                 isLet,
                 type: type?.getText(),
                 identifierText: target.text,
                 required,
-                doc: this.getDoc(target)
+                doc: doc?.text,
+                nameStart: this.startOf(target),
+                typeStart: this.startOf(type),
+                docStart: doc?.start
             });
         } else {
             this.possibleExports.set(name.text, {
@@ -659,13 +702,18 @@ export class ExportedNames {
     ): void {
         const existingDeclaration = this.possibleExports.get(name.text);
         if (target) {
+            const doc = this.getDoc(target);
+            const typeText = type?.getText();
             this.exports.set(name.text, {
                 isLet: isLet || existingDeclaration?.isLet,
-                type: type?.getText() || existingDeclaration?.type,
+                type: typeText || existingDeclaration?.type,
                 identifierText: target.text,
                 required: required || existingDeclaration?.required,
-                doc: this.getDoc(target) || existingDeclaration?.doc,
-                isNamedExport
+                doc: doc?.text || existingDeclaration?.doc,
+                isNamedExport,
+                nameStart: this.startOf(target),
+                typeStart: typeText ? this.startOf(type) : existingDeclaration?.typeStart,
+                docStart: doc?.text ? doc.start : existingDeclaration?.docStart
             });
         } else {
             this.exports.set(name.text, {
@@ -673,7 +721,11 @@ export class ExportedNames {
                 type: existingDeclaration?.type,
                 required: existingDeclaration?.required,
                 doc: existingDeclaration?.doc,
-                isNamedExport
+                isNamedExport,
+                // `export { name }`: the declaration if it's known, else the name in the export
+                nameStart: existingDeclaration?.nameStart ?? this.startOf(name),
+                typeStart: existingDeclaration?.typeStart,
+                docStart: existingDeclaration?.docStart
             });
         }
 
@@ -689,8 +741,8 @@ export class ExportedNames {
         type: ts.TypeNode = null,
         required = false
     ): void {
-        if (ts.isIdentifier(name)) {
-            if (!target || ts.isIdentifier(target)) {
+        if (this.ts.isIdentifier(name)) {
+            if (!target || this.ts.isIdentifier(target)) {
                 this.addExport(name, isLet, target as ts.Identifier | null, type, required);
             }
             return;
@@ -698,15 +750,17 @@ export class ExportedNames {
 
         name.elements.forEach((child) => {
             // Skip array binding holes (`[a, , c]`), which have no `name`.
-            if (ts.isOmittedExpression(child)) {
+            if (this.ts.isOmittedExpression(child)) {
                 return;
             }
             this.addExportForBindingPattern(child.name, isLet, undefined, type, required);
         });
     }
 
-    private getDoc(target: ts.BindingName | ts.ModuleExportName) {
-        let doc = undefined;
+    private getDoc(
+        target: ts.BindingName | ts.ModuleExportName
+    ): { text: string; start: number } | undefined {
+        let doc: ReturnType<typeof getLastLeadingDocComment> = undefined;
         // Traverse `a` one up. If the declaration is part of a declaration list,
         // the comment is at this point already
         const variableDeclaration = target?.parent;
@@ -714,14 +768,19 @@ export class ExportedNames {
         const exportExpr = target?.parent?.parent?.parent;
 
         if (variableDeclaration) {
-            doc = getLastLeadingDoc(variableDeclaration);
+            doc = getLastLeadingDocComment(this.ts, variableDeclaration);
         }
 
-        if (exportExpr && !doc) {
-            doc = getLastLeadingDoc(exportExpr);
+        if (exportExpr && !doc?.text) {
+            doc = getLastLeadingDocComment(this.ts, exportExpr);
         }
 
-        return doc;
+        return doc && { text: doc.text, start: doc.pos + this.astOffset };
+    }
+
+    /** Original start of a node of the instance script */
+    private startOf(node: ts.Node | null | undefined): number | undefined {
+        return node ? node.getStart() + this.astOffset : undefined;
     }
 
     /**
@@ -734,11 +793,11 @@ export class ExportedNames {
 
         if (this.isRunesMode()) {
             if (this.$props.type) {
-                return '{} as any as ' + this.$props.type;
+                return '{} as any as ' + this.copy(this.$props.type, this.$props.start);
             }
 
             if (this.$props.comment) {
-                return this.$props.comment + '({})';
+                return this.copy(this.$props.comment, this.$props.start) + '({})';
             }
 
             // Necessary, because {} roughly equals to any
@@ -870,9 +929,10 @@ export class ExportedNames {
             .map(([key, value]) => {
                 if (onlyTyped && !value.type) return;
                 // Important to not use shorthand props for rename functionality
-                return `${dontAddTypeDef && value.doc ? `\n${value.doc}` : ''}${
-                    value.identifierText || key
-                }: ${key}`;
+                return `${dontAddTypeDef && value.doc ? `\n${this.copy(value.doc, value.docStart)}` : ''}${this.copy(
+                    value.identifierText || key,
+                    value.nameStart
+                )}: ${key}`;
             })
             .filter(Boolean);
     }
@@ -883,14 +943,15 @@ export class ExportedNames {
         forceRequired = false
     ) {
         return names.map(([key, value]) => {
-            const identifier = `${value.doc && addDoc ? `\n${value.doc}` : ''}${
-                value.identifierText || key
-            }${value.required || forceRequired ? '' : '?'}`;
+            const identifier = `${value.doc && addDoc ? `\n${this.copy(value.doc, value.docStart)}` : ''}${this.copy(
+                value.identifierText || key,
+                value.nameStart
+            )}${value.required || forceRequired ? '' : '?'}`;
             if (!value.type) {
                 return `${identifier}: typeof ${key}`;
             }
 
-            return `${identifier}: ${value.type}`;
+            return `${identifier}: ${this.copy(value.type, value.typeStart)}`;
         });
     }
 

@@ -174,6 +174,7 @@
 >    // TODO is there a non-hacky way to trigger scroll when chapter changes?
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 >    ;() => {$: if (scrollable) chapter, scrollable.scrollTo(0, 0);}
+#            ~ [Ignore]
 #^^^^ [Verbatim] => 659-1262
 -
 -
@@ -207,8 +208,10 @@
 -
 -╚//•TODO•is•there•a•non-hacky•way•to•trigger•scroll•when•chapter•changes?
 -╚
-#            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 1262-1316
--            $:•if•(scrollable)•chapter,•scrollable.scrollTo(0,•0);
+#            ^ [Verbatim] => 1262-1263
+-            $
+#             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 1263-1316
+-             :•if•(scrollable)•chapter,•scrollable.scrollTo(0,•0);
 #                                                                  ^ [Atom] => 1316-1317
 -
 -
@@ -263,6 +266,7 @@
 >
 #
 >    ;() => {$: if (repl) {
+#            ~ [Ignore]
 #^^^^ [Verbatim] => 1693-1788
 -
 -
@@ -273,7 +277,9 @@
 -╚});
 -
 -╚
-#            ^^^^^^^^^^^^^^
+#            ^ [Verbatim] => 1788-1789
+-            $
+#             ^^^^^^^^^^^^^
 >        completed = false;
 #^^^^^^^^^^^^^^^^^^^^^^^^^^
 >        repl.set({
@@ -283,8 +289,8 @@
 >        });
 #^^^^^^^^^^^
 >    }}
-#^^^^^ [Verbatim] => 1788-1885
--$:•if•(repl)•{
+#^^^^^ [Verbatim] => 1789-1885
+-:•if•(repl)•{
 -╚╚completed•=•false;
 -╚╚repl.set({
 -╚╚╚components:•chapter.app_a.map(clone)
@@ -436,12 +442,16 @@
 -                                 title
 #                                             ^^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 5252-5274
 -                                             selected.section.title
-#                                                                   ^^ [Atom] => 5274-5276
--                                                                   }•
+#                                                                   ^ [Atom] => 5274-5275
+-                                                                   }
+#                                                                    ^ [Verbatim] => 5275-5276
+-                                                                    •
 #                                                                      ^^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 5279-5301
 -                                                                      selected.chapter.title
-#                                                                                            ^^ [Atom] => 5301-5303
--                                                                                            }•
+#                                                                                            ^ [Atom] => 5301-5302
+-                                                                                            }
+#                                                                                             ^ [Verbatim] => 5302-5303
+-                                                                                             •
 #                                                                                                ^ [Atom] => 5321-5322
 -                                                                                                /
 #
@@ -567,6 +577,8 @@
 - >
 #                                               ^ [Atom] => 5618-5619
 -                                               {
+#                                                ^ [Atom] => 5602-5602
+-
 #                                                 ^^^^^^^^^^^^^^^ [Verbatim] => 5602-5617
 -                                                 bind:innerWidth
 #                                                                  ^^^^^ [Verbatim] => 5619-5624
@@ -732,10 +744,12 @@
 -                {
 #                 ^^^^^^^^^^^^ [Verbatim] => 5892-5904
 -                 chapter.html
-#                             ^
+#                             ^ [Atom] => 5904-5905
+-                             }
+#
 >
-# [Atom] => 5904-5906
--}
+# [Verbatim] => 5905-5906
+-
 -
 #
 >                 { svelteHTML.createElement("div", { "class":`controls`,});
@@ -818,10 +832,12 @@
 -
 #                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 6156-6187
 -                            completed•?•'Reset'•:•'Show•me'
-#                                                           ^
+#                                                           ^ [Atom] => 6187-6188
+-                                                           }
+#
 >                         }
-# [Atom] => 6187-6189
--}
+# [Verbatim] => 6188-6189
+-
 -
 #^^^^ [Atom] => 6188-6189
 -

@@ -17,15 +17,36 @@ import { LSConfigManager } from '../../../src/ls-config';
 import { DocumentHighlight } from 'vscode-languageserver-types';
 import { VERSION } from 'svelte/compiler';
 import { FileSystemProvider } from '../../../src/lib/FileSystemProvider';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import sinon from 'sinon';
+import { Logger } from '../../../src/logger';
+import {
+    FileService,
+    FileType,
+    getExpandOptions,
+    updateExtensionsPath
+} from '@vscode/emmet-helper';
+import { URI } from 'vscode-uri';
 
 const isSvelte5Plus = Number(VERSION.split('.')[0]) >= 5;
 
 describe('HTML Plugin', () => {
-    function setup(content: string) {
+    function setup(
+        content: string,
+        configManager = new LSConfigManager(),
+        fileSystemProvider: FileService = new FileSystemProvider(),
+        workspaceFolders: { name: string; uri: string }[] = []
+    ) {
         const document = new Document('file:///hello.svelte', content, /*skipConfigLoading*/ true);
         const docManager = new DocumentManager(() => document);
-        const configManager = new LSConfigManager();
-        const plugin = new HTMLPlugin(docManager, configManager, new FileSystemProvider(), []);
+        const plugin = new HTMLPlugin(
+            docManager,
+            configManager,
+            fileSystemProvider,
+            workspaceFolders
+        );
         docManager.openClientDocument(<any>'some doc');
         return { plugin, document, configManager };
     }
@@ -35,6 +56,142 @@ describe('HTML Plugin', () => {
             textDocument: { foldingRange: { lineFoldingOnly: true } }
         });
     }
+
+    describe('HTML custom data', () => {
+        let directory: string;
+        let clock: sinon.SinonFakeTimers;
+        const sandbox = sinon.createSandbox();
+        const customData = (name: string) =>
+            JSON.stringify({
+                version: 1.1,
+                tags: [{ name, description: 'Custom element documentation', attributes: [] }]
+            });
+
+        beforeEach(() => {
+            directory = fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-html-custom-data-'));
+            sandbox.stub(Logger, 'error');
+            clock = sandbox.useFakeTimers();
+        });
+
+        afterEach(() => {
+            sandbox.restore();
+            fs.rmSync(directory, { recursive: true, force: true });
+        });
+
+        for (const isTrusted of [true, false]) {
+            for (const initialize of [true, false]) {
+                it(`does not execute JavaScript custom data when ${
+                    isTrusted ? 'trusted' : 'untrusted'
+                } on ${initialize ? 'initialization' : 'configuration change'}`, () => {
+                    const marker = path.join(directory, 'executed');
+                    const customDataPath = path.join(directory, 'data.js');
+                    fs.writeFileSync(
+                        customDataPath,
+                        `require('fs').writeFileSync(${JSON.stringify(marker)}, 'executed');\n` +
+                            'module.exports = { version: 1.1, tags: [] };'
+                    );
+                    const configManager = new LSConfigManager();
+                    configManager.updateIsTrusted(isTrusted);
+                    if (initialize) {
+                        configManager.updateHTMLConfig({ customData: [customDataPath] });
+                    }
+
+                    setup('<', configManager);
+                    if (!initialize) {
+                        configManager.updateHTMLConfig({ customData: [customDataPath] });
+                    }
+                    configManager.update({});
+                    clock.tick(0);
+
+                    assert.strictEqual(fs.existsSync(marker), false);
+                });
+            }
+        }
+
+        for (const relative of [true, false]) {
+            it(`loads valid JSON from ${relative ? 'cwd-relative' : 'absolute'} paths and reloads it on configuration changes`, async () => {
+                const customDataPath = path.join(directory, 'data.json');
+                const configuredPath = relative
+                    ? path.relative(process.cwd(), customDataPath)
+                    : customDataPath;
+                fs.writeFileSync(customDataPath, customData('custom-element'));
+                const configManager = new LSConfigManager();
+                configManager.updateHTMLConfig({ customData: [configuredPath] });
+                const { plugin, document } = setup('<', configManager);
+
+                let completions = await plugin.getCompletions(document, Position.create(0, 1));
+                assert.ok(completions?.items.some((item) => item.label === 'custom-element'));
+
+                const hover = setup('<custom-element></custom-element>', configManager);
+                assert.ok(
+                    JSON.stringify(
+                        hover.plugin.doHover(hover.document, Position.create(0, 2))
+                    )?.includes('Custom element documentation')
+                );
+
+                fs.writeFileSync(customDataPath, customData('updated-element'));
+                configManager.updateHTMLConfig({ customData: [configuredPath] });
+                clock.tick(0);
+                completions = await plugin.getCompletions(document, Position.create(0, 1));
+                assert.ok(completions?.items.some((item) => item.label === 'updated-element'));
+                assert.ok(!completions?.items.some((item) => item.label === 'custom-element'));
+            });
+        }
+
+        it('ignores malformed and missing files without losing valid custom data', async () => {
+            const valid = path.join(directory, 'valid.json');
+            const malformed = path.join(directory, 'malformed.json');
+            const missing = path.join(directory, 'missing.json');
+            fs.writeFileSync(valid, customData('custom-element'));
+            fs.writeFileSync(malformed, '{ invalid JSON');
+            const configManager = new LSConfigManager();
+            configManager.updateHTMLConfig({ customData: [malformed, missing, valid] });
+            const { plugin, document } = setup('<', configManager);
+
+            for (let i = 0; i < 2; i++) {
+                const completions = await plugin.getCompletions(document, Position.create(0, 1));
+                assert.ok(completions?.items.some((item) => item.label === 'custom-element'));
+                configManager.updateHTMLConfig({ customData: [missing, valid, malformed] });
+                clock.tick(0);
+            }
+        });
+
+        it('does not read any custom data files while untrusted, including outside-workspace paths', async () => {
+            const customDataPath = path.join(directory, 'data.json');
+            fs.writeFileSync(customDataPath, customData('custom-element'));
+            const configManager = new LSConfigManager();
+            configManager.updateIsTrusted(false);
+            const customDataPaths = [
+                customDataPath,
+                path.relative(process.cwd(), customDataPath),
+                path.join(directory, 'missing.json')
+            ];
+            configManager.updateHTMLConfig({ customData: customDataPaths });
+            const readFile = sandbox.spy(fs, 'readFileSync');
+            const { plugin, document } = setup('<', configManager);
+            configManager.updateHTMLConfig({ customData: customDataPaths });
+            configManager.update({});
+            clock.tick(0);
+
+            const completions = await plugin.getCompletions(document, Position.create(0, 1));
+            assert.ok(completions?.items.some((item) => item.label === 'div'));
+            assert.ok(!completions?.items.some((item) => item.label === 'custom-element'));
+            assert.strictEqual(readFile.called, false);
+        });
+
+        it('removes loaded custom data when trust is revoked', async () => {
+            const customDataPath = path.join(directory, 'data.json');
+            fs.writeFileSync(customDataPath, customData('custom-element'));
+            const configManager = new LSConfigManager();
+            configManager.updateHTMLConfig({ customData: [customDataPath] });
+            const { plugin, document } = setup('<', configManager);
+            configManager.updateIsTrusted(false);
+            clock.tick(0);
+
+            const completions = await plugin.getCompletions(document, Position.create(0, 1));
+            assert.ok(!completions?.items.some((item) => item.label === 'custom-element'));
+        });
+    });
 
     it('provides hover info', async () => {
         const { plugin, document } = setup('<h1>Hello, world!</h1>');

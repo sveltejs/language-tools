@@ -5,12 +5,15 @@ packages/svelte2tsx/*.mjs
 packages/svelte2tsx/test/*/samples/**/*
 packages/svelte2tsx/test/sourcemaps/samples/*
 packages/svelte2tsx/test/emitDts/samples/*/expected/**
+packages/typescript-content-mapper/test/fixtures/*/expected/**
 packages/language-server/test/**/*.svelte
 packages/language-server/test/**/testfiles/**/*.ts
 packages/svelte-vscode/syntaxes/*.yaml
 packages/svelte-vscode/test/*/samples/**/*
 packages/typescript-plugin/src/**/*.js
 packages/typescript-plugin/src/**/*.d.ts
+e2e/.vscode-test/**
+e2e/.results/**
 **/dist
 .github/**
 .history/**

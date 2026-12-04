@@ -214,6 +214,21 @@ describe('ConfigLoader', () => {
         );
     });
 
+    it('adds a fallback without TypeScript preprocessor if told so (TypeScript 7)', async () => {
+        const configLoader = createConfigLoader(
+            mockFdir([]),
+            { existsSync: () => false },
+            (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+            process.features
+        );
+        configLoader.setFallbackWithoutTypeScript(true);
+        await configLoader.loadConfigs(normalizePath('/some/path'));
+
+        const config = configLoader.getConfig(normalizePath('/some/path/comp.svelte'));
+        assert.strictEqual(config?.isFallbackConfig, true);
+        assert.strictEqual(config?.preprocess, undefined);
+    });
+
     it('will not load config multiple times if config loading started in parallel', async () => {
         let firstGlobCall = true;
         let nrImportCalls = 0;
@@ -284,17 +299,29 @@ describe('ConfigLoader', () => {
         );
     });
 
-    it('should not load config when disabled', async () => {
+    it('should not search for or load configs when disabled', async () => {
         const moduleLoader = spy();
+        const existsSync = spy(() => true);
+        const glob = mockFdir(['svelte.config.js']);
+        const crawl = spy(glob.prototype, 'crawl');
         const configLoader = createConfigLoader(
-            mockFdir([]),
-            { existsSync: () => true },
+            glob,
+            { existsSync },
             moduleLoader,
             process.features
         );
         configLoader.setDisabled(true);
-        await configLoader.awaitConfig(normalizePath('some/file.svelte'));
-        assert.deepStrictEqual(moduleLoader.notCalled, true);
+
+        const file = normalizePath('some/file.svelte');
+        await configLoader.loadConfigs(normalizePath('some'));
+        const config = await configLoader.awaitConfig(file);
+
+        assert.strictEqual(config?.isFallbackConfig, true);
+        assert.strictEqual(config?.loadConfigError?.message, 'Config loading is disabled');
+        assert.strictEqual(configLoader.getConfig(file), config);
+        assert.strictEqual(moduleLoader.notCalled, true);
+        assert.strictEqual(existsSync.notCalled, true);
+        assert.strictEqual(crawl.notCalled, true);
     });
 
     it('loads config from vite.config when no svelte.config found', async () => {
@@ -357,12 +384,170 @@ describe('ConfigLoader', () => {
         );
         await configLoader.loadConfigs(normalizePath('/some/path'));
 
-        assert.deepStrictEqual(
-            Object.keys(
-                configLoader.getConfig(normalizePath('/some/path/comp.svelte'))?.preprocess || {}
-            ).sort(),
-            ['name', 'script'].sort()
+        const config = configLoader.getConfig(normalizePath('/some/path/comp.svelte'));
+        assert.deepStrictEqual(Object.keys(config?.preprocess || {}).sort(), ['name', 'script']);
+        assert.strictEqual(config?.isFallbackConfig, true);
+        assert.strictEqual(config?.loadConfigError, undefined);
+    });
+
+    it('uses the config above a vite config without svelte plugin', async () => {
+        const packageA = normalizePath('/monorepo/packages/package-a');
+        const packageB = normalizePath('/monorepo/packages/package-b');
+        const configPaths = [
+            normalizePath('/monorepo/svelte.config.js'),
+            path.join(packageA, 'vite.config.ts'),
+            path.join(packageB, 'vite.config.ts')
+        ];
+        const configLoader = createConfigLoader(
+            mockFdir(['package-a/vite.config.ts', 'package-b/vite.config.ts']),
+            {
+                existsSync: (p) =>
+                    typeof p === 'string' &&
+                    configPaths.some((configPath) => p.endsWith(configPath))
+            },
+            (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+            process.features,
+            async (root) => (root === packageB ? viteConfig() : undefined)
         );
+        await configLoader.loadConfigs(normalizePath('/monorepo/packages'));
+
+        await assertFindsConfig(
+            configLoader,
+            '/monorepo/packages/package-a/src/comp.svelte',
+            '/monorepo/svelte.config.js'
+        );
+        assert.deepStrictEqual(
+            configLoader.getConfig(normalizePath('/monorepo/packages/package-b/src/comp.svelte')),
+            viteConfig()
+        );
+    });
+
+    describe('setProjectDirectoryResolver', () => {
+        const root = normalizePath('/monorepo/svelte.config.js');
+        const packageB = normalizePath('/monorepo/packages/b/svelte.config.js');
+        function createLoader() {
+            return createConfigLoader(
+                mockFdir([]),
+                {
+                    existsSync: (p) =>
+                        typeof p === 'string' && [root, packageB].some((c) => p.endsWith(c))
+                },
+                (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+                process.features
+            );
+        }
+
+        it("uses the config of the file's project, not the one closest to the file", async () => {
+            const configLoader = createLoader();
+            const file = normalizePath('/monorepo/packages/b/src/comp.svelte');
+            // b has no tsconfig of its own, the root one contains its files
+            configLoader.setProjectDirectoryResolver(async () => normalizePath('/monorepo'));
+            assert.strictEqual(configLoader.getConfig(file), undefined);
+            assert.deepStrictEqual(await configLoader.awaitConfig(file), configFrom(root));
+            assert.deepStrictEqual(configLoader.getConfig(file), configFrom(root));
+        });
+
+        it('uses the config of the directory of a file in no project, also if that fails', async () => {
+            const configLoader = createLoader();
+            const errorSpy = spy(Logger, 'error');
+            try {
+                configLoader.setProjectDirectoryResolver(async (file) => {
+                    if (file.includes('failing')) {
+                        throw new Error('kaboom');
+                    }
+                    return undefined;
+                });
+                assert.deepStrictEqual(
+                    await configLoader.awaitConfig(
+                        normalizePath('/monorepo/packages/b/src/comp.svelte')
+                    ),
+                    configFrom(packageB)
+                );
+                assert.deepStrictEqual(
+                    await configLoader.awaitConfig(
+                        normalizePath('/monorepo/packages/b/failing/comp.svelte')
+                    ),
+                    configFrom(packageB)
+                );
+                assert.strictEqual(errorSpy.called, true);
+            } finally {
+                errorSpy.restore();
+            }
+        });
+    });
+
+    describe('loadConfigForDirectory', () => {
+        it('loads the config of the directory, regardless of the configs loaded already', async () => {
+            const root = normalizePath('/monorepo/svelte.config.js');
+            const packageB = normalizePath('/monorepo/packages/b/svelte.config.js');
+            const packageC = normalizePath('/monorepo/packages/c');
+            const configLoader = createConfigLoader(
+                mockFdir([]),
+                {
+                    existsSync: (p) =>
+                        typeof p === 'string' &&
+                        [root, packageB, path.join(packageC, 'vite.config.ts')].some((c) =>
+                            p.endsWith(c)
+                        )
+                },
+                (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+                process.features,
+                // c's vite config doesn't have the Svelte plugin
+                async () => undefined
+            );
+            // the root config is loaded first, e.g. for a file of a package without a config
+            assert.deepStrictEqual(
+                await configLoader.awaitConfig(normalizePath('/monorepo/packages/a/comp.svelte')),
+                configFrom(root)
+            );
+
+            assert.deepStrictEqual(
+                await configLoader.loadConfigForDirectory(normalizePath('/monorepo/packages/b')),
+                configFrom(packageB)
+            );
+            const rootConfig = await configLoader.loadConfigForDirectory(
+                normalizePath('/monorepo/packages/a')
+            );
+            assert.deepStrictEqual(rootConfig, configFrom(root));
+            // the same object, also through the vite config without the Svelte plugin, and when
+            // that one is cached already: svelte-check groups projects by it
+            assert.strictEqual(await configLoader.loadConfigForDirectory(packageC), rootConfig);
+            assert.strictEqual(await configLoader.loadConfigForDirectory(packageC), rootConfig);
+        });
+
+        it('uses the fallback without a config', async () => {
+            const configLoader = createConfigLoader(
+                mockFdir([]),
+                { existsSync: () => false },
+                (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+                process.features
+            );
+            const config = await configLoader.loadConfigForDirectory(normalizePath('/some/path'));
+            assert.strictEqual(config.isFallbackConfig, true);
+            assert.strictEqual(config.loadConfigError, undefined);
+        });
+
+        it('uses the explicit config in its scope', async () => {
+            const explicit = normalizePath('/monorepo/config/svelte.config.js');
+            const own = normalizePath('/monorepo/app/svelte.config.js');
+            const configLoader = createConfigLoader(
+                mockFdir([]),
+                {
+                    existsSync: (p) =>
+                        typeof p === 'string' && (p.endsWith(explicit) || p.endsWith(own))
+                },
+                (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+                process.features
+            );
+            configLoader.setExplicitConfigScope({
+                configPath: explicit,
+                rootDirectory: normalizePath('/monorepo/app')
+            });
+            assert.deepStrictEqual(
+                await configLoader.loadConfigForDirectory(normalizePath('/monorepo/app')),
+                configFrom(explicit)
+            );
+        });
     });
 
     it('does not log an error when vite config has no svelte plugin', async () => {
