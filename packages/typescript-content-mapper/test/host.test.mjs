@@ -197,7 +197,6 @@ describe('with TypeScript 7', () => {
 // configured project with the mapper (`options.mode: 'dts'`) and the ambient svelte2tsx shims,
 // `emitToString(EmitOnly.OnlyDts)` without type checking (`noCheck`)
 
-const svelteMajor = Number(fromSvelte2tsx('svelte/package.json').version.split('.')[0]);
 const typescript6 = fs.realpathSync(
     path.dirname(fromSvelte2tsx.resolve('typescript/package.json'))
 );
@@ -506,330 +505,308 @@ export function check(internals: ComponentInternals, target: HTMLElement) {
 
 const isUnmapped = (diagnostic) => !!diagnostic.messageChain?.some((c) => c.code === 18074);
 
-describe(
-    'with TypeScript 7: declaration maps of the declaration mode',
-    {
-        skip: svelteMajor < 5 && 'the fixtures are Svelte 5 components'
-    },
-    () => {
-        let emitted;
-        const emitMapped = () =>
-            (emitted ??= emitDeclarations(createDeclarationProject(declarationFixtures)));
-        const svelteFiles = Object.keys(declarationFixtures).filter((f) => f.endsWith('.svelte'));
+describe('with TypeScript 7: declaration maps of the declaration mode', () => {
+    let emitted;
+    const emitMapped = () =>
+        (emitted ??= emitDeclarations(createDeclarationProject(declarationFixtures)));
+    const svelteFiles = Object.keys(declarationFixtures).filter((f) => f.endsWith('.svelte'));
 
-        it('maps the declarations of Svelte files to their original positions', async () => {
-            const emit = await emitMapped();
-            const src = (name) => path.join(emit.dir, 'src', name);
-            assert.deepEqual(emit.result.diagnostics, []);
-            assert.equal(emit.result.emitSkipped, false);
+    it('maps the declarations of Svelte files to their original positions', async () => {
+        const emit = await emitMapped();
+        const src = (name) => path.join(emit.dir, 'src', name);
+        assert.deepEqual(emit.result.diagnostics, []);
+        assert.equal(emit.result.emitSkipped, false);
 
-            // the report's case: line 2, column 16
-            const test = declarationOf(emit, 'Test.d.svelte.ts');
-            assert.deepEqual(originalOf(test, '    ‸foo: string;'), {
-                source: src('Test.svelte'),
-                line: 2,
-                column: 16
-            });
-            assert.deepEqual(originalOf(test, 'foo: ‸string;'), {
-                source: src('Test.svelte'),
-                line: 2,
-                column: 21
-            });
+        // the report's case: line 2, column 16
+        const test = declarationOf(emit, 'Test.d.svelte.ts');
+        assert.deepEqual(originalOf(test, '    ‸foo: string;'), {
+            source: src('Test.svelte'),
+            line: 2,
+            column: 16
+        });
+        assert.deepEqual(originalOf(test, 'foo: ‸string;'), {
+            source: src('Test.svelte'),
+            line: 2,
+            column: 21
+        });
 
-            // declarations elsewhere in a file, each at its own place: the rearranged module script,
-            // legacy props (their types, the doc), an exported method
-            const card = declarationOf(emit, 'Card.d.svelte.ts');
-            for (const [declaration, original, occurrence] of [
-                ['export type ‸Size', 'export type ‸Size'],
-                ['export interface ‸Item', 'export interface ‸Item'],
-                ['    ‸label: string;', '‸label: string }'],
-                ['DEFAULT_SIZE: ‸Size;', 'DEFAULT_SIZE: ‸Size'],
-                ['‸/** The item to show */ item', '‸/** The item to show */'],
-                ['/** The item to show */ item: ‸Item;', 'export let item: ‸Item;'],
-                ['    size?: ‸Size;', 'export let size: ‸Size'],
-                ['focus?: (options?: ‸{', 'focus(options?: ‸{'],
-                // the method's type in the props (the one in the exports has no original)
-                ['‸preventScroll: boolean;', '‸preventScroll: boolean', 0],
-                ['}) => ‸void;', '}): ‸void {}', 0]
-            ]) {
-                assert.deepEqual(
-                    originalOf(card, declaration, occurrence),
-                    positionIn(src('Card.svelte'), original),
-                    declaration
-                );
-            }
-            // the copies of the type map to the prop's annotation, not to the declaration of `Item`
-            assert.notEqual(
-                originalOf(card, '/** The item to show */ item: ‸Item;').line,
-                originalOf(card, 'export interface ‸Item').line
-            );
-
-            // the constraints of all signatures, from the generics attribute
-            const generic = declarationOf(emit, 'Generic.d.svelte.ts');
-            const copies = generic.text.split('T extends {').length - 1;
-            assert.ok(copies >= 5, `${copies} copies`);
-            for (let i = 0; i < copies; i++) {
-                assert.deepEqual(
-                    originalOf(generic, '‸T extends {', i),
-                    positionIn(src('Generic.svelte'), 'generics="‸T extends'),
-                    `copy ${i}`
-                );
-                assert.deepEqual(
-                    originalOf(generic, '    ‸id: string;', i),
-                    positionIn(src('Generic.svelte'), '{ ‸id: string }'),
-                    `copy ${i}`
-                );
-            }
+        // declarations elsewhere in a file, each at its own place: the rearranged module script,
+        // legacy props (their types, the doc), an exported method
+        const card = declarationOf(emit, 'Card.d.svelte.ts');
+        for (const [declaration, original, occurrence] of [
+            ['export type ‸Size', 'export type ‸Size'],
+            ['export interface ‸Item', 'export interface ‸Item'],
+            ['    ‸label: string;', '‸label: string }'],
+            ['DEFAULT_SIZE: ‸Size;', 'DEFAULT_SIZE: ‸Size'],
+            ['‸/** The item to show */ item', '‸/** The item to show */'],
+            ['/** The item to show */ item: ‸Item;', 'export let item: ‸Item;'],
+            ['    size?: ‸Size;', 'export let size: ‸Size'],
+            ['focus?: (options?: ‸{', 'focus(options?: ‸{'],
+            // the method's type in the props (the one in the exports has no original)
+            ['‸preventScroll: boolean;', '‸preventScroll: boolean', 0],
+            ['}) => ‸void;', '}): ‸void {}', 0]
+        ]) {
             assert.deepEqual(
-                originalOf(generic, '        ‸items: T[];'),
-                null,
-                'an inferred property has no original'
+                originalOf(card, declaration, occurrence),
+                positionIn(src('Card.svelte'), original),
+                declaration
+            );
+        }
+        // the copies of the type map to the prop's annotation, not to the declaration of `Item`
+        assert.notEqual(
+            originalOf(card, '/** The item to show */ item: ‸Item;').line,
+            originalOf(card, 'export interface ‸Item').line
+        );
+
+        // the constraints of all signatures, from the generics attribute
+        const generic = declarationOf(emit, 'Generic.d.svelte.ts');
+        const copies = generic.text.split('T extends {').length - 1;
+        assert.ok(copies >= 5, `${copies} copies`);
+        for (let i = 0; i < copies; i++) {
+            assert.deepEqual(
+                originalOf(generic, '‸T extends {', i),
+                positionIn(src('Generic.svelte'), 'generics="‸T extends'),
+                `copy ${i}`
             );
             assert.deepEqual(
-                originalOf(generic, 'items: ‸T[];'),
-                positionIn(src('Generic.svelte'), 'items: ‸T[]')
+                originalOf(generic, '    ‸id: string;', i),
+                positionIn(src('Generic.svelte'), '{ ‸id: string }'),
+                `copy ${i}`
             );
+        }
+        assert.deepEqual(
+            originalOf(generic, '        ‸items: T[];'),
+            null,
+            'an inferred property has no original'
+        );
+        assert.deepEqual(
+            originalOf(generic, 'items: ‸T[];'),
+            positionIn(src('Generic.svelte'), 'items: ‸T[]')
+        );
 
-            const runes = declarationOf(emit, 'Runes.d.svelte.ts');
-            assert.deepEqual(
-                originalOf(runes, 'interface ‸Props'),
-                positionIn(src('Runes.svelte'), 'interface ‸Props')
-            );
-            assert.deepEqual(
-                originalOf(runes, '    ‸count?: number;'),
-                positionIn(src('Runes.svelte'), '‸count?: number;')
-            );
-            assert.deepEqual(
-                originalOf(runes, 'reset: (to: ‸number)'),
-                positionIn(src('Runes.svelte'), 'reset(to: ‸number)')
-            );
+        const runes = declarationOf(emit, 'Runes.d.svelte.ts');
+        assert.deepEqual(
+            originalOf(runes, 'interface ‸Props'),
+            positionIn(src('Runes.svelte'), 'interface ‸Props')
+        );
+        assert.deepEqual(
+            originalOf(runes, '    ‸count?: number;'),
+            positionIn(src('Runes.svelte'), '‸count?: number;')
+        );
+        assert.deepEqual(
+            originalOf(runes, 'reset: (to: ‸number)'),
+            positionIn(src('Runes.svelte'), 'reset(to: ‸number)')
+        );
 
-            // JSDoc types
-            const jsProps = declarationOf(emit, 'JsProps.d.svelte.ts');
-            assert.deepEqual(
-                originalOf(jsProps, '    name: ‸string;'),
-                positionIn(src('JsProps.svelte'), '/** @type {‸string} */')
+        // JSDoc types
+        const jsProps = declarationOf(emit, 'JsProps.d.svelte.ts');
+        assert.deepEqual(
+            originalOf(jsProps, '    name: ‸string;'),
+            positionIn(src('JsProps.svelte'), '/** @type {‸string} */')
+        );
+        assert.deepEqual(
+            originalOf(jsProps, '    age?: ‸number | undefined;'),
+            positionIn(src('JsProps.svelte'), '/** @type {‸number | undefined} */')
+        );
+        const jsRunes = declarationOf(emit, 'JsRunes.d.svelte.ts');
+        assert.deepEqual(
+            originalOf(jsRunes, '    label: ‸string;'),
+            positionIn(src('JsRunes.svelte'), '{{ label: ‸string')
+        );
+
+        // CRLF and characters outside the BMP: UTF-16 columns
+        const crlf = declarationOf(emit, 'Crlf.d.svelte.ts');
+        assert.deepEqual(originalOf(crlf, '    ‸mood:'), {
+            source: src('Crlf.svelte'),
+            line: 3,
+            column: 17
+        });
+        assert.deepEqual(originalOf(crlf, "'😀' | ‸'🙃';"), {
+            source: src('Crlf.svelte'),
+            line: 3,
+            column: 30
+        });
+
+        // the generated helpers, the component's declaration and its instance type have no original
+        for (const offset of mappedOffsets(card)) {
+            assert.ok(
+                offset < card.text.indexOf('interface $$__sveltets_2_IsomorphicComponent') ||
+                    offset >
+                        card.text.indexOf(
+                            'declare const Card: $$__sveltets_2_IsomorphicComponent<{'
+                        ) +
+                            'declare const Card: $$__sveltets_2_IsomorphicComponent<'.length,
+                `generated code at ${offset} is mapped`
             );
-            assert.deepEqual(
-                originalOf(jsProps, '    age?: ‸number | undefined;'),
-                positionIn(src('JsProps.svelte'), '/** @type {‸number | undefined} */')
+            assert.ok(
+                offset < card.text.indexOf('type Card = InstanceType<typeof Card>;'),
+                `${offset}`
             );
-            const jsRunes = declarationOf(emit, 'JsRunes.d.svelte.ts');
-            assert.deepEqual(
-                originalOf(jsRunes, '    label: ‸string;'),
-                positionIn(src('JsRunes.svelte'), '{{ label: ‸string')
-            );
+        }
 
-            // CRLF and characters outside the BMP: UTF-16 columns
-            const crlf = declarationOf(emit, 'Crlf.d.svelte.ts');
-            assert.deepEqual(originalOf(crlf, '    ‸mood:'), {
-                source: src('Crlf.svelte'),
-                line: 3,
-                column: 17
-            });
-            assert.deepEqual(originalOf(crlf, "'😀' | ‸'🙃';"), {
-                source: src('Crlf.svelte'),
-                line: 3,
-                column: 30
-            });
-
-            // the generated helpers, the component's declaration and its instance type have no original
-            for (const offset of mappedOffsets(card)) {
-                assert.ok(
-                    offset < card.text.indexOf('interface $$__sveltets_2_IsomorphicComponent') ||
-                        offset >
-                            card.text.indexOf(
-                                'declare const Card: $$__sveltets_2_IsomorphicComponent<{'
-                            ) +
-                                'declare const Card: $$__sveltets_2_IsomorphicComponent<'.length,
-                    `generated code at ${offset} is mapped`
-                );
-                assert.ok(
-                    offset < card.text.indexOf('type Card = InstanceType<typeof Card>;'),
-                    `${offset}`
-                );
-            }
-
-            // the maps of all Svelte files: their file, their source, their URL
-            for (const file of svelteFiles) {
-                const name = path.basename(file, '.svelte') + '.d.svelte.ts';
-                const declaration = declarationOf(emit, name);
-                assert.equal(declaration.map.file, name);
-                assert.equal(
-                    declaration.text.trimEnd().split('\n').at(-1),
-                    `//# sourceMappingURL=${name}.map`
-                );
-                assert.deepEqual(
-                    declaration.map.sources.map((s) =>
-                        path.resolve(path.join(emit.dir, 'dist'), s)
-                    ),
-                    [path.join(emit.dir, file)]
-                );
-                assert.ok(mappedOffsets(declaration).length > 0, `${name} has original positions`);
-            }
-
-            // and of the ordinary TS file
-            const index = declarationOf(emit, 'index.d.ts');
-            assert.equal(index.map.file, 'index.d.ts');
+        // the maps of all Svelte files: their file, their source, their URL
+        for (const file of svelteFiles) {
+            const name = path.basename(file, '.svelte') + '.d.svelte.ts';
+            const declaration = declarationOf(emit, name);
+            assert.equal(declaration.map.file, name);
             assert.equal(
-                index.text.trimEnd().split('\n').at(-1),
-                '//# sourceMappingURL=index.d.ts.map'
+                declaration.text.trimEnd().split('\n').at(-1),
+                `//# sourceMappingURL=${name}.map`
             );
             assert.deepEqual(
-                originalOf(index, 'export declare const ‸value'),
-                positionIn(src('index.ts'), 'export const ‸value')
+                declaration.map.sources.map((s) => path.resolve(path.join(emit.dir, 'dist'), s)),
+                [path.join(emit.dir, file)]
             );
-            assert.deepEqual(
-                originalOf(index, 'default as ‸Test'),
-                positionIn(src('index.ts'), 'default as ‸Test')
-            );
-        });
+            assert.ok(mappedOffsets(declaration).length > 0, `${name} has original positions`);
+        }
 
-        it('keeps the generated TypeScript in JS files unmapped', async () => {
-            const emit = await emitMapped();
-            const js = new Set(['JsProps.svelte', 'JsRunes.svelte']);
-            assert.ok(emit.syntactic.length > 0);
-            for (const diagnostic of emit.syntactic) {
-                const where = `${path.basename(diagnostic.fileName)}: ${diagnostic.code} ${diagnostic.text}`;
-                assert.ok(js.has(path.basename(diagnostic.fileName)), where);
-                assert.ok(generatedJsDiagnostics.has(diagnostic.code), where);
-                assert.ok(isUnmapped(diagnostic), where);
-            }
-        });
+        // and of the ordinary TS file
+        const index = declarationOf(emit, 'index.d.ts');
+        assert.equal(index.map.file, 'index.d.ts');
+        assert.equal(
+            index.text.trimEnd().split('\n').at(-1),
+            '//# sourceMappingURL=index.d.ts.map'
+        );
+        assert.deepEqual(
+            originalOf(index, 'export declare const ‸value'),
+            positionIn(src('index.ts'), 'export const ‸value')
+        );
+        assert.deepEqual(
+            originalOf(index, 'default as ‸Test'),
+            positionIn(src('index.ts'), 'default as ‸Test')
+        );
+    });
 
-        it('reports authored TypeScript in JS at its place, and declaration errors (TS4094)', async () => {
-            const authored = '<script>\n    export let count: number = 1;\n</script>\n\n{count}\n';
-            const emit = await emitDeclarations(
-                createDeclarationProject({
-                    'src/JsAuthoredTs.svelte': authored,
-                    'src/Private.svelte': `<script lang="ts">
+    it('keeps the generated TypeScript in JS files unmapped', async () => {
+        const emit = await emitMapped();
+        const js = new Set(['JsProps.svelte', 'JsRunes.svelte']);
+        assert.ok(emit.syntactic.length > 0);
+        for (const diagnostic of emit.syntactic) {
+            const where = `${path.basename(diagnostic.fileName)}: ${diagnostic.code} ${diagnostic.text}`;
+            assert.ok(js.has(path.basename(diagnostic.fileName)), where);
+            assert.ok(generatedJsDiagnostics.has(diagnostic.code), where);
+            assert.ok(isUnmapped(diagnostic), where);
+        }
+    });
+
+    it('reports authored TypeScript in JS at its place, and declaration errors (TS4094)', async () => {
+        const authored = '<script>\n    export let count: number = 1;\n</script>\n\n{count}\n';
+        const emit = await emitDeclarations(
+            createDeclarationProject({
+                'src/JsAuthoredTs.svelte': authored,
+                'src/Private.svelte': `<script lang="ts">
     let { a }: { a: string } = $props();
     export const Thing = class { private secret = 1; };
 </script>
 
 {a}
 `
-                })
+            })
+        );
+        const typeAnnotation = emit.syntactic.filter((d) => d.code === 8010 && !isUnmapped(d));
+        assert.deepEqual(
+            typeAnnotation.map((d) => [path.basename(d.fileName), d.pos, d.end]),
+            [['JsAuthoredTs.svelte', authored.indexOf('number'), authored.indexOf('number') + 6]]
+        );
+        for (const diagnostic of emit.syntactic.filter((d) => !typeAnnotation.includes(d))) {
+            assert.ok(
+                generatedJsDiagnostics.has(diagnostic.code) && isUnmapped(diagnostic),
+                diagnostic.text
             );
-            const typeAnnotation = emit.syntactic.filter((d) => d.code === 8010 && !isUnmapped(d));
-            assert.deepEqual(
-                typeAnnotation.map((d) => [path.basename(d.fileName), d.pos, d.end]),
-                [
-                    [
-                        'JsAuthoredTs.svelte',
-                        authored.indexOf('number'),
-                        authored.indexOf('number') + 6
-                    ]
-                ]
-            );
-            for (const diagnostic of emit.syntactic.filter((d) => !typeAnnotation.includes(d))) {
-                assert.ok(
-                    generatedJsDiagnostics.has(diagnostic.code) && isUnmapped(diagnostic),
-                    diagnostic.text
-                );
-            }
-            // still an error, at the default export's anchor (the start of the file)
-            assert.deepEqual(
-                emit.result.diagnostics.map((d) => [path.basename(d.fileName), d.code, d.pos]),
-                [['Private.svelte', 4094, 0]]
-            );
-        });
+        }
+        // still an error, at the default export's anchor (the start of the file)
+        assert.deepEqual(
+            emit.result.diagnostics.map((d) => [path.basename(d.fileName), d.code, d.pos]),
+            [['Private.svelte', 4094, 0]]
+        );
+    });
 
-        it('emits the same declarations as without span maps, which strict consumers accept', async () => {
-            const emit = await emitMapped();
-            // the same files, transformed like the mapper does, but without span maps, as virtual files
-            const { svelte2tsx, internalHelpers, createTsgoFacade } = await import(
-                'svelte2tsx/tsgo'
-            );
-            const typescript = await createTsgoFacade({ typescript: typescript7 });
-            const virtualFiles = {};
-            try {
-                for (const file of svelteFiles) {
-                    const content = declarationFixtures[file];
-                    const scripts = internalHelpers.extractScriptTags(content);
-                    const isTsFile = [scripts.instance, scripts.module].some(
-                        (script) => script?.attributes.lang === 'ts'
-                    );
-                    const { code } = await svelte2tsx(content, {
-                        typescript,
-                        filename: path.join(emit.dir, file),
-                        isTsFile,
-                        mode: 'dts',
-                        emitOnTemplateError: true,
-                        emitJsDoc: true,
-                        noSvelteComponentTyped: true
-                    });
-                    virtualFiles[`${file}.${isTsFile ? 'ts' : 'js'}`] = code;
-                }
-            } finally {
-                typescript.dispose();
-            }
-            const plain = await emitDeclarations(
-                createDeclarationProject(virtualFiles, { mapper: false })
-            );
-            assert.deepEqual(plain.result.diagnostics, []);
-
-            const withoutMapUrl = (text) => text.replace(/\n\/\/# sourceMappingURL=.*\n?$/, '\n');
+    it('emits the same declarations as without span maps, which strict consumers accept', async () => {
+        const emit = await emitMapped();
+        // the same files, transformed like the mapper does, but without span maps, as virtual files
+        const { svelte2tsx, internalHelpers, createTsgoFacade } = await import('svelte2tsx/tsgo');
+        const typescript = await createTsgoFacade({ typescript: typescript7 });
+        const virtualFiles = {};
+        try {
             for (const file of svelteFiles) {
-                const name = path.basename(file, '.svelte');
-                assert.equal(
-                    withoutMapUrl(emit.outputs.get(`${name}.d.svelte.ts`)),
-                    plain.outputs.get(`${name}.svelte.d.ts`),
-                    name
+                const content = declarationFixtures[file];
+                const scripts = internalHelpers.extractScriptTags(content);
+                const isTsFile = [scripts.instance, scripts.module].some(
+                    (script) => script?.attributes.lang === 'ts'
                 );
+                const { code } = await svelte2tsx(content, {
+                    typescript,
+                    filename: path.join(emit.dir, file),
+                    isTsFile,
+                    mode: 'dts',
+                    emitOnTemplateError: true,
+                    emitJsDoc: true,
+                    noSvelteComponentTyped: true
+                });
+                virtualFiles[`${file}.${isTsFile ? 'ts' : 'js'}`] = code;
             }
+        } finally {
+            typescript.dispose();
+        }
+        const plain = await emitDeclarations(
+            createDeclarationProject(virtualFiles, { mapper: false })
+        );
+        assert.deepEqual(plain.result.diagnostics, []);
 
-            for (const [outputs, extension] of [
-                [emit.outputs, '.d.svelte.ts'],
-                [plain.outputs, '.svelte.d.ts']
-            ]) {
-                const consumer = createProject(
-                    {},
-                    {
-                        'tsconfig.json': JSON.stringify({
-                            compilerOptions: {
-                                strict: true,
-                                skipLibCheck: false,
-                                noEmit: true,
-                                target: 'esnext',
-                                module: 'esnext',
-                                moduleResolution: 'bundler',
-                                allowArbitraryExtensions: true,
-                                lib: ['esnext', 'dom'],
-                                types: []
-                            },
-                            include: ['*.ts', 'lib/*']
-                        }),
-                        'check.ts': consumerCheck,
-                        ...Object.fromEntries(
-                            [...outputs]
-                                .filter(([name]) => name.endsWith(extension))
-                                .map(([name, text]) => [`lib/${name}`, text])
-                        )
-                    }
-                );
-                fs.mkdirSync(path.join(consumer, 'node_modules'), { recursive: true });
-                fs.symlinkSync(svelte, path.join(consumer, 'node_modules', 'svelte'));
-                for (const typescript of [typescript7, typescript6]) {
-                    try {
-                        execFileSync(
-                            process.execPath,
-                            [
-                                path.join(typescript, 'bin', 'tsc'),
-                                '-p',
-                                consumer,
-                                '--pretty',
-                                'false'
-                            ],
-                            { encoding: 'utf-8' }
-                        );
-                    } catch (error) {
-                        assert.fail(
-                            `${path.basename(typescript)} ${extension}:\n${error.stdout}${error.stderr}`
-                        );
-                    }
+        const withoutMapUrl = (text) => text.replace(/\n\/\/# sourceMappingURL=.*\n?$/, '\n');
+        for (const file of svelteFiles) {
+            const name = path.basename(file, '.svelte');
+            assert.equal(
+                withoutMapUrl(emit.outputs.get(`${name}.d.svelte.ts`)),
+                plain.outputs.get(`${name}.svelte.d.ts`),
+                name
+            );
+        }
+
+        for (const [outputs, extension] of [
+            [emit.outputs, '.d.svelte.ts'],
+            [plain.outputs, '.svelte.d.ts']
+        ]) {
+            const consumer = createProject(
+                {},
+                {
+                    'tsconfig.json': JSON.stringify({
+                        compilerOptions: {
+                            strict: true,
+                            skipLibCheck: false,
+                            noEmit: true,
+                            target: 'esnext',
+                            module: 'esnext',
+                            moduleResolution: 'bundler',
+                            allowArbitraryExtensions: true,
+                            lib: ['esnext', 'dom'],
+                            types: []
+                        },
+                        include: ['*.ts', 'lib/*']
+                    }),
+                    'check.ts': consumerCheck,
+                    ...Object.fromEntries(
+                        [...outputs]
+                            .filter(([name]) => name.endsWith(extension))
+                            .map(([name, text]) => [`lib/${name}`, text])
+                    )
+                }
+            );
+            fs.mkdirSync(path.join(consumer, 'node_modules'), { recursive: true });
+            fs.symlinkSync(svelte, path.join(consumer, 'node_modules', 'svelte'));
+            for (const typescript of [typescript7, typescript6]) {
+                try {
+                    execFileSync(
+                        process.execPath,
+                        [path.join(typescript, 'bin', 'tsc'), '-p', consumer, '--pretty', 'false'],
+                        { encoding: 'utf-8' }
+                    );
+                } catch (error) {
+                    assert.fail(
+                        `${path.basename(typescript)} ${extension}:\n${error.stdout}${error.stderr}`
+                    );
                 }
             }
-        });
-    }
-);
+        }
+    });
+});
