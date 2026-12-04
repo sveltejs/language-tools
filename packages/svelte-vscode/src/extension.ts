@@ -105,6 +105,9 @@ export async function activate(context: ExtensionContext) {
     // both modes serve file references (TS6, or TS7 through its API)
     commands.executeCommand('setContext', 'svelte.uiContext.fileReference.enable', true);
 
+    setIsManagedFile();
+    context.subscriptions.push(window.onDidChangeActiveTextEditor(() => setIsManagedFile()));
+
     context.subscriptions.push(
         commands.registerCommand('svelte.restartLanguageServer', async () => {
             await lsApi?.restartLS(true);
@@ -213,6 +216,11 @@ interface SvelteLanguageServerOptions {
     renewTsGoContentMapperOptions?: () => Promise<{ enable: boolean }>;
     /** After each (re)start of the language server */
     onDidStart?: (ls: LanguageClient, requestedContentMapperMode: boolean) => void;
+}
+
+/** Enable the "TypeScript: Restart TS Server" command */
+function setIsManagedFile() {
+    void commands.executeCommand('setContext', 'typescript.isManagedFile', true);
 }
 
 export function activateSvelteLanguageServer(
