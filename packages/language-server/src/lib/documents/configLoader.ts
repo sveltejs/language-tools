@@ -574,6 +574,7 @@ export class ConfigLoader {
         foundConfig: boolean,
         configKind: 'svelte' | 'vite' | 'vite-error' | 'none'
     ): SvelteConfig {
+        const compilerOptions = { ...DEFAULT_OPTIONS, ...NO_GENERATE };
         try {
             const sveltePreprocess = importSveltePreprocess(path);
             Logger.log(
@@ -581,6 +582,7 @@ export class ConfigLoader {
                     'Using https://github.com/sveltejs/svelte-preprocess as fallback'
             );
             return {
+                compilerOptions,
                 preprocess: sveltePreprocess({
                     typescript: this.fallbackWithoutTypeScript
                         ? false
@@ -595,10 +597,11 @@ export class ConfigLoader {
             };
         } catch (e) {
             if (this.fallbackWithoutTypeScript) {
-                return { isFallbackConfig: true };
+                return { compilerOptions, isFallbackConfig: true };
             }
             // User doesn't have svelte-preprocess installed, provide a barebones TS preprocessor
             return {
+                compilerOptions,
                 preprocess: {
                     // @ts-ignore name property exists in Svelte 4 onwards
                     name: 'svelte-language-tools-ts-fallback-preprocessor',

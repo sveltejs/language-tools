@@ -1,7 +1,6 @@
 import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
 import { parseTemplateAst, TemplateAstWalker } from '../plugins/svelte/templateAst';
-import type { TsApiAccess } from '../plugins/typescript-go/TsApiService';
 import {
     TsgoDiagnosticCode,
     transformDiagnostics
@@ -15,6 +14,7 @@ import {
     findUnresolvedSvelteImports
 } from '../plugins/typescript-go/middleware/unresolvedSvelteImports';
 import { ApiDiagnostic, flattenMessage, toDiagnostic, toSeverity } from './convert';
+import type { SvelteCheckTs7ApiAccess } from './resolvedImports';
 
 /** Source of the content mapper's own diagnostics (svelte2tsx parse errors), see the mapper's `initialize` */
 const MAPPER_DIAGNOSTIC_SOURCE = 'svelte';
@@ -52,7 +52,7 @@ export interface PostProcessOptions {
 export async function postProcessSvelteDiagnostics(
     document: Document,
     diagnostics: ApiDiagnostic[],
-    api: TsApiAccess,
+    api: SvelteCheckTs7ApiAccess,
     options: PostProcessOptions
 ): Promise<Diagnostic[]> {
     const inVirtualCode = diagnostics.filter(isInVirtualCode);
@@ -66,7 +66,8 @@ export async function postProcessSvelteDiagnostics(
         virtualCode = await relocateVirtualCodeDiagnostics(
             api,
             document,
-            await loadTemplateAst(document)
+            () => loadTemplateAst(document),
+            diagnostics
         );
     }
 
@@ -113,13 +114,17 @@ export async function postProcessSvelteDiagnostics(
  */
 export async function withUnresolvedSvelteImports(
     diagnostics: Diagnostic[],
-    api: TsApiAccess,
+    api: SvelteCheckTs7ApiAccess,
     uri: string,
     text: string,
     source: string | undefined
 ): Promise<Diagnostic[]> {
     // TS7's text has no byte order mark, the file read from disk can
-    const unresolved = await findUnresolvedSvelteImports(api, uri, text.replace(/^\uFEFF/, ''));
+    text = text.replace(/^\uFEFF/, '');
+    if (await api.canSkipUnresolvedSvelteImports?.(uri, text)) {
+        return diagnostics;
+    }
+    const unresolved = await findUnresolvedSvelteImports(api, uri, text);
     return addUnresolvedSvelteImports(
         diagnostics,
         (unresolved ?? []).map((diagnostic) => ({ ...diagnostic, source }))

@@ -1,6 +1,7 @@
 import MagicString from 'magic-string';
+import type { Node } from 'estree-walker';
 import { convertHtmlxToJsx, TemplateProcessResult } from '../htmlxtojsx_v2';
-import { parseHtmlx } from '../utils/htmlxparser';
+import { getTopLevelScriptTags, parseHtmlx } from '../utils/htmlxparser';
 import { SpanMapGenerator } from '../utils/spanMap';
 import { addComponentExport } from './addComponentExport';
 import { createRenderFunction } from './createRenderFunction';
@@ -28,13 +29,27 @@ function processSvelteTemplate(
         typingsNamespace?: string;
         svelte5Plus: boolean;
         emitJsDoc?: boolean;
-        isTsFile?: boolean;
+        isTsFile?: boolean | 'infer';
         rewriteExternalImports?: RewriteExternalImportsOptions;
         spanMapGenerator?: SpanMapGenerator | undefined;
     }
-): TemplateProcessResult {
+): TemplateProcessResult & { isTsFile: boolean } {
     const { htmlxAst, tags } = parseHtmlx(str.original, parse, options);
-    return convertHtmlxToJsx(ts, str, htmlxAst, tags, options);
+    const isTsFile =
+        options.isTsFile === 'infer'
+            ? getTopLevelScriptTags(htmlxAst, tags).some((tag) =>
+                  tag.attributes?.some(
+                      (attribute: Node) =>
+                          attribute.name === 'lang' &&
+                          (attribute.value?.[0]?.raw === 'ts' ||
+                              attribute.value?.[0]?.raw === 'typescript')
+                  )
+              )
+            : (options.isTsFile ?? false);
+    return {
+        ...convertHtmlxToJsx(ts, str, htmlxAst, tags, { ...options, isTsFile }),
+        isTsFile
+    };
 }
 
 export interface Svelte2TsxOptions {
@@ -46,7 +61,8 @@ export interface Svelte2TsxOptions {
     parse?: typeof import('svelte/compiler').parse;
     version?: string;
     filename?: string;
-    isTsFile?: boolean;
+    /** Infer from top-level script lang attributes with 'infer'; otherwise defaults to false. */
+    isTsFile?: boolean | 'infer';
     emitOnTemplateError?: boolean;
     namespace?: string;
     mode?: 'ts' | 'dts';
@@ -90,11 +106,11 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
             : undefined;
     const basename = path.basename(options.filename || '');
     const svelte5Plus = Number(options.version![0]) > 4;
-    const isTsFile = options?.isTsFile;
     const emitJsDoc = options?.emitJsDoc ?? false;
 
     // process the htmlx as a svelte template
     let {
+        isTsFile,
         htmlAst,
         moduleScriptTag,
         scriptTag,
@@ -311,6 +327,7 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
             const spanMap = spanMapGenerator.generate(str);
             return {
                 code: spanMap.code,
+                isTsFile,
                 spanMappings: spanMap.mappings,
                 diagnosticDirectives: spanMap.diagnosticDirectives,
                 // not part of the public API
@@ -319,7 +336,8 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         }
 
         return {
-            code: str.toString()
+            code: str.toString(),
+            isTsFile
         };
     } else {
         if (options.shimPaths) {
@@ -343,6 +361,7 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
             const spanMap = spanMapGenerator.generate(str);
             return {
                 code: spanMap.code,
+                isTsFile,
                 get map() {
                     return spanMap.generateMap({ hires: true, source: options?.filename });
                 },
@@ -358,6 +377,7 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
 
         return {
             code: str.toString(),
+            isTsFile,
             get map() {
                 return str.generateMap({ hires: true, source: options?.filename });
             },

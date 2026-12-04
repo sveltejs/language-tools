@@ -28,10 +28,15 @@ const ensureComponentName = '__sveltets_2_ensureComponent';
 
 type ApiDiagnostic = tsApiAsync.Diagnostic;
 
+/** Reuse CLI diagnostics when supplied; otherwise fetch them from the editor's API snapshot. */
 export async function relocateVirtualCodeDiagnostics(
     api: TsApiAccess,
     document: Document,
-    ast: TemplateAstWalker | undefined
+    ast:
+        | TemplateAstWalker
+        | undefined
+        | (() => TemplateAstWalker | undefined | Promise<TemplateAstWalker | undefined>),
+    suppliedDiagnostics?: readonly ApiDiagnostic[]
 ): Promise<VirtualCodeRelocation | undefined> {
     return api.withSourceFile(document.uri, async (project, sourceFile) => {
         if (sourceFile.originalText !== document.getText()) {
@@ -39,23 +44,29 @@ export async function relocateVirtualCodeDiagnostics(
             return undefined;
         }
         const file = { uri: document.uri };
-        const all = (
-            await Promise.all([
-                project.program.getSyntacticDiagnostics(file),
-                project.program.getSemanticDiagnostics(file),
-                project.program.getSuggestionDiagnostics(file)
-            ])
-        ).flat();
+        const all =
+            suppliedDiagnostics ??
+            (
+                await Promise.all([
+                    project.program.getSyntacticDiagnostics(file),
+                    project.program.getSemanticDiagnostics(file),
+                    project.program.getSuggestionDiagnostics(file)
+                ])
+            ).flat();
         const unmapped = all.filter(
             (d) => d.fileName === sourceFile.fileName && d.pos >= 0 && isInVirtualCode(d)
         );
 
-        const context = {
+        let templateAst: Promise<TemplateAstWalker | undefined> | undefined;
+        const context: RelocationContext = {
             api,
             project,
             sourceFile,
             document,
-            ast,
+            getTemplateAst: () =>
+                (templateAst ??= Promise.resolve().then(() =>
+                    typeof ast === 'function' ? ast() : ast
+                )),
             mapper: new TsApiLocationMapper(api.astModule)
         };
         const diagnostics: Diagnostic[] = [];
@@ -67,7 +78,7 @@ export async function relocateVirtualCodeDiagnostics(
             }
             const relocated =
                 (await relocateStoreMisuse(context, diagnostic)) ??
-                relocateNonBindableError(context, diagnostic);
+                (await relocateNonBindableError(context, diagnostic));
             if (relocated) {
                 diagnostics.push(...relocated);
                 handledMessages.push(diagnostic.text);
@@ -88,7 +99,7 @@ interface RelocationContext {
     project: tsApiAsync.Project;
     sourceFile: tsAst.SourceFile;
     document: Document;
-    ast: TemplateAstWalker | undefined;
+    getTemplateAst: () => Promise<TemplateAstWalker | undefined>;
     mapper: TsApiLocationMapper;
 }
 
@@ -183,16 +194,14 @@ async function relocateStoreMisuse(
  * fails at `$$_child.$$bindings = 'x'` in the generated code. The component of that block is the
  * argument of its `__sveltets_2_ensureComponent(Child)`, which is mapped to the tag name.
  */
-function relocateNonBindableError(
-    { api, sourceFile, document, ast: templateAst, mapper }: RelocationContext,
+async function relocateNonBindableError(
+    { api, sourceFile, document, getTemplateAst, mapper }: RelocationContext,
     diagnostic: ApiDiagnostic
-): Diagnostic[] | undefined {
+): Promise<Diagnostic[] | undefined> {
     const text = sourceFile.text;
     if (
         diagnostic.code !== TsgoDiagnosticCode.TYPE_X_NOT_ASSIGNABLE_TO_TYPE_Y ||
-        !text.slice(diagnostic.pos, diagnostic.end).endsWith('.$$bindings') ||
-        !templateAst ||
-        templateAst.parserError
+        !text.slice(diagnostic.pos, diagnostic.end).endsWith('.$$bindings')
     ) {
         return undefined;
     }
@@ -212,6 +221,10 @@ function relocateNonBindableError(
         return undefined;
     }
 
+    const templateAst = await getTemplateAst();
+    if (!templateAst || templateAst.parserError) {
+        return undefined;
+    }
     let component: any;
     templateAst.walkSvelteAst({
         enter(node) {
