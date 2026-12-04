@@ -292,7 +292,10 @@ export class SvelteCheckTSGoDiagnosticsProvider implements DiagnosticsProvider {
     }
 
     getAllSvelteFiles(): string[] {
-        return Array.from(this.files.keys()).filter(isSvelteFilePath);
+        // FileMap keys are lowercased on case-insensitive file systems.
+        return Array.from(this.files.values(), (snapshot) => snapshot.filePath).filter(
+            isSvelteFilePath
+        );
     }
 
     mapAndFilterDiagnostics(
