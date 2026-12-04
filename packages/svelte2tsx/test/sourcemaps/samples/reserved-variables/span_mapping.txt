@@ -58,10 +58,12 @@
 -╚
 #    ^^^^^^^^^^^^^^^ [Verbatim] => 126-141
 -    $$restProps.bar
-#                   ^
+#                   ^ [Atom] => 141-142
+-                   }
+#
 >     { const $$_tnenopmoC0C = __sveltets_2_ensureComponent(Component); new $$_tnenopmoC0C({ target: __sveltets_2_any(), props: {  ...$$props,}});}
-# [Atom] => 141-143
--}
+# [Verbatim] => 142-143
+-
 -
 #^^^^ [Atom] => 142-143
 -

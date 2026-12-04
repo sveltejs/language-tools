@@ -20,13 +20,14 @@ const QUOTE = '"'.charCodeAt(0);
  *   final virtual range, except for the parts wrapped with `keepDiagnostics`.
  * - Original text marked with `ignoreDiagnosticsOf` gets an `Ignore` directive, too: for diagnostics
  *   that start there and that only exist because of how the code is used (e.g. the `$` label of `$:`).
+ * - Authored text right after a one-character edit is its own `Verbatim` segment, instead of
+ *   extending the edit's atom.
  *
  * Declaration mode (`mode: 'dts'`): TypeScript 7 composes declaration maps only through `Verbatim`
  * segments (`VirtualToOriginalPositionExact`), so there authored text must stay `Verbatim` wherever it
- * ends up: authored text right after a one-character edit is its own `Verbatim` segment instead of
- * extending the edit's atom (which is dropped), and `mapCopy` maps generated copies of authored text
- * (prop names and types, generics, ...) verbatim to their origin. Generated helper code stays
- * unmapped.
+ * ends up: the atom of a one-character edit before authored text is dropped, and `mapCopy` maps
+ * generated copies of authored text (prop names and types, generics, ...) verbatim to their origin.
+ * Generated helper code stays unmapped.
  */
 export class SpanMapGenerator {
     private spans: Span[] = [];
@@ -313,16 +314,19 @@ export class SpanMapGenerator {
                 originalStart === original[segmentIndex - 1] + 1 &&
                 generatedStart === generated[segmentIndex - 1] + 1
             ) {
-                if (!this.declarationMode || !isAfterAtom(current, generatedStart, originalStart)) {
+                if (!isAfterAtom(current, generatedStart, originalStart)) {
                     current[GENERATE_LENGTH]++;
                     current[ORIGINAL_LENGTH]++;
                     continue;
                 }
-                // Declaration mode: the authored text after a one-character edit (`"` → `<` before
-                // the generics) becomes its own Verbatim segment below. The edit's atom goes: TS
-                // rejects a Verbatim position that touches an atom as ambiguous, which would drop
-                // the first token (`T`) from the declaration map. `current` is the atom.
+                // The authored text after a one-character edit (`"` → `<` before the generics)
+                // becomes its own Verbatim segment below; as part of the atom, a position in it
+                // would map to the start of the atom (no completions, hover, rename there).
+                // Declaration mode drops the edit's atom (`current`): TS's declaration maps reject
+                // a Verbatim position that touches an atom as ambiguous, which would drop the first
+                // token (`T`). Elsewhere the atom stays, for diagnostics on the edit.
                 if (
+                    this.declarationMode &&
                     mappings[mappings.length - 1] === current &&
                     current[0] + current[GENERATE_LENGTH] === generatedStart
                 ) {
@@ -349,8 +353,8 @@ export class SpanMapGenerator {
 
 /**
  * Whether the position follows the whole of the atom `current` on both sides: the authored text after
- * a one-character edit (the quote before the generics, `}` → `;`), which declaration mode keeps as its
- * own `Verbatim` segment. A position inside the atom (its emoji) still extends it.
+ * a one-character edit (the quote before the generics, `}` → `;`), which becomes its own `Verbatim`
+ * segment. A position inside the atom (its emoji) still extends it.
  */
 function isAfterAtom(current: SpanMapping, generatedStart: number, originalStart: number) {
     return (
