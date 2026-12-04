@@ -188,9 +188,7 @@ export class TsgoResponseTransformer {
             report.items.some((d) => d.code === TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS);
         const virtualCode =
             hasVirtualCodeProblems && this.tsApi
-                ? await relocateVirtualCodeDiagnostics(
-                      this.tsApi,
-                      document,
+                ? await relocateVirtualCodeDiagnostics(this.tsApi, document, () =>
                       this.astLoader.loadTemplateAst(document)
                   ).catch((error) => {
                       Logger.error('Error placing virtual code diagnostics', error);

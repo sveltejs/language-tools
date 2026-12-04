@@ -4,6 +4,8 @@
 
 export interface SvelteCompiledToTsx {
     code: string;
+    /** The resolved `isTsFile` option, including when inferred from script lang attributes. */
+    isTsFile: boolean;
     map: {
         version: number;
         file: string;
@@ -73,13 +75,13 @@ export interface Svelte2TsxOptions {
      */
     filename?: string;
     /**
-     * If the given file uses TypeScript inside script.
-     * This cannot be inferred from `svelte2tsx` by looking
-     * at the attributes of the script tag because the
-     * user may have set a default-language through
-     * `svelte-preprocess`.
+     * Whether the file uses TypeScript inside its scripts. Defaults to false.
+     * With 'infer', examines the top-level instance and module scripts for
+     * `lang="ts"` or `lang="typescript"` as part of parsing the template.
+     * Pass a boolean when a preprocessor sets a default script language that
+     * isn't declared by the script attributes.
      */
-    isTsFile?: boolean;
+    isTsFile?: boolean | 'infer';
     /**
      * Whether to try emitting result when there's a syntax error in the template
      */
@@ -91,7 +93,7 @@ export interface Svelte2TsxOptions {
     namespace?: string;
     /**
      * When setting this to 'dts', all ts/js code and the template code will be thrown out.
-     * Only the `code` property will be set on the returned element, and with `generateSpanMapping`
+     * Only `code` and `isTsFile` will be set on the returned element, and with `generateSpanMapping`
      * also `spanMappings` and `diagnosticDirectives`. They describe `code`, the intermediate TS/JS,
      * not the declaration file TypeScript emits from it.
      * Use this as an intermediate step to generate type definitions from a component.

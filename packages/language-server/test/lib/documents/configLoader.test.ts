@@ -3,7 +3,8 @@ import { Logger } from '../../../src/logger';
 import path from 'path';
 import { pathToFileURL, URL } from 'url';
 import assert from 'assert';
-import { spy } from 'sinon';
+import { spy, stub } from 'sinon';
+import * as importPackage from '../../../src/importPackage';
 
 describe('ConfigLoader', () => {
     function configFrom(path: string, configSource: 'svelte' | 'vite' = 'svelte') {
@@ -205,11 +206,11 @@ describe('ConfigLoader', () => {
         );
         await configLoader.loadConfigs(normalizePath('/some/path'));
 
+        const config = configLoader.getConfig(normalizePath('/some/path/comp.svelte'));
+        assert.deepStrictEqual(config?.compilerOptions, { dev: true, generate: false });
         assert.deepStrictEqual(
             // Can't do the equal-check directly, instead check if it's the expected object props
-            Object.keys(
-                configLoader.getConfig(normalizePath('/some/path/comp.svelte'))?.preprocess || {}
-            ).sort(),
+            Object.keys(config?.preprocess || {}).sort(),
             ['name', 'script'].sort()
         );
     });
@@ -226,6 +227,7 @@ describe('ConfigLoader', () => {
 
         const config = configLoader.getConfig(normalizePath('/some/path/comp.svelte'));
         assert.strictEqual(config?.isFallbackConfig, true);
+        assert.deepStrictEqual(config?.compilerOptions, { dev: true, generate: false });
         assert.strictEqual(config?.preprocess, undefined);
     });
 
@@ -318,7 +320,12 @@ describe('ConfigLoader', () => {
 
         assert.strictEqual(config?.isFallbackConfig, true);
         assert.strictEqual(config?.loadConfigError?.message, 'Config loading is disabled');
+        assert.deepStrictEqual(config?.compilerOptions, { dev: true, generate: false });
         assert.strictEqual(configLoader.getConfig(file), config);
+        assert.strictEqual(
+            await configLoader.loadConfigForDirectory(normalizePath('some')),
+            config
+        );
         assert.strictEqual(moduleLoader.notCalled, true);
         assert.strictEqual(existsSync.notCalled, true);
         assert.strictEqual(crawl.notCalled, true);
@@ -515,17 +522,59 @@ describe('ConfigLoader', () => {
             assert.strictEqual(await configLoader.loadConfigForDirectory(packageC), rootConfig);
         });
 
-        it('uses the fallback without a config', async () => {
-            const configLoader = createConfigLoader(
-                mockFdir([]),
-                { existsSync: () => false },
-                (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
-                process.features
-            );
-            const config = await configLoader.loadConfigForDirectory(normalizePath('/some/path'));
-            assert.strictEqual(config.isFallbackConfig, true);
-            assert.strictEqual(config.loadConfigError, undefined);
-        });
+        for (const withoutTypeScript of [false, true]) {
+            it(`uses non-generating fallback defaults without a config (withoutTypeScript: ${withoutTypeScript})`, async () => {
+                const configLoader = createConfigLoader(
+                    mockFdir([]),
+                    { existsSync: () => false },
+                    (module: URL) =>
+                        Promise.resolve({ default: { preprocess: module.toString() } }),
+                    process.features
+                );
+                configLoader.setFallbackWithoutTypeScript(withoutTypeScript);
+                const config = await configLoader.loadConfigForDirectory(
+                    normalizePath('/some/path')
+                );
+                assert.strictEqual(config.isFallbackConfig, true);
+                assert.strictEqual(config.loadConfigError, undefined);
+                assert.deepStrictEqual(config.compilerOptions, { dev: true, generate: false });
+                assert.deepStrictEqual(
+                    Object.keys(config.preprocess || {}).sort(),
+                    withoutTypeScript ? [] : ['name', 'script']
+                );
+            });
+
+            it(`keeps svelte-preprocess with non-generating fallback defaults (withoutTypeScript: ${withoutTypeScript})`, async () => {
+                const preprocess = { name: 'svelte-preprocess' };
+                const sveltePreprocess = spy((_options: any) => preprocess);
+                const importPreprocess = stub(importPackage, 'importSveltePreprocess').returns(
+                    sveltePreprocess
+                );
+                try {
+                    const configLoader = createConfigLoader(
+                        mockFdir([]),
+                        { existsSync: () => false },
+                        async () => undefined,
+                        process.features
+                    );
+                    configLoader.setFallbackWithoutTypeScript(withoutTypeScript);
+                    const config = await configLoader.loadConfigForDirectory(
+                        normalizePath('/some/path')
+                    );
+                    assert.strictEqual(config.isFallbackConfig, true);
+                    assert.strictEqual(config.loadConfigError, undefined);
+                    assert.strictEqual(config.preprocess, preprocess);
+                    assert.deepStrictEqual(config.compilerOptions, { dev: true, generate: false });
+                    assert.strictEqual(sveltePreprocess.calledOnce, true);
+                    assert.strictEqual(
+                        sveltePreprocess.firstCall.args[0].typescript === false,
+                        withoutTypeScript
+                    );
+                } finally {
+                    importPreprocess.restore();
+                }
+            });
+        }
 
         it('uses the explicit config in its scope', async () => {
             const explicit = normalizePath('/monorepo/config/svelte.config.js');
@@ -594,6 +643,11 @@ describe('ConfigLoader', () => {
             await configLoader.loadConfigs(normalizePath('/some/path'));
 
             assert.deepStrictEqual(errorSpy.called, true);
+            const config = await configLoader.loadConfigForDirectory(normalizePath('/some/path'));
+            assert.strictEqual(config.isFallbackConfig, true);
+            assert.strictEqual(config.loadConfigError?.message, 'kaboom');
+            assert.strictEqual(config.configSource, 'vite');
+            assert.deepStrictEqual(config.compilerOptions, { dev: true, generate: false });
         } finally {
             errorSpy.restore();
         }

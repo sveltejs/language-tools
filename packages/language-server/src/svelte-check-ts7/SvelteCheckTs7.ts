@@ -12,7 +12,6 @@ import { CSSPlugin } from '../plugins/css/CSSPlugin';
 import { createLanguageServices } from '../plugins/css/service';
 import { PluginHost } from '../plugins/PluginHost';
 import { SveltePlugin } from '../plugins/svelte/SveltePlugin';
-import type { TsApiAccess } from '../plugins/typescript-go/TsApiService';
 import type { tsApiAsync } from '../plugins/typescript-go/types';
 import type { SvelteCheckDiagnosticSource } from '../svelte-check';
 import { normalizePath, pathToUrl } from '../utils';
@@ -25,6 +24,8 @@ import {
     throwIfContentMapperFailed
 } from './infrastructure';
 import { postProcessSvelteDiagnostics, withUnresolvedSvelteImports } from './postprocess';
+import type { SvelteCheckTs7ApiAccess } from './resolvedImports';
+import { SpeculativeDiagnosticsBudget } from './speculation';
 import {
     FileNotifications,
     ProjectFileDiagnostics,
@@ -53,6 +54,7 @@ export type FileChange = 'created' | 'changed' | 'deleted';
 
 /** State of one `getDiagnostics` call */
 interface CheckRun {
+    speculativeBudget: SpeculativeDiagnosticsBudget;
     /**
      * Once the program is known: the Svelte files that are worth checking (normalized paths), each
      * with the Svelte configs of the projects that contain it
@@ -147,11 +149,11 @@ export class SvelteCheckTs7 {
      * Throws a `SvelteCheckTs7Error` if the results can't be trusted (configuration, content mapper).
      */
     async getDiagnostics(): Promise<SvelteCheckFileDiagnostics[]> {
-        const run: CheckRun = {};
+        const run: CheckRun = { speculativeBudget: new SpeculativeDiagnosticsBudget() };
         // Building the first program takes a while (the content mapper transforms every Svelte
-        // file). Meanwhile, check the Svelte files below the tsconfig with its Svelte config, most
-        // of them are in its program (or one with the same Svelte config). Later programs are
-        // derived from the previous one, and the Svelte diagnostics of unchanged files are kept.
+        // file). Meanwhile, give Svelte diagnostics a bounded head start below the root tsconfig.
+        // Once the program is known, all its Svelte files are checked with their actual configs.
+        // Later programs reuse the Svelte diagnostics of unchanged files.
         const early = this.project
             ? Promise.resolve()
             : Promise.all([
@@ -250,7 +252,7 @@ export class SvelteCheckTs7 {
                 }
                 this.project = await Ts7Project.open(
                     this.api,
-                    this.options.typescript.ast,
+                    this.options.typescript,
                     this.options.tsconfig
                 );
             } else {
@@ -453,6 +455,10 @@ export class SvelteCheckTs7 {
             ) {
                 continue;
             }
+            if (!run.svelteFilesToCheck && !run.speculativeBudget.tryStartFile()) {
+                // Program discovery will resume the required files, without a speculative limit.
+                break;
+            }
             const diagnostics = group.pluginHost.getDiagnostics({
                 uri: this.getDocument(group, file).uri
             });
@@ -563,7 +569,7 @@ interface FileDiagnosticsByProgram extends ProjectFileDiagnostics {
 function withSemanticallyCheckedPrograms(
     diagnostics: ProjectFileDiagnostics[],
     tsconfigs: readonly string[],
-    semanticallyChecked: ReadonlyMap<string, TsApiAccess>
+    semanticallyChecked: ReadonlyMap<string, SvelteCheckTs7ApiAccess>
 ): FileDiagnosticsByProgram[] {
     const result: FileDiagnosticsByProgram[] = diagnostics.map((entry) => ({
         ...entry,

@@ -71,8 +71,7 @@ function startServer() {
     connection.onRequest('transform', async (v: TransformParams): Promise<TransformResult> => {
         const { fileName, content } = v;
 
-        let scriptTags: ReturnType<typeof internalHelpers.extractScriptTags> | undefined;
-        let extension: '.ts' | '.js' = '.js';
+        let scriptOptions: Parameters<typeof internalHelpers.extractScriptTags>[1];
 
         try {
             const project = projects.get(v.projectHandle);
@@ -84,17 +83,16 @@ function startServer() {
                 () => createProjectContext(resolveTarget)
             );
 
-            scriptTags = internalHelpers.extractScriptTags(content, {
+            scriptOptions = {
                 parse: compiler.parse,
                 svelte5Plus: Number(compiler.VERSION.split('.')[0]) >= 5
-            });
-            extension = getScriptExtension(scriptTags);
+            };
 
             const svelteOptions = await getSvelteCompilerOptions(project, fileName);
             const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
-                isTsFile: extension === '.ts',
+                isTsFile: 'infer',
                 mode: project?.params.options?.mode === 'dts' ? 'dts' : 'ts',
                 emitOnTemplateError: true,
                 emitJsDoc: true,
@@ -116,14 +114,14 @@ function startServer() {
 
             return {
                 text: res.code,
-                extension,
+                extension: res.isTsFile ? '.ts' : '.js',
                 mappings: res.spanMappings ?? [],
                 diagnosticDirectives: res.diagnosticDirectives,
                 diagnostics: []
             };
         } catch (error: any) {
-            scriptTags ??= internalHelpers.extractScriptTags(content);
-            extension = getScriptExtension(scriptTags);
+            const scriptTags = internalHelpers.extractScriptTags(content, scriptOptions);
+            const extension = getScriptExtension(scriptTags);
             const lineOffsets = getLineOffsets(content);
             const diagnostics: MapperDiagnostic = {
                 messageText: (error as Error).message,

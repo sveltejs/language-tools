@@ -1,8 +1,8 @@
 import { join } from 'path';
-import type { TsApiAccess } from '../plugins/typescript-go/TsApiService';
 import type { tsApiAsync, tsAst } from '../plugins/typescript-go/types';
 import type { ApiDiagnostic } from './convert';
 import { dedupeDiagnostics, isContentMapperFailure, SvelteCheckTs7Error } from './infrastructure';
+import { createSvelteImportCheck, SvelteCheckTs7ApiAccess } from './resolvedImports';
 
 export interface TypeScript7Modules {
     /** `typescript/async` of the project's TypeScript (7.1 or newer) */
@@ -17,7 +17,7 @@ export type FileNotifications = tsApiAsync.FileNotifications;
 /** The diagnostics of one file in one of the projects that contain it */
 export interface ProjectFileDiagnostics {
     /** Access to that project's program, e.g. for post-processing */
-    program: TsApiAccess;
+    program: SvelteCheckTs7ApiAccess;
     /** That project's tsconfig (as in `ProgramFile.tsconfigs`) */
     tsconfig: string;
     diagnostics: ApiDiagnostic[];
@@ -42,7 +42,7 @@ export interface ProjectDiagnostics {
      * tsconfig (as in `ProgramFile.tsconfigs`). Only their files get semantic diagnostics that
      * svelte-check adds itself, like the ones for unresolved `.svelte` imports.
      */
-    semanticallyChecked: Map<string, TsApiAccess>;
+    semanticallyChecked: Map<string, SvelteCheckTs7ApiAccess>;
 }
 
 /** A file of the programs, and the tsconfigs of all programs that contain it */
@@ -83,7 +83,7 @@ export class Ts7Project {
     private constructor(
         private readonly tsconfigPath: string,
         private snapshot: tsApiAsync.Snapshot,
-        readonly astModule: typeof tsAst
+        private readonly typescript: TypeScript7Modules
     ) {
         this.graph = [{ tsconfig: tsconfigPath }];
     }
@@ -91,7 +91,7 @@ export class Ts7Project {
     /** `api` must be created with `runExternalCode`, so that TS7 starts the content mapper */
     static async open(
         api: tsApiAsync.API,
-        astModule: typeof tsAst,
+        typescript: TypeScript7Modules,
         tsconfigPath: string
     ): Promise<Ts7Project> {
         const snapshot = await api.createSnapshot({ openProjects: [tsconfigPath] });
@@ -99,7 +99,7 @@ export class Ts7Project {
             await snapshot.dispose().catch(() => {});
             throw couldNotLoad(tsconfigPath);
         }
-        const project = new Ts7Project(tsconfigPath, snapshot, astModule);
+        const project = new Ts7Project(tsconfigPath, snapshot, typescript);
         try {
             await project.syncReferences();
         } catch (error) {
@@ -253,7 +253,7 @@ export class Ts7Project {
             semanticallyChecked: new Map()
         };
         results.forEach((projectResult, index) => {
-            const program = this.programAccess(projects[index]);
+            const program = this.programAccess(projects[index], filesOf(projects[index], files));
             const tsconfig = configFileName(projects[index]);
             if (projectResult.semanticallyChecked) {
                 result.semanticallyChecked.set(tsconfig, program);
@@ -298,11 +298,19 @@ export class Ts7Project {
 
     /**
      * Access to one project's program, for the virtual-code relocations of the editor middleware
-     * (`TsApiAccess`), like the language server's connection to the TS7 LSP
+     * (`TsApiAccess`), plus the CLI's AST-free resolved-import check.
      */
-    private programAccess(project: tsApiAsync.Project): TsApiAccess {
+    private programAccess(
+        project: tsApiAsync.Project,
+        files: readonly string[]
+    ): SvelteCheckTs7ApiAccess {
         return {
-            astModule: this.astModule,
+            astModule: this.typescript.ast,
+            canSkipUnresolvedSvelteImports: createSvelteImportCheck(
+                project,
+                files,
+                this.typescript.api
+            ),
             withSourceFile: async (uri, fn) => {
                 const sourceFile = await project.program.getSourceFile({ uri });
                 return sourceFile ? fn(project, sourceFile) : undefined;
