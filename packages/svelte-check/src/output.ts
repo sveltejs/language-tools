@@ -112,11 +112,8 @@ export function getExitCode(result: Result | null, opts: SvelteCheckCliOptions):
 // `process.stdout.write` is asynchronous on non-TTY pipes, and `process.exit`
 // does not wait for queued writes to drain. Under heavy diagnostic load this
 // caused the output to be cut short when using `--output machine-verbose`.
-// Setting the exit code and letting the event loop end flushes every queued
-// write, in Node and in Bun (whose empty-write callback can run before earlier
-// writes reach the pipe, so waiting on it still truncated the output there).
-// The unref'd timer only fires if something else keeps the process alive.
+// Let the event loop finish naturally: empty-write callbacks can run too
+// early in Bun, and a forced-exit timeout still truncates slow pipes.
 export function exitAfterFlush(code: number): void {
     process.exitCode = code;
-    setTimeout(() => process.exit(code), 10_000).unref();
 }

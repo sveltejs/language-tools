@@ -590,10 +590,12 @@ export async function run(opts: SvelteCheckCliOptions) {
             await openAllDocuments(opts.workspaceUri, opts.filePathsToIgnore, svelteCheck);
         }
         const result = await getDiagnostics(opts.workspaceUri, writer, svelteCheck);
+        if (!result) {
+            // getDiagnostics reports caught exceptions as null, not as diagnostics.
+            process.exit(1);
+        }
         const exitCode =
-            result && result.errorCount === 0 && (!opts.failOnWarnings || result.warningCount === 0)
-                ? 0
-                : 1;
+            result.errorCount === 0 && (!opts.failOnWarnings || result.warningCount === 0) ? 0 : 1;
         exitAfterFlush(exitCode);
     }
 }

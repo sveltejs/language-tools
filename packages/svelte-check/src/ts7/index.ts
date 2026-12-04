@@ -48,8 +48,7 @@ export async function run(opts: SvelteCheckCliOptions) {
             throw error;
         }
         writer.failure(error);
-        exitAfterFlush(1);
-        return;
+        process.exit(1);
     }
 
     if (opts.watch) {
@@ -67,6 +66,9 @@ export async function run(opts: SvelteCheckCliOptions) {
         writer.failure(error);
     } finally {
         await svelteCheck.dispose();
+    }
+    if (!result) {
+        process.exit(1);
     }
     exitAfterFlush(getExitCode(result, opts));
 }
