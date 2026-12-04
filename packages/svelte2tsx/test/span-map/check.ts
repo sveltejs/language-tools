@@ -139,5 +139,99 @@ export function assertDirectivesCoverIgnoreRegions(
     }
 }
 
+/**
+ * Where TypeScript 7 maps the virtual `position` to in a declaration map: its
+ * `VirtualToOriginalPositionExact` (`spanmap.go`), which the declaration emitter uses. Only a position
+ * in a `Verbatim` segment maps, and not the first one of a segment that touches a segment before it
+ * which doesn't continue it verbatim.
+ */
+export function exactOriginalPosition(
+    mappings: SpanMapping[],
+    position: number
+): number | undefined {
+    const [index, inside] = segmentIndexAt(mappings, position);
+    if (!inside) return undefined;
+    const [virtualStart, , originalStart, originalLength, kind] = mappings[index];
+    if (kind !== 0) return undefined;
+    if (index > 0) {
+        const [
+            previousStart,
+            previousLength,
+            previousOriginal,
+            previousOriginalLength,
+            previousKind
+        ] = mappings[index - 1];
+        if (
+            previousStart + previousLength === position &&
+            (previousKind !== 0 || previousOriginal + previousOriginalLength !== originalStart)
+        ) {
+            return undefined;
+        }
+    }
+    return Math.min(originalStart + position - virtualStart, originalStart + originalLength);
+}
+
+/**
+ * The segment `position` is in, like `segmentIndexAt` of `spanmap.go`: a segment's end belongs to
+ * it only for the last segment
+ */
+function segmentIndexAt(mappings: SpanMapping[], position: number): [number, boolean] {
+    let low = 0;
+    let high = mappings.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (mappings[mid][0] < position) low = mid + 1;
+        else high = mid;
+    }
+    if (low < mappings.length && mappings[low][0] === position) return [low, true];
+    const previous = low - 1;
+    if (previous < 0) return [previous, false];
+    const end = mappings[previous][0] + mappings[previous][1];
+    return [previous, position < end || (previous === mappings.length - 1 && position === end)];
+}
+
+/** The segments that overlap the virtual range `[start, end)` */
+export function segmentsIn(mappings: SpanMapping[], start: number, end: number) {
+    return mappings.filter(
+        ([virtualStart, length]) => virtualStart < end && virtualStart + length > start
+    );
+}
+
+/**
+ * The offset of the cursor `‸` in `pattern` in `text`. `pattern` without the `‸` must occur once in `text`,
+ * or give `occurrence` (0-based).
+ */
+export function offsetOf(text: string, pattern: string, occurrence?: number): number {
+    const bar = pattern.indexOf('‸');
+    assert.ok(bar !== -1 && pattern.indexOf('‸', bar + 1) === -1, `one ‸ in ${pattern}`);
+    const needle = pattern.slice(0, bar) + pattern.slice(bar + 1);
+    const matches: number[] = [];
+    for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) {
+        matches.push(i);
+    }
+    if (occurrence === undefined) {
+        assert.strictEqual(matches.length, 1, `${JSON.stringify(needle)} should occur once`);
+    }
+    const match = matches[occurrence ?? 0];
+    assert.ok(match !== undefined, `${JSON.stringify(needle)} #${occurrence} not found`);
+    return match + bar;
+}
+
+/** All occurrences of `pattern` (see `offsetOf`) */
+export function offsetsOf(text: string, pattern: string): number[] {
+    const needle = pattern.replace('‸', '');
+    const offsets: number[] = [];
+    for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) {
+        offsets.push(offsetOf(text, pattern, offsets.length));
+    }
+    return offsets;
+}
+
+/** 1-based line, 0-based UTF-16 column, with `\r\n`, `\n` and `\r` as line breaks */
+export function lineAndColumn(text: string, offset: number) {
+    const lines = text.slice(0, offset).split(/\r\n|\r|\n/);
+    return { line: lines.length, column: lines[lines.length - 1].length };
+}
+
 type SpanMapping = [number, number, number, number, number, number?];
 type Directive = [number, number, number, number, number, number?];

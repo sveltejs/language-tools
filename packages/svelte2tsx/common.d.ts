@@ -23,6 +23,12 @@ export interface SvelteCompiledToTsx {
      * TypeScript 7 span map of `code`, if `generateSpanMapping` is set:
      * `[virtualStart, virtualLength, originalStart, originalLength, kind, features?]`
      * (kind: 0 = Verbatim, 1 = Atom, 2 = Alias). UTF-16 positions.
+     *
+     * With `mode: 'dts'`, TypeScript 7 composes the declaration maps of the emitted declarations
+     * from it (`declarationMap`), using only the `Verbatim` segments: authored code, and copies of
+     * authored names and types in the generated props, exports and generics. Generated helpers and
+     * types that are inferred have no segments; the default export has an atom at the start of
+     * the file.
      */
     spanMappings: [number, number, number, number, number, number?][] | undefined;
     /**
@@ -85,7 +91,9 @@ export interface Svelte2TsxOptions {
     namespace?: string;
     /**
      * When setting this to 'dts', all ts/js code and the template code will be thrown out.
-     * Only the `code` property will be set on the returned element.
+     * Only the `code` property will be set on the returned element, and with `generateSpanMapping`
+     * also `spanMappings` and `diagnosticDirectives`. They describe `code`, the intermediate TS/JS,
+     * not the declaration file TypeScript emits from it.
      * Use this as an intermediate step to generate type definitions from a component.
      * It is expected to pass the result to TypeScript which should handle emitting the d.ts files.
      * The shims need to be provided by the user ambient-style,
@@ -142,7 +150,9 @@ export interface Svelte2TsxOptions {
     /**
      * Generates source map information using typescript 7's span map format
      * (`spanMappings`), and diagnostic directives (`diagnosticDirectives`).
-     * Changes the output slightly. Not applicable to `mode: 'dts'`.
+     * Changes the output slightly (the template code, with `mode: 'dts'`, too).
+     * With `mode: 'dts'`, the span map is the basis of the declaration maps TypeScript 7
+     * emits for Svelte files through a content mapper (`@sveltejs/ts-content-mapper`).
      */
     generateSpanMapping?: boolean;
 }

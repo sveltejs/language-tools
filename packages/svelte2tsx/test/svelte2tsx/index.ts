@@ -24,4 +24,22 @@ describe('svelte2tsx', () => {
         assert.deepStrictEqual(references(), expected);
         assert.deepStrictEqual(shimPaths, ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts']);
     });
+
+    it('names the generics in the JSDoc @template tags (commas in constraints, const)', () => {
+        const { code } = svelte2tsx(
+            `<script generics="T extends Record<string, number>, const K extends string">
+    /** @type {T} */
+    export let a;
+    /** @type {K} */
+    export let k;
+</script>
+{a}{k}`,
+            { filename: 'Input.svelte', emitJsDoc: true }
+        );
+        const tags = [...code.matchAll(/@template ([^*\n]*)/g)].map((match) => match[1].trim());
+        assert.ok(tags.length >= 2, code);
+        for (const tag of tags) {
+            assert.ok(['T, K', 'T', 'K'].includes(tag), `@template ${tag}`);
+        }
+    });
 });

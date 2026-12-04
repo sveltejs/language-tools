@@ -7,6 +7,7 @@ import {
     isInterfaceOrTypeDeclaration
 } from '../utils/tsAst';
 import MagicString from 'magic-string';
+import { mapCopy, SpanMapGenerator } from '../../utils/spanMap';
 
 export function is$$EventsDeclaration(
     ts: TsFacade,
@@ -98,8 +99,20 @@ export class ComponentEvents {
         this.componentEventsFromEventsMap.checkIfIsStringLiteralDeclaration(node);
     }
 
-    checkIfDeclarationInstantiatedEventDispatcher(node: ts.VariableDeclaration): void {
-        this.componentEventsFromEventsMap.checkIfDeclarationInstantiatedEventDispatcher(node);
+    /**
+     * `astOffset` and `spanMapGenerator`: in declaration mode, the copy of the dispatcher's type
+     * argument in the events type maps to it
+     */
+    checkIfDeclarationInstantiatedEventDispatcher(
+        node: ts.VariableDeclaration,
+        astOffset = 0,
+        spanMapGenerator?: SpanMapGenerator
+    ): void {
+        this.componentEventsFromEventsMap.checkIfDeclarationInstantiatedEventDispatcher(
+            node,
+            astOffset,
+            spanMapGenerator
+        );
         this.componentEventsInterface.checkIfDeclarationInstantiatedEventDispatcher(node);
     }
 
@@ -227,7 +240,11 @@ class ComponentEventsFromEventsMap {
         }
     }
 
-    checkIfDeclarationInstantiatedEventDispatcher(node: ts.VariableDeclaration) {
+    checkIfDeclarationInstantiatedEventDispatcher(
+        node: ts.VariableDeclaration,
+        astOffset: number,
+        spanMapGenerator: SpanMapGenerator | undefined
+    ) {
         const result = checkIfDeclarationInstantiatedEventDispatcher(
             this.ts,
             node,
@@ -242,7 +259,11 @@ class ComponentEventsFromEventsMap {
         if (dispatcherTyping) {
             this.eventDispatchers.push({
                 name: dispatcherName,
-                typing: dispatcherTyping.getText()
+                typing: mapCopy(
+                    spanMapGenerator,
+                    dispatcherTyping.getText(),
+                    astOffset + dispatcherTyping.getStart()
+                )
             });
 
             if (this.ts.isTypeLiteralNode(dispatcherTyping)) {

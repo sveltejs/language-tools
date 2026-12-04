@@ -20,6 +20,13 @@ const QUOTE = '"'.charCodeAt(0);
  *   final virtual range, except for the parts wrapped with `keepDiagnostics`.
  * - Original text marked with `ignoreDiagnosticsOf` gets an `Ignore` directive, too: for diagnostics
  *   that start there and that only exist because of how the code is used (e.g. the `$` label of `$:`).
+ *
+ * Declaration mode (`mode: 'dts'`): TypeScript 7 composes declaration maps only through `Verbatim`
+ * segments (`VirtualToOriginalPositionExact`), so there authored text must stay `Verbatim` wherever it
+ * ends up: authored text right after a one-character edit is its own `Verbatim` segment instead of
+ * extending the edit's atom (which is dropped), and `mapCopy` maps generated copies of authored text
+ * (prop names and types, generics, ...) verbatim to their origin. Generated helper code stays
+ * unmapped.
  */
 export class SpanMapGenerator {
     private spans: Span[] = [];
@@ -27,8 +34,12 @@ export class SpanMapGenerator {
     private annotations: Annotation[] = [];
     private readonly markerPrefix: string;
     private readonly markerRegex: RegExp;
+    private readonly declarationMode: boolean;
 
-    constructor(original: string) {
+    constructor(
+        private readonly original: string,
+        options: { declarationMode?: boolean } = {}
+    ) {
         // Markers are stripped from the output; make sure user code can't contain one
         let prefix = 'Ω#';
         while (original.includes('/*' + prefix)) {
@@ -36,6 +47,7 @@ export class SpanMapGenerator {
         }
         this.markerPrefix = prefix;
         this.markerRegex = new RegExp(`/\\*${prefix}(\\d+)Ω\\*/`, 'g');
+        this.declarationMode = !!options.declarationMode;
     }
 
     /**
@@ -64,7 +76,33 @@ export class SpanMapGenerator {
             type: 'segment',
             originalStart,
             originalEnd,
+            kind: SpanMapKind.Atom,
             features
+        });
+    }
+
+    /**
+     * Returns `text`, generated code that repeats the original text at `originalStart` (a prop name
+     * or type copied into the props type, a type parameter copied into a signature, ...), marked so
+     * that it maps verbatim to it. Only in declaration mode, where declaration maps need it; a type
+     * checking span map would get duplicate references and rename locations from it. The segment
+     * has no language features. Returns `text` unchanged if it isn't the original text there.
+     */
+    mapCopy(text: string, originalStart: number): string {
+        if (
+            !this.declarationMode ||
+            !text ||
+            originalStart < 0 ||
+            this.original.slice(originalStart, originalStart + text.length) !== text
+        ) {
+            return text;
+        }
+        return this.mark(text, {
+            type: 'segment',
+            originalStart,
+            originalEnd: originalStart + text.length,
+            kind: SpanMapKind.Verbatim,
+            features: SpanMapFeature.None
         });
     }
 
@@ -180,7 +218,7 @@ export class SpanMapGenerator {
                     start - textStart,
                     annotation.originalStart,
                     annotation.originalEnd - annotation.originalStart,
-                    SpanMapKind.Atom,
+                    annotation.kind,
                     annotation.features
                 ]);
             } else if (annotation.type === 'ignore') {
@@ -275,9 +313,21 @@ export class SpanMapGenerator {
                 originalStart === original[segmentIndex - 1] + 1 &&
                 generatedStart === generated[segmentIndex - 1] + 1
             ) {
-                current[GENERATE_LENGTH]++;
-                current[ORIGINAL_LENGTH]++;
-                continue;
+                if (!this.declarationMode || !isAfterAtom(current, generatedStart, originalStart)) {
+                    current[GENERATE_LENGTH]++;
+                    current[ORIGINAL_LENGTH]++;
+                    continue;
+                }
+                // Declaration mode: the authored text after a one-character edit (`"` → `<` before
+                // the generics) becomes its own Verbatim segment below. The edit's atom goes: TS
+                // rejects a Verbatim position that touches an atom as ambiguous, which would drop
+                // the first token (`T`) from the declaration map. `current` is the atom.
+                if (
+                    mappings[mappings.length - 1] === current &&
+                    current[0] + current[GENERATE_LENGTH] === generatedStart
+                ) {
+                    mappings.pop();
+                }
             }
 
             // An atom covers the whole first code point on each side, so that it doesn't end inside
@@ -295,6 +345,19 @@ export class SpanMapGenerator {
 
         return mappings;
     }
+}
+
+/**
+ * Whether the position follows the whole of the atom `current` on both sides: the authored text after
+ * a one-character edit (the quote before the generics, `}` → `;`), which declaration mode keeps as its
+ * own `Verbatim` segment. A position inside the atom (its emoji) still extends it.
+ */
+function isAfterAtom(current: SpanMapping, generatedStart: number, originalStart: number) {
+    return (
+        current[4] !== SpanMapKind.Verbatim &&
+        generatedStart >= current[0] + current[GENERATE_LENGTH] &&
+        originalStart >= current[2] + current[ORIGINAL_LENGTH]
+    );
 }
 
 /**
@@ -361,6 +424,7 @@ type Annotation =
           type: 'segment';
           originalStart: number;
           originalEnd: number;
+          kind: SpanMapKind.Atom | SpanMapKind.Verbatim;
           features: SpanMapFeature;
       }
     | { type: 'keepDiagnostics' }
@@ -753,6 +817,20 @@ export function mapGenerated(
     features?: SpanMapFeature
 ): string {
     return spanMapGenerator ? spanMapGenerator.mapGenerated(text, original, features) : text;
+}
+
+/**
+ * Returns `text`, a copy of the original text at `originalStart`, mapped verbatim to it if span maps
+ * are generated in declaration mode (see `SpanMapGenerator.mapCopy`)
+ */
+export function mapCopy(
+    spanMapGenerator: SpanMapGenerator | undefined,
+    text: string,
+    originalStart: number | undefined
+): string {
+    return spanMapGenerator && originalStart !== undefined
+        ? spanMapGenerator.mapCopy(text, originalStart)
+        : text;
 }
 
 export enum SpanMapKind {

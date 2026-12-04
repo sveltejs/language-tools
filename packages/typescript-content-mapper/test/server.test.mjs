@@ -164,11 +164,12 @@ describe('mapper process', () => {
     });
     after(() => mapper.dispose());
 
-    async function open(handle, configFileName = tsconfig) {
+    async function open(handle, configFileName = tsconfig, options) {
         return mapper.request('openProject', {
             configFileName,
             projectHandle: handle,
-            compilerOptions: {}
+            compilerOptions: {},
+            options
         });
     }
     function transform(handle, fileName, content) {
@@ -214,6 +215,44 @@ describe('mapper process', () => {
         assert.ok(first.text.includes('///<reference path='));
         assert.equal(second.text, first.text);
         assert.equal(third.text, first.text);
+    });
+
+    it('uses declaration mode only for projects that request it', async () => {
+        await open('declarations', tsconfig, { mode: 'dts' });
+        await open('checking');
+        await open('explicit-checking', tsconfig, { mode: 'ts' });
+
+        for (const [name, content, extension] of [
+            ['Typed', '<script lang="ts">export let name: string;</script>{name}', '.ts'],
+            ['JavaScript', '<script>export let name = "world";</script>{name}', '.js'],
+            ['NoScript', '<p>Hello</p>', '.js']
+        ]) {
+            const file = path.join(project, `${name}.svelte`);
+            const declaration = await transform('declarations', file, content);
+            const checking = await transform('checking', file, content);
+            const explicitChecking = await transform('explicit-checking', file, content);
+
+            assert.deepEqual(declaration.diagnostics, []);
+            assert.equal(declaration.extension, extension);
+            assert.match(declaration.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
+            assert.doesNotMatch(checking.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
+            assert.ok(checking.mappings.length > 0);
+            assert.equal(explicitChecking.text, checking.text);
+            assert.equal((await transform('declarations', file, content)).text, declaration.text);
+        }
+    });
+
+    it('updates declaration mode when a project is reopened', async () => {
+        const file = path.join(project, 'Reopened.svelte');
+        const content = '<script lang="ts">export let name: string;</script>{name}';
+        await open('reopened-mode');
+        const checking = await transform('reopened-mode', file, content);
+        await open('reopened-mode', tsconfig, { mode: 'dts' });
+        const declaration = await transform('reopened-mode', file, content);
+        assert.match(declaration.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
+        assert.notEqual(declaration.text, checking.text);
+        await open('reopened-mode');
+        assert.equal((await transform('reopened-mode', file, content)).text, checking.text);
     });
 
     it('parses with TypeScript 7 in a project without TypeScript 6', async () => {
