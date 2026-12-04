@@ -451,6 +451,18 @@ export function writeOverlayTsconfig(
         path: toRelativePosix(overlayDir, path.resolve(tsconfigDir, ref.path))
     }));
 
+    // `types` entries resolve from the directory of the tsconfig being compiled, which is now the
+    // overlay's. Relative entries (e.g. `./worker-configuration.d.ts`) are rebased like the specs above,
+    // otherwise they can't be found and the compiler skips the semantic check of every file.
+    const types = parsed.options.types;
+    const rebasedTypes = types?.some(isRelativeTypesEntry)
+        ? types.map((type) =>
+              isRelativeTypesEntry(type)
+                  ? toRelativeTypesEntry(overlayDir, tsconfigDir, type)
+                  : type
+          )
+        : undefined;
+
     const canUsePkgImports = useTsgo || ts.versionMajorMinor?.split('.')[0] === '6';
     const resolvePackageJsonImports =
         canUsePkgImports || computeResolvePackageJsonImports(parsed.options);
@@ -480,7 +492,8 @@ export function writeOverlayTsconfig(
             noEmit: true,
             incremental,
             tsBuildInfoFile: toRelativePosix(overlayDir, tsBuildInfoFile),
-            ...(rebasedPaths && Object.keys(rebasedPaths).length ? { paths: rebasedPaths } : {})
+            ...(rebasedPaths && Object.keys(rebasedPaths).length ? { paths: rebasedPaths } : {}),
+            ...(rebasedTypes ? { types: rebasedTypes } : {})
         },
         files: Array.from(new Set([...(configFiles ?? []), ...shimFiles])),
         ...(mergedInclude.length ? { include: mergedInclude } : {}),
@@ -970,6 +983,19 @@ function rebaseConfigSpec(spec: string, fromDir: string, toDir: string): string 
           ? spec
           : path.resolve(fromDir, spec);
     return toRelativePosix(toDir, resolved);
+}
+
+function isRelativeTypesEntry(type: string): boolean {
+    return /^\.\.?(?:[\\/]|$)/.test(type);
+}
+
+/**
+ * Rebases a relative `compilerOptions.types` entry. The result keeps a leading `./` or `../`,
+ * since TypeScript reads an entry without one as a package name.
+ */
+function toRelativeTypesEntry(overlayDir: string, tsconfigDir: string, type: string): string {
+    const rebased = toRelativePosix(overlayDir, path.resolve(tsconfigDir, type));
+    return isRelativeTypesEntry(rebased) || path.isAbsolute(rebased) ? rebased : `./${rebased}`;
 }
 
 /**
