@@ -14,6 +14,23 @@ Install it next to `typescript` and `svelte`, and register it in your `tsconfig.
 
 TypeScript takes the `extensions` (`.svelte`) from the mapper's package. `tsc` needs `--runExternalCode` to run content mappers.
 
+## Declaration emit
+
+Tools that emit declarations can select svelte2tsx's declaration transform with `options.mode`:
+
+```json
+{
+    "contentMappers": [
+        {
+            "package": "@sveltejs/ts-content-mapper",
+            "options": { "mode": "dts" }
+        }
+    ]
+}
+```
+
+The default mode is `"ts"`, for type checking and editors. `"dts"` is intended for declaration-only tools invoking TypeScript's API, not normal type checking. The caller must supply the ambient svelte2tsx shims to the TypeScript program and request declaration emission without gating on syntax/type diagnostics, as `emitDts` does. With `declarationMap`, the declaration maps of Svelte files point into the `.svelte` files: at the authored declarations, names and types that the declarations repeat. Generated helpers and inferred types have no original position.
+
 ## Which Svelte config applies
 
 Each TypeScript project has one Svelte config: the first `vite.config.*` with a Svelte (or SvelteKit) plugin, or `svelte.config.*`, in the directory of its tsconfig or above.

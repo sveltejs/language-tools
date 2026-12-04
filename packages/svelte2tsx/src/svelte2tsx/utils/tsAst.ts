@@ -148,6 +148,17 @@ export function getVariableAtTopLevel(
  * Get the leading multiline trivia doc of the node.
  */
 export function getLastLeadingDoc(ts: TsFacade, node: ts.Node): string | undefined {
+    return getLastLeadingDocComment(ts, node)?.text;
+}
+
+/**
+ * `getLastLeadingDoc`, with the position of the comment in the source file of the node.
+ * `text` differs from the source text there if it had `@typedef` tags.
+ */
+export function getLastLeadingDocComment(
+    ts: TsFacade,
+    node: ts.Node
+): { text: string; pos: number } | undefined {
     const nodeText = node.getFullText();
     const comments = ts
         .getLeadingCommentRanges(nodeText, 0)
@@ -165,7 +176,7 @@ export function getLastLeadingDoc(ts: TsFacade, node: ts.Node): string | undefin
                 commentText = commentText.replace(comment, '');
             });
 
-        return commentText;
+        return { text: commentText, pos: node.pos + comment.pos };
     }
 }
 

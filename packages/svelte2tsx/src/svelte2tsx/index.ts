@@ -76,10 +76,9 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
     options.version = options.version || VERSION;
 
     const str = new MagicString(svelte);
-    const spanMapGenerator =
-        options.generateSpanMapping && options.mode !== 'dts'
-            ? new SpanMapGenerator(svelte)
-            : undefined;
+    const spanMapGenerator = options.generateSpanMapping
+        ? new SpanMapGenerator(svelte, { declarationMode: options.mode === 'dts' })
+        : undefined;
 
     const rewriteExternalImportsOptions: RewriteExternalImportsOptions | undefined =
         options.rewriteExternalImports && options.filename
@@ -145,7 +144,6 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         resolvedStores,
         renderFunctionStart,
         svelte5Plus,
-        undefined,
         spanMapGenerator
     );
     //move the instance script and process the content
@@ -229,7 +227,6 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
                 implicitStoreValues.getAccessedStores(),
                 renderFunctionStart,
                 svelte5Plus,
-                scriptTag || options.mode === 'ts' ? undefined : (input) => `</>;${input}<>`,
                 spanMapGenerator
             ),
             moduleAst,
@@ -306,18 +303,23 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         } else {
             str.prepend('import { SvelteComponentTyped } from "svelte"\n' + '\n');
         }
-        let code = str.toString();
-        // Remove all tsx occurences and the template part from the output
-        code = code
-            // prepended before each script block
-            .replace('<></>;', '')
-            .replace('<></>;', '')
-            // tsx in render function
-            .replace(/<>.*<\/>/s, '')
-            .replace('\n() => ();', '');
+
+        // All edits went through `str`, so that the span map describes the returned code. (The
+        // string replacements that once removed the TSX template from the output are gone along with
+        // that template: the template code is the unchecked `async () => {..}` in the render function.)
+        if (spanMapGenerator) {
+            const spanMap = spanMapGenerator.generate(str);
+            return {
+                code: spanMap.code,
+                spanMappings: spanMap.mappings,
+                diagnosticDirectives: spanMap.diagnosticDirectives,
+                // not part of the public API
+                spanMapIssues: spanMap.issues
+            };
+        }
 
         return {
-            code
+            code: str.toString()
         };
     } else {
         if (options.shimPaths) {

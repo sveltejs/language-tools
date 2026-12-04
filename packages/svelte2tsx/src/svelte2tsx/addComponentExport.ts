@@ -43,7 +43,8 @@ export const COMPONENT_SUFFIX = '__SvelteComponent_';
 
 /**
  * Marks the declaration of the default export, so that go to definition of a default import
- * lands at the start of the file
+ * lands at the start of the file. In declaration mode, it places the diagnostics of the declaration
+ * (e.g. TS4094) there; it's an atom, so declaration maps don't use it.
  */
 function defaultExportAnchor(spanMapGenerator: SpanMapGenerator | undefined, text: string) {
     return mapGenerated(spanMapGenerator, text, [0, 0], SpanMapFeature.Definition);
@@ -84,15 +85,7 @@ function addGenericsComponentExport({
     const typeAliasGenericsDef = generics.toTypeAliasDefinitionString();
     const genericsRef = generics.toReferencesString();
     const useTSSyntax = isTsFile || !emitJsDoc;
-    const templateNames =
-        !useTSSyntax && genericsDef
-            ? genericsDef
-                  .slice(1, -1)
-                  .split(',')
-                  .map((part) => part.trim())
-                  .map((part) => part.split(/\s|=/)[0])
-                  .filter(Boolean)
-            : [];
+    const templateNames = !useTSSyntax ? generics.getReferences() : [];
     const templateComment = templateNames.length
         ? `/** @template ${templateNames.join(', ')} */\n`
         : '';
@@ -212,9 +205,7 @@ ${templateComment}class __sveltets_Render {
             `export type ${PropsName}${typeAliasGenericsDef} = ${returnType('props')};\n` +
             `export type ${EventsName}${typeAliasGenericsDef} = ${returnType('events')};\n` +
             `export type ${SlotsName}${typeAliasGenericsDef} = ${returnType('slots')};\n` +
-            `\n${doc}export default class${
-                className ? ` ${className}` : ''
-            }${genericsDef} extends ${svelteComponentClass}<${PropsName}${genericsRef}, ${EventsName}${genericsRef}, ${SlotsName}${genericsRef}> {` +
+            `\n${doc}export default class${classNameOf(spanMapGenerator, className)}${genericsDef} extends ${svelteComponentClass}<${PropsName}${genericsRef}, ${EventsName}${genericsRef}, ${SlotsName}${genericsRef}> {` +
             exportedNames.createClassGetters(genericsRef) +
             (usesAccessors ? exportedNames.createClassAccessors() : '') +
             '\n}';
@@ -287,7 +278,7 @@ function addSimpleComponentExport({
     if (mode === 'dts') {
         if (isSvelte5 && exportedNames.isRunesMode() && !usesSlots && !events.hasEvents()) {
             statement =
-                `\n${awaitDeclaration}${doc}const ${componentName} = __sveltets_2_fn_component(${renderCall});\n` +
+                `\n${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_fn_component(${renderCall});\n` +
                 `type ${componentName} = ReturnType<typeof ${componentName}>;\n` +
                 `export default ${componentName};`;
         } else if (isSvelte5) {
@@ -312,7 +303,7 @@ function addSimpleComponentExport({
 declare function $$__sveltets_2_isomorphic_component<
     Props extends Record<string, any>, Events extends Record<string, any>, Slots extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
 >(klass: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }): $$__sveltets_2_IsomorphicComponent<Props, Events, Slots, Exports, Bindings>;\n`) +
-                `${awaitDeclaration}${doc}const ${componentName} = $$__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
+                `${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = $$__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
                 // TODO for JS files the d.ts output of this type is broken: TypeScript's declaration emit for JS files
                 // re-serializes TS-syntax type aliases and drops the module qualifier of `import('svelte').SvelteComponent`
                 // in the process, so the d.ts references `SvelteComponent` without importing it. This happens even when
@@ -337,9 +328,7 @@ declare function $$__sveltets_2_isomorphic_component<
                 PropsExport +
                 EventsExport +
                 SlotsExport +
-                `\n${doc}export default class${
-                    className ? ` ${className}` : ''
-                } extends ${svelteComponentClass}<${PropsName}, ${EventsName}, ${SlotsName}> {` +
+                `\n${doc}export default class${classNameOf(spanMapGenerator, className)} extends ${svelteComponentClass}<${PropsName}, ${EventsName}, ${SlotsName}> {` +
                 exportedNames.createClassGetters() +
                 (usesAccessors ? exportedNames.createClassAccessors() : '') +
                 '\n}';
@@ -349,9 +338,7 @@ declare function $$__sveltets_2_isomorphic_component<
                 `/** @typedef {typeof __propDef.props}  ${className}Props */\n` +
                 `/** @typedef {typeof __propDef.events}  ${className}Events */\n` +
                 `/** @typedef {typeof __propDef.slots}  ${className}Slots */\n` +
-                `\n${doc}export default class${
-                    className ? ` ${className}` : ''
-                } extends __sveltets_2_createSvelte2TsxComponent(${propDef}) {` +
+                `\n${doc}export default class${classNameOf(spanMapGenerator, className)} extends __sveltets_2_createSvelte2TsxComponent(${propDef}) {` +
                 exportedNames.createClassGetters() +
                 (usesAccessors ? exportedNames.createClassAccessors() : '') +
                 '\n}';

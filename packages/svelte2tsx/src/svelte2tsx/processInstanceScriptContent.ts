@@ -78,7 +78,7 @@ export function processInstanceScriptContent(
         emitJsDoc,
         spanMapGenerator
     );
-    const generics = new Generics(ts, str, astOffset, script);
+    const generics = new Generics(ts, str, astOffset, script, spanMapGenerator);
     const interfacesAndTypes = new InterfacesAndTypes();
 
     if (moduleAst) {
@@ -282,7 +282,7 @@ export function processInstanceScriptContent(
 
         if (ts.isVariableDeclaration(node)) {
             events.checkIfIsStringLiteralDeclaration(node);
-            events.checkIfDeclarationInstantiatedEventDispatcher(node);
+            events.checkIfDeclarationInstantiatedEventDispatcher(node, astOffset, spanMapGenerator);
             // Only top level declarations can be stores
             if (node.parent?.parent?.parent === tsAst) {
                 implicitStoreValues.addVariableDeclaration(node);

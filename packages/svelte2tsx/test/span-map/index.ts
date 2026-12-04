@@ -5,6 +5,7 @@ import { svelte2tsx } from '../build';
 import { each_sample, get_svelte2tsx_config } from '../helpers';
 import { SpanMapKind } from '../../src/utils/spanMap';
 import { assertDirectivesCoverIgnoreRegions, assertValidSpanMap } from './check';
+import './declaration-mode';
 
 const isSvelte5Plus = Number(VERSION[0]) >= 5;
 

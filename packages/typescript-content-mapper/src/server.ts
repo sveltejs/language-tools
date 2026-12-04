@@ -95,6 +95,7 @@ function startServer() {
                 typescript,
                 filename: fileName,
                 isTsFile: extension === '.ts',
+                mode: project?.params.options?.mode === 'dts' ? 'dts' : 'ts',
                 emitOnTemplateError: true,
                 emitJsDoc: true,
                 namespace: svelteOptions.namespace,

@@ -28,7 +28,6 @@ export class ImplicitStoreValues {
         storesResolvedInTemplate: string[] = [],
         private renderFunctionStart: number,
         private isSvelte5Plus: boolean,
-        private storeFromImportsWrapper = (input: string) => input,
         private spanMapGenerator?: SpanMapGenerator
     ) {
         storesResolvedInTemplate.forEach(this.addStoreAccess);
@@ -138,8 +137,8 @@ export class ImplicitStoreValues {
             return;
         }
 
-        const storeDeclarations = this.storeFromImportsWrapper(
-            surroundWithIgnoreComments(this.createStoreDeclarations(storeNames))
+        const storeDeclarations = surroundWithIgnoreComments(
+            this.createStoreDeclarations(storeNames)
         );
 
         str.appendRight(this.renderFunctionStart, storeDeclarations);
