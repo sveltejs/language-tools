@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.65
+
+### Patch Changes
+
+-   feat: provide dts source mappings in content mapper mode ([#3246](https://github.com/sveltejs/language-tools/pull/3246))
+
+-   fix: improve diagnostics mapping for bind/transition directive ([#3213](https://github.com/sveltejs/language-tools/pull/3213))
+
+-   feat: support tsrs ([#3214](https://github.com/sveltejs/language-tools/pull/3214))
+
+-   fix: don't split emoji in content mapper span maps ([#3209](https://github.com/sveltejs/language-tools/pull/3209))
+
+-   fix: support SvelteKit's `QUERY` handler in `+server` files ([#3239](https://github.com/sveltejs/language-tools/pull/3239))
+
 ## 0.7.64
 
 ### Patch Changes
