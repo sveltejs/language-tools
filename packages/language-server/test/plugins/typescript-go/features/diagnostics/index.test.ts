@@ -1,4 +1,6 @@
 import path from 'path';
+import sinon from 'sinon';
+import * as utils from '../../../../../src/utils';
 import { normalizePath, pathToUrl } from '../../../../../src/utils';
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { VERSION } from 'svelte/compiler';
@@ -38,6 +40,25 @@ describe('SvelteCheckTSGoDiagnosticsProvider', function () {
     executeTests({
         dir: fixturesDir,
         workspaceDir: fixturesDir
+    });
+
+    describe('on a case-insensitive file system', () => {
+        const dir = path.resolve(__dirname, '../../testfiles/formatting');
+        const sandbox = sinon.createSandbox();
+
+        before(() => {
+            sandbox.stub(utils, 'isFileSystemCaseSensitive').returns(false);
+        });
+        const getService = setupService(dir);
+        after(() => sandbox.restore());
+
+        it('lists Svelte files with their original casing', async () => {
+            const service = getService(dir);
+            await service.getProject();
+            assert.deepStrictEqual(service.getAllSvelteFiles(), [
+                normalizePath(path.join(dir, 'Formatting.svelte'))
+            ]);
+        });
     });
 
     after(() => {
