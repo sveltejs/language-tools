@@ -56,10 +56,11 @@ describe('span maps: declaration mode', function () {
         }
     }
 
-    it('returns only the code without generateSpanMapping', () => {
+    it('returns only code and the resolved script kind without generateSpanMapping', () => {
         const input = '<script lang="ts">export let a: string;</script>{a}';
         const plain = svelte2tsx(input, { filename: 'Input.svelte', isTsFile: true, mode: 'dts' });
-        assert.deepStrictEqual(Object.keys(plain), ['code']);
+        assert.deepStrictEqual(Object.keys(plain), ['code', 'isTsFile']);
+        assert.strictEqual(plain.isTsFile, true);
         const mapped = svelte2tsx(input, {
             filename: 'Input.svelte',
             isTsFile: true,
@@ -70,6 +71,7 @@ describe('span maps: declaration mode', function () {
         assert.deepStrictEqual(Object.keys(mapped).sort(), [
             'code',
             'diagnosticDirectives',
+            'isTsFile',
             'spanMapIssues',
             'spanMappings'
         ]);
