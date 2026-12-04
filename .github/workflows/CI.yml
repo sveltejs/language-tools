@@ -9,16 +9,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: "26.x"
-          cache: pnpm
+          cache: true
 
-      # Get projects set up
-      - run: pnpm install
-      - run: pnpm bootstrap
       - run: pnpm build
 
       # Run any tests
@@ -31,22 +26,17 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: "26.x"
-          cache: pnpm
-
-      # Lets us use one-liner JSON manipulations the package.json files
-      - run: "npm install -g json"
-
-      # Get projects set up
-      # NOTE: pnpm 11+ no longer reads the "pnpm" field in package.json. When bumping the
-      # packageManager version to pnpm 11 or higher, this override needs to move to pnpm-workspace.yaml
-      - run: json -I -f package.json -e 'this.pnpm={"overrides":{"svelte":"^4.2.0"}}'
+          cache: true
+          install: false
+      - run: |
+          cat >> pnpm-workspace.yaml <<EOF
+          overrides:
+              svelte: ^4.2.0
+          EOF
       - run: pnpm install --no-frozen-lockfile
-      - run: pnpm bootstrap
       - run: pnpm build
 
       # Run any tests, except the content mapper's: it doesn't support Svelte 4
@@ -59,13 +49,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: "26.x"
-          cache: pnpm
+          cache: true
 
-      # Get projects set up
-      - run: pnpm install
       - run: pnpm lint

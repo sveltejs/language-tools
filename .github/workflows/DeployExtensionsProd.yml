@@ -17,31 +17,24 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: "26.x"
-          cache: pnpm
+          cache: true
 
       # Ensure everything is compiling
-      - run: "pnpm install"
       - run: "pnpm build"
-      - run: "pnpm bootstrap"
 
-      # Lets us use one-liner JSON manipulations the package.json files
-      - run: "npm install -g json"
-
-      # Setup the environment
-      - run: json -I -f packages/svelte-vscode/package.json -e "this.version=\`${{ github.ref }}\`.split(\`-\`).pop()"
+      # Set the version from the tag, e.g. refs/tags/extensions-0.5.13 -> 0.5.13
+      - run: pnpm -F svelte-vscode pkg set "version=${GITHUB_REF##*-}"
 
       # To deploy we need isolated node_modules folders which pnpm won't do because it is a workspace
       # So, remove the workspace
       - run: "rm package.json pnpm-workspace.yaml pnpm-lock.yaml"
       - run: "rm -rf packages/svelte-vscode/node_modules" # pnpm version of stuff, needs to be removed
       # ... and remove the workspace:* references
-      - run: json -I -f packages/svelte-vscode/package.json -e 'this.dependencies["svelte-language-server"]="*"'
-      - run: json -I -f packages/svelte-vscode/package.json -e 'this.dependencies["typescript-svelte-plugin"]="*"'
+      - run: pnpm -F svelte-vscode pkg set "dependencies.svelte-language-server=*"
+      - run: pnpm -F svelte-vscode pkg set "dependencies.typescript-svelte-plugin=*"
 
       - run: |
           cd packages/svelte-vscode
@@ -49,5 +42,5 @@ jobs:
 
           # Ship it, authenticating via trusted publishing (OIDC) instead of long-lived tokens.
           # Both registries need a trusted publisher registered for this workflow file.
-          npx --yes @vscode/vsce@4.1.0 publish --oidc
-          npx --yes ovsx@1.4.0 publish --trusted-publishing
+          pnpm dlx @vscode/vsce@4.1.0 publish --oidc
+          pnpm dlx ovsx@1.4.0 publish --trusted-publishing

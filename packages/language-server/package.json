@@ -11,9 +11,9 @@
         "./bin/server.js": "./bin/server.js"
     },
     "scripts": {
-        "test": "cross-env TS_NODE_TRANSPILE_ONLY=true mocha --require ts-node/register \"test/**/*.test.ts\" --no-experimental-strip-types",
+        "test": "TS_NODE_TRANSPILE_ONLY=true mocha --require ts-node/register \"test/**/*.test.ts\" --no-experimental-strip-types",
         "build": "pnpm --filter @sveltejs/load-config build && tsc",
-        "prepublishOnly": "npm run build",
+        "prepublishOnly": "pnpm build",
         "watch": "tsc -w"
     },
     "bin": {
@@ -46,7 +46,6 @@
         "@types/node": "^18.0.0",
         "@types/sinon": "^7.5.2",
         "@typescript/native": "npm:typescript@7.1.0-dev.20261125.1",
-        "cross-env": "^7.0.2",
         "mocha": "^11.7.6",
         "sinon": "^11.0.0",
         "svelte": "^5.57.0",

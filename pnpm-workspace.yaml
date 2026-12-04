@@ -8,3 +8,6 @@ peerDependencyRules:
 
 allowBuilds:
     esbuild: true
+
+resolutionMode: highest
+shellEmulator: true
