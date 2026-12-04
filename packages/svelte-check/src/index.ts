@@ -1,5 +1,5 @@
 import { parseOptions } from './options';
-import { exitAfterFlush, instantiateWriter } from './output';
+import { instantiateWriter } from './output';
 import { getTypeScript6Problem } from './typescriptVersions';
 
 parseOptions(async (opts) => {
@@ -8,8 +8,7 @@ parseOptions(async (opts) => {
         const problem = getTypeScript6Problem();
         if (problem) {
             instantiateWriter(opts).failure(new Error(problem));
-            exitAfterFlush(1);
-            return;
+            process.exit(1);
         }
     }
     try {
@@ -20,7 +19,7 @@ parseOptions(async (opts) => {
     } catch (_err) {
         console.error(_err);
         console.error('svelte-check failed');
-        // A failed run must not look like a clean one to CI.
-        exitAfterFlush(1);
+        // Unexpected failures may leave active handles, so do not wait for a natural exit.
+        process.exit(1);
     }
 });
