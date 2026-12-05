@@ -359,7 +359,35 @@ function upsertKitParamsFile(
     const isTsFile = basename.endsWith('.ts');
     const exports = findExports(ts, source, isTsFile);
 
-    addTypeToFunction(ts, exports, surround, insert, isTsFile, 'match', 'string', 'boolean');
+    const match = exports.get('match');
+    const matchDeclaration =
+        match?.type === 'function' && !ts.isFunctionDeclaration(match.node)
+            ? findVariableDeclaration(ts, match.node)
+            : undefined;
+    if (
+        match?.type === 'function' &&
+        matchDeclaration?.initializer &&
+        match.node.parameters.length === 1 &&
+        !match.hasTypeDefinition
+    ) {
+        // "export const match = (param) => ..." is checked with "satisfies" instead of
+        // annotating the parameter and return type, because an explicit return type
+        // prevents TypeScript from inferring a type predicate.
+        const matcher_type = '(param: string) => boolean';
+        if (isTsFile) {
+            insert(matchDeclaration.initializer.getStart(), surround('('));
+            insert(matchDeclaration.initializer.getEnd(), surround(`) satisfies ${matcher_type}`));
+        } else {
+            addJsDocSatisfiesToVariable(
+                surround,
+                insert,
+                matchDeclaration,
+                `(arg0: string) => boolean`
+            );
+        }
+    } else {
+        addTypeToFunction(ts, exports, surround, insert, isTsFile, 'match', 'string', 'boolean');
+    }
 
     return { addedCode, originalText: source.getFullText() };
 }
@@ -561,6 +589,14 @@ function addJsDocTypeToVariable(
 
     insert(node.initializer.getStart(), surround(`/** @type {${type}} */ (`));
     insert(node.initializer.getEnd(), surround(`)`));
+}
+
+function findVariableDeclaration(ts: _ts, node: ts.Node): ts.VariableDeclaration | undefined {
+    let current = node.parent;
+    while (current && ts.isParenthesizedExpression(current)) {
+        current = current.parent;
+    }
+    return current && ts.isVariableDeclaration(current) ? current : undefined;
 }
 
 function addJsDocSatisfiesToVariable(
