@@ -344,15 +344,38 @@ export async function emitSvelteFiles(
         };
     }
 
+    const entries = Object.values(manifest.entries);
     if (incremental) {
         writeManifest(manifestPath, manifest, workspacePath);
+    } else {
+        // Without a previous manifest, reconcile the generated files on disk before TypeScript
+        // expands the overlay's include globs.
+        const outputKey = (filePath: string) =>
+            ts.sys.useCaseSensitiveFileNames ? filePath : filePath.toLowerCase();
+        const currentOutputs = new Set<string>();
+        for (const entry of entries) {
+            currentOutputs.add(outputKey(entry.outPath));
+            if (entry.dtsPath) {
+                currentOutputs.add(outputKey(entry.dtsPath));
+            }
+        }
+        const emittedFiles = await findFiles(
+            emitDir,
+            [],
+            (filePath) => filePath.endsWith('.ts') || filePath.endsWith('.js')
+        );
+        for (const emittedFile of emittedFiles) {
+            if (!currentOutputs.has(outputKey(emittedFile))) {
+                safeUnlink(emittedFile);
+            }
+        }
     }
 
     return {
         cacheDir,
         emitDir,
         manifestPath,
-        entries: Object.values(manifest.entries),
+        entries,
         changedFiles,
         workspacePath,
         manifest

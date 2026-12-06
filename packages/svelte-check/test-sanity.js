@@ -87,6 +87,9 @@ function test(name, opts) {
     }
 
     const issues = [];
+    if (!/^\d+ COMPLETED /m.test(stdout)) {
+        issues.push('the check did not complete');
+    }
     const expectedErrors = opts.errors || [];
 
     if (errors.length !== expectedErrors.length) {
@@ -245,6 +248,40 @@ test('clean project --tsgo', {
     tsconfig: './tsconfig.json',
     tsgo: true
 });
+
+const deletedComponentWorkspace = mkdtempSync(path.join(__dirname, 'test-deleted-component-'));
+try {
+    const src = path.join(deletedComponentWorkspace, 'src');
+    mkdirSync(src);
+    writeFileSync(
+        path.join(deletedComponentWorkspace, 'tsconfig.json'),
+        JSON.stringify({
+            compilerOptions: {
+                target: 'ESNext',
+                moduleResolution: 'bundler',
+                strict: true,
+                skipLibCheck: true
+            },
+            include: ['src/**/*.ts', 'src/**/*.svelte']
+        })
+    );
+    writeFileSync(path.join(src, 'App.svelte'), '<p>Still here</p>\n');
+    const oldComponent = path.join(src, 'Old.svelte');
+    writeFileSync(oldComponent, '<script lang="ts">\n    const n: number = "x";\n</script>\n{n}\n');
+    const opts = {
+        workspace: deletedComponentWorkspace,
+        tsconfig: './tsconfig.json',
+        tsgo: true
+    };
+    test('reports a component error before deletion with --tsgo', {
+        ...opts,
+        errors: [{ file: 'src/Old.svelte', line: 1, column: 10, code: 2322 }]
+    });
+    rmSync(oldComponent);
+    test('ignores a deleted component with --tsgo', opts);
+} finally {
+    rmSync(deletedComponentWorkspace, { recursive: true, force: true });
+}
 
 const errors = [
     {
