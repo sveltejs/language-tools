@@ -304,3 +304,13 @@ declare function __sveltets_2_isomorphic_component<
 declare function __sveltets_2_isomorphic_component_slots<
     Props extends Record<string, any>, Events extends Record<string, any>, Slots extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
 >(klass: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }): __sveltets_2_IsomorphicComponent<__sveltets_2_PropsWithChildren<Props, Slots>, Events, Slots, Exports, Bindings>;
+
+type __sveltets_3_PropsWithSnippets<Props, Slots> =
+    __sveltets_2_PropsWithChildren<Props extends Record<string, never> ? {} : Props, Slots> & {
+        // @ts-ignore Svelte 5 only
+        [K in Exclude<keyof Slots, 'default' | keyof (Props extends Record<string, never> ? {} : Props)>]?: import('svelte').Snippet<[Slots[K]]>
+    };
+
+declare function __sveltets_3_isomorphic_component_slots<
+    Props extends Record<string, any>, Events extends Record<string, any>, Slots extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
+>(klass: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }): __sveltets_2_IsomorphicComponent<__sveltets_3_PropsWithSnippets<Props, Slots>, Events, Slots, Exports, Bindings>;

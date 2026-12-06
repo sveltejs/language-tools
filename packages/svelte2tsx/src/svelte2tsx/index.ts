@@ -298,6 +298,9 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         exportedNames,
         usesAccessors,
         usesSlots: slots.size > 0,
+        usesNamedSlots:
+            slots.size > 0 &&
+            (uses$$SlotsInterface || Array.from(slots.keys()).some((name) => name !== 'default')),
         fileName: options?.filename,
         componentDocumentation,
         mode: options.mode,

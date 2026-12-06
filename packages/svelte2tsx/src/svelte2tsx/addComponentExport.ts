@@ -25,6 +25,7 @@ export interface AddComponentExportPara {
     mode: 'ts' | 'dts' | 'tsx';
     generics: Generics;
     usesSlots: boolean;
+    usesNamedSlots: boolean;
     isSvelte5: boolean;
     hasTopLevelAwait: boolean;
     noSvelteComponentTyped?: boolean;
@@ -75,6 +76,7 @@ function addGenericsComponentExport({
     isTsFile,
     generics,
     usesSlots,
+    usesNamedSlots,
     isSvelte5,
     noSvelteComponentTyped,
     hasTopLevelAwait,
@@ -165,10 +167,15 @@ ${templateComment}class __sveltets_Render {
             eventsSlotsType.push(`$$slots?: ${returnType('slots')}`);
             eventsSlotsType.push(`children?: any`);
         }
+        const componentProps =
+            !canHaveAnyProp && exportedNames.hasNoProps() ? '{}' : returnType('props');
+        const propsWithSnippets = usesNamedSlots
+            ? `${componentProps} & ${snippetProps(componentProps, returnType('slots'))}`
+            : returnType('props');
         const propsType =
-            !canHaveAnyProp && exportedNames.hasNoProps()
+            !usesNamedSlots && !canHaveAnyProp && exportedNames.hasNoProps()
                 ? `{${eventsSlotsType.join(', ')}}`
-                : `${returnType('props')} & {${eventsSlotsType.join(', ')}}`;
+                : `${propsWithSnippets} & {${eventsSlotsType.join(', ')}}`;
         const bindingsType = `ReturnType<__sveltets_Render${generics.toReferencesAnyString()}['bindings']>`;
 
         // Sadly, due to a combination of requirements and TypeScript limitations, we need to always create both a legacy class component and function component type.
@@ -178,7 +185,7 @@ ${templateComment}class __sveltets_Render {
         if (useTSSyntax) {
             statement +=
                 `\ninterface $$IsomorphicComponent {\n` +
-                `    new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${returnType('props') + (usesSlots ? '& {children?: any}' : '')}>): import('svelte').SvelteComponent<${returnType('props')}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${returnType('bindings')} } & ${returnType('exports')};\n` +
+                `    new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${propsWithSnippets + (usesSlots ? '& {children?: any}' : '')}>): import('svelte').SvelteComponent<${propsWithSnippets}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${returnType('bindings')} } & ${returnType('exports')};\n` +
                 `    ${genericsDef}(internal: unknown, props: ${propsType}): ${returnType('exports')};\n` +
                 `    z_$$bindings?: ${bindingsType};\n` +
                 `}\n` +
@@ -190,7 +197,7 @@ ${templateComment}class __sveltets_Render {
         } else {
             const componentName = className || '$$Component';
             const componentType =
-                `(new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${returnType('props') + (usesSlots ? '& {children?: any}' : '')}>) => import('svelte').SvelteComponent<${returnType('props')}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${returnType('bindings')} } & ${returnType('exports')}) & ` +
+                `(new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${propsWithSnippets + (usesSlots ? '& {children?: any}' : '')}>) => import('svelte').SvelteComponent<${propsWithSnippets}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${returnType('bindings')} } & ${returnType('exports')}) & ` +
                 `(${genericsDef}(internal: unknown, props: ${propsType}) => ${returnType('exports')}) & ` +
                 `{z_$$bindings?: ${bindingsType}}`;
             statement +=
@@ -247,6 +254,7 @@ function addSimpleComponentExport({
     usesAccessors,
     str,
     usesSlots,
+    usesNamedSlots,
     noSvelteComponentTyped,
     isSvelte5,
     hasTopLevelAwait,
@@ -273,6 +281,9 @@ function addSimpleComponentExport({
     const doc = componentDocumentation.getFormatted();
     const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
     const componentName = className || '$$Component';
+    const componentHelper = usesNamedSlots
+        ? '__sveltets_3_isomorphic_component_slots'
+        : `__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}`;
 
     let statement: string;
     if (mode === 'dts') {
@@ -286,16 +297,22 @@ function addSimpleComponentExport({
             statement =
                 `\ninterface $$__sveltets_2_IsomorphicComponent<Props extends Record<string, any> = any, Events extends Record<string, any> = any, Slots extends Record<string, any> = any, Exports = {}, Bindings = string> {
     new (options: import('svelte').ComponentConstructorOptions<Props>): import('svelte').SvelteComponent<Props, Events, Slots> & { $$bindings?: Bindings } & Exports;
-    (internal: unknown, props: ${!canHaveAnyProp && exportedNames.hasNoProps() ? '{$$events?: Events, $$slots?: Slots}' : 'Props & {$$events?: Events, $$slots?: Slots}'}): Exports & { $set?: any, $on?: any };
+    (internal: unknown, props: ${!usesNamedSlots && !canHaveAnyProp && exportedNames.hasNoProps() ? '{$$events?: Events, $$slots?: Slots}' : 'Props & {$$events?: Events, $$slots?: Slots}'}): Exports & { $set?: any, $on?: any };
     z_$$bindings?: Bindings;
 }\n` +
                 (usesSlots
-                    ? `type $$__sveltets_2_PropsWithChildren<Props, Slots> = Props &
+                    ? `type $$__sveltets_2_PropsWithChildren<Props, Slots> = ${
+                          usesNamedSlots
+                              ? `(Props extends Record<string, never> ? {} : Props) &
+    (Slots extends { default: any } ? { children?: any } : {}) &
+    ${snippetProps('Props extends Record<string, never> ? {} : Props', 'Slots')}`
+                              : `Props &
     (Slots extends { default: any }
         ? Props extends Record<string, never>
         ? any
         : { children?: any }
-        : {});
+        : {})`
+                      };
         declare function $$__sveltets_2_isomorphic_component_slots<
             Props extends Record<string, any>, Events extends Record<string, any>, Slots extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
         >(klass: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }): $$__sveltets_2_IsomorphicComponent<$$__sveltets_2_PropsWithChildren<Props, Slots>, Events, Slots, Exports, Bindings>;\n`
@@ -361,7 +378,7 @@ declare function $$__sveltets_2_isomorphic_component<
                     `export default ${componentName};`;
             } else {
                 statement =
-                    `\n${awaitDeclaration}${doc}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
+                    `\n${awaitDeclaration}${doc}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = ${componentHelper}(${propDef});\n` +
                     surroundWithIgnoreComments(
                         useTypeScriptSyntax
                             ? `type ${componentName} = InstanceType<typeof ${componentName}>;\n`
@@ -379,6 +396,10 @@ declare function $$__sveltets_2_isomorphic_component<
     }
 
     str.append(statement);
+}
+
+function snippetProps(props: string, slots: string) {
+    return `{ [K in Exclude<keyof ${slots}, 'default' | keyof (${props})>]?: import('svelte').Snippet<[${slots}[K]]> }`;
 }
 
 function addTypeExport(
