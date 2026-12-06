@@ -66,5 +66,22 @@
         "message": "Type '{}' is not assignable to type '$$render<unknown>.$$Props & { named?: Snippet<[{ value: unknown; }]> | undefined; } & { children?: any; }'.\n  Property 'value' is missing in type '{}' but required in type '$$render<unknown>.$$Props'.",
         "code": 2322,
         "tags": []
+    },
+    {
+        "range": {
+            "start": {
+                "line": 51,
+                "character": 7
+            },
+            "end": {
+                "line": 51,
+                "character": 14
+            }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Object literal may only specify known properties, and '\"unknown\"' does not exist in type '__sveltets_3_PropsWithSnippets<{ [x: string]: never; }, { default: {}; named: { value: string; }; }>'.",
+        "code": 2353,
+        "tags": []
     }
 ]

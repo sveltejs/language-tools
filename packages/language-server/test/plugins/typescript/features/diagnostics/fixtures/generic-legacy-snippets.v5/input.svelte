@@ -43,3 +43,10 @@
 </PropsOnly>
 
 <PropsOnly />
+
+<Slots>
+    <svelte:fragment slot="named" let:value>{value.toUpperCase()}</svelte:fragment>
+    Default content
+</Slots>
+
+<Slots unknown="x">Default content</Slots>
