@@ -1,6 +1,7 @@
 <script lang="ts">
     import Loader from './Loader.svelte';
     import NamedOnly from './NamedOnly.svelte';
+    import Slots from './Slots.svelte';
     const promise = Promise.resolve('resolved');
 </script>
 
@@ -23,3 +24,7 @@
 <NamedOnly>
     {#snippet loading({ progress })}{progress.toFixed()}{/snippet}
 </NamedOnly>
+
+<Slots>
+    {#snippet named({ value })}{value.toUpperCase()}{/snippet}
+</Slots>
