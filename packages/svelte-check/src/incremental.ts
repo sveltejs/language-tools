@@ -14,8 +14,9 @@ import {
 import { loadConfig } from '@sveltejs/load-config';
 import { findFiles } from './utils';
 import { formatTsGoNotFoundError, tryParseTs7Version, TS7_BINS } from './tsgo';
+import { applyUnresolvedRelativeSvelteImports } from './unresolvedRelativeSvelteImports';
 
-type ManifestEntry = {
+export type ManifestEntry = {
     sourcePath: string;
     outPath: string;
     mtimeMs: number;
@@ -610,6 +611,7 @@ export function mapCliDiagnosticsToLsp(
     emitResult: EmitResult,
     tsconfigPath: string
 ): Array<{ filePath: string; text: string; diagnostics: Diagnostic[] }> {
+    diagnostics = applyUnresolvedRelativeSvelteImports(diagnostics, emitResult, tsconfigPath);
     const entryByOutPath = new Map(
         emitResult.entries.map((entry) => [path.normalize(entry.outPath), entry])
     );

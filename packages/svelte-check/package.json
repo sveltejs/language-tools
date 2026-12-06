@@ -40,7 +40,8 @@
     "scripts": {
         "build": "cd ../load-config && pnpm build && cd ../svelte2tsx && pnpm build && cd ../language-server && pnpm build && cd ../svelte-check && rollup -c && pnpm test:sanity",
         "prepublishOnly": "pnpm build",
-        "test": "pnpm build && pnpm test:ts7 && pnpm test:flush",
+        "test": "pnpm build && pnpm test:unit && pnpm test:ts7 && pnpm test:flush",
+        "test:unit": "node --test test/unresolved-svelte-imports.test.js",
         "test:sanity": "node test-sanity.js",
         "test:ts7": "node test-ts7.js",
         "test:flush": "node test-flush.js"
