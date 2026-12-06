@@ -6,6 +6,7 @@
 
 ## By design
 
+-   `fixtures/generic-legacy-snippets.v5`: a missing required prop is placed on the component name; TS6 and the older TS7 API place it at the end of the name with a zero-width range.
 -   `fixtures/parser-error`, `fixtures/svelte-element-error`: the Svelte plugin reports the compiler error, the middleware drops the mapper's duplicate. TS6 reported it as a TS diagnostic, too.
 
 ## Need a TypeScript change or a mapper workaround

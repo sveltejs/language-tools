@@ -168,7 +168,9 @@ ${templateComment}class __sveltets_Render {
             eventsSlotsType.push(`children?: any`);
         }
         const componentProps =
-            !canHaveAnyProp && exportedNames.hasNoProps() ? '{}' : returnType('props');
+            !canHaveAnyProp && !exportedNames.uses$$Props && exportedNames.hasNoProps()
+                ? '{}'
+                : returnType('props');
         const propsWithSnippets = usesNamedSlots
             ? `${componentProps} & ${snippetProps(componentProps, returnType('slots'))}`
             : returnType('props');
