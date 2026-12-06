@@ -307,7 +307,7 @@ function addSimpleComponentExport({
                           usesNamedSlots
                               ? `(Props extends Record<string, never> ? {} : Props) &
     (Slots extends { default: any } ? { children?: any } : {}) &
-    ${snippetProps('Props extends Record<string, never> ? {} : Props', 'Slots')}`
+    ${snippetProps('Props', 'Slots')}`
                               : `Props &
     (Slots extends { default: any }
         ? Props extends Record<string, never>
@@ -401,7 +401,10 @@ declare function $$__sveltets_2_isomorphic_component<
 }
 
 function snippetProps(props: string, slots: string) {
-    return `{ [K in Exclude<keyof ${slots}, 'default' | keyof (${props})>]?: import('svelte').Snippet<[${slots}[K]]> }`;
+    // Distribute over prop variants: keyof a union only includes their shared keys.
+    // Record<string, never> represents a component without authored props.
+    const propKeys = `${props} extends infer P ? P extends Record<string, never> ? never : keyof P : never`;
+    return `{ [K in Exclude<keyof ${slots}, 'default' | (${propKeys})>]?: import('svelte').Snippet<[${slots}[K]]> }`;
 }
 
 function addTypeExport(

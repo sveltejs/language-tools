@@ -309,7 +309,7 @@ type __sveltets_3_PropsWithSnippets<Props, Slots> =
     (Props extends Record<string, never> ? {} : Props) &
     (Slots extends { default: any } ? { children?: any } : {}) & {
         // @ts-ignore Svelte 5 only
-        [K in Exclude<keyof Slots, 'default' | keyof (Props extends Record<string, never> ? {} : Props)>]?: import('svelte').Snippet<[Slots[K]]>
+        [K in Exclude<keyof Slots, 'default' | (Props extends Record<string, never> ? never : keyof Props)>]?: import('svelte').Snippet<[Slots[K]]>
     };
 
 declare function __sveltets_3_isomorphic_component_slots<
