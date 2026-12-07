@@ -31,10 +31,11 @@ export function handleEach(
     eachBlock: BaseNode,
     spanMapGenerator: SpanMapGenerator | undefined
 ): void {
+    const contextEndWithType = eachBlock.context?.typeAnnotation?.end ?? eachBlock.context?.end;
     const startEnd =
         str.original.indexOf(
             '}',
-            eachBlock.key?.end || eachBlock.context?.end || eachBlock.expression.end
+            eachBlock.key?.end ?? contextEndWithType ?? eachBlock.expression.end
         ) + 1;
     let transforms: TransformationArray;
     // {#each true, [1,2]} is valid but for (const x of true, [1,2]) is not if not wrapped with braces
@@ -67,7 +68,7 @@ export function handleEach(
     if (eachBlock.index) {
         const indexStart = str.original.indexOf(
             eachBlock.index,
-            eachBlock.context?.end || eachBlock.expression.end
+            contextEndWithType ?? eachBlock.expression.end
         );
         const indexEnd = indexStart + eachBlock.index.length;
         transforms.push('let ', [indexStart, indexEnd], ' = 1;');
