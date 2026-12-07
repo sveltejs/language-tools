@@ -400,6 +400,30 @@ export function writeOverlayTsconfig(
     const mergedExclude = Array.from(
         new Set([...(exclude ?? []), ...(virtualExclude ?? []), ...upsertedExcludes])
     );
+    // When the cache lives inside node_modules/.svelte-check, a user exclude covering
+    // node_modules (rebased to `..`) would also exclude virtualInclude. Listing the matched
+    // virtual files in `files` keeps them in the program without lifting the exclude on real deps.
+    if (
+        virtualInclude?.length &&
+        exclude?.length &&
+        path.basename(path.dirname(overlayDir)) === 'node_modules'
+    ) {
+        const matchedVirtual = ts.parseJsonConfigFileContent(
+            {
+                compilerOptions: {
+                    allowArbitraryExtensions: true,
+                    ...(parsed.options.allowJs ? { allowJs: true } : {})
+                },
+                include: virtualInclude,
+                ...(virtualExclude?.length ? { exclude: virtualExclude } : {})
+            },
+            ts.sys,
+            overlayDir
+        ).fileNames;
+        configFiles = configFiles.concat(
+            matchedVirtual.map((file) => toRelativePosix(overlayDir, file))
+        );
+    }
     const shimFiles = resolveSvelte2tsxShims().map((fileName) =>
         toRelativePosix(overlayDir, fileName)
     );

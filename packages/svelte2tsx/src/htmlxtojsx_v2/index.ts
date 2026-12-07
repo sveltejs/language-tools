@@ -361,14 +361,10 @@ export function convertHtmlxToJsx(
                             // root snippet -> move to instance script or possibly even module script
                             const result = analyze({
                                 type: 'FunctionDeclaration',
-                                start: -1,
-                                end: -1,
                                 id: node.expression,
                                 params: node.parameters ?? [],
                                 body: {
                                     type: 'BlockStatement',
-                                    start: -1,
-                                    end: -1,
                                     body: node.children as any[] // wrong AST, but periscopic doesn't care
                                 }
                             });

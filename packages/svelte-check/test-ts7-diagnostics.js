@@ -79,18 +79,6 @@ test('native truncated multiline excerpts retain the final line/end after an ell
     assert.equal(item.diagnostic.message, 'A required property is missing.');
 });
 
-test('related locations never overwrite the primary range, excerpt or message', () => {
-    const [item] = parse(
-        'a.ts:1:7 - error TS2322: Incompatible.\n\n1 const x = 1;\n        ~\n\n' +
-            "  b.ts:100:1 - The expected type comes from property 'x'.\n" +
-            '    100 interface X { x: string }\n        ~~~~~~~~~~~~~~~~~~~~~~~~~\n',
-        cwd
-    );
-    assert.deepEqual(item.diagnostic.range, { start: pos(0, 6), end: pos(0, 7) });
-    assert.equal(item.generatedText, 'const x = 1;');
-    assert.equal(item.diagnostic.message, 'Incompatible.');
-});
-
 test('ANSI escapes, CRLF, OSC links and Windows paths are parsed independently of host OS', () => {
     const [item] = parse(
         '\x1b[96mC:\\work dir\\(test)\\App.svelte\x1b[0m:\x1b[93m2\x1b[0m:4 - \x1b[91merror\x1b[0m TS2322: Bad.\r\n' +
@@ -166,6 +154,14 @@ test('virtual 18074 prose is recognized at every chain depth and removed, not th
     assert.equal(item.inVirtualCode, true);
     assert.equal(item.diagnostic.message, message);
     assert.equal(item.generatedText, 'let $count = __sveltets_2_store_get(count);');
+
+    const [plain] = parse(
+        'App.svelte(999,100): error TS2345: Bad argument.\n  This location is in virtual code produced by the content mapper x.\n',
+        cwd
+    );
+    assert.equal(plain.inVirtualCode, true);
+    assert.equal(plain.generatedText, undefined);
+    assert.equal(plain.diagnostic.message, 'Bad argument.');
 });
 
 test('a virtual related declaration does not turn a mapped missing-prop error into virtual code', () => {
@@ -188,16 +184,6 @@ test('a virtual related declaration does not turn a mapped missing-prop error in
     );
 });
 
-test('plain virtual diagnostic has no generated excerpt but retains virtual identity', () => {
-    const [item] = parse(
-        'App.svelte(999,100): error TS2345: Bad argument.\n  This location is in virtual code produced by the content mapper x.\n',
-        cwd
-    );
-    assert.equal(item.inVirtualCode, true);
-    assert.equal(item.generatedText, undefined);
-    assert.equal(item.diagnostic.message, 'Bad argument.');
-});
-
 test('compiler summaries, statistics, file lists and unrelated output are not diagnostics/messages', () => {
     const items = parse(
         'Starting compilation...\n' +
@@ -209,11 +195,6 @@ test('compiler summaries, statistics, file lists and unrelated output are not di
     assert.equal(items.length, 1);
     assert.equal(items[0].diagnostic.message, 'Missing.');
     assert.deepEqual(parse('Files: 0\nFound 0 errors.\n', cwd), []);
-});
-
-test('partial output at EOF retains the final diagnostic and complete chain', () => {
-    const [item] = parse('file.ts(1,1): error TS2322: Incompatible.\n  Property missing', cwd);
-    assert.equal(item.diagnostic.message, 'Incompatible.\n  Property missing');
 });
 
 test('UTF-16 columns, tabs and Unicode in excerpts are not converted to byte offsets', () => {

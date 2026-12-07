@@ -54,47 +54,34 @@ Usage:
 
 ### TypeScript 7 (experimental)
 
-With TypeScript 7.1 or newer as your project's `typescript`, plain `svelte-check` automatically uses the native TypeScript 7 CLI. If TypeScript 5 or 6 is your primary `typescript`, use `svelte-check --tsgo` to opt into TypeScript 7.1 installed alongside it. This support is experimental: results can differ from the default mode, and they can change with the TypeScript build you use.
+With TypeScript 7.1 or newer as your project's `typescript` (or `tsrs` 7.1+ without TypeScript 5/6), `svelte-check` uses TypeScript 7 automatically. If TypeScript 5 or 6 is your primary `typescript`, install TypeScript 7.1+ alongside it and run `svelte-check --tsgo`. This support is experimental: results can differ from the default mode.
 
-| Project installation                                              | Command                                 | Checking path                                         |
-| ----------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
-| `typescript` 7.1 or newer                                         | `svelte-check` or `svelte-check --tsgo` | Native TypeScript CLI with the Svelte content mapper  |
-| `typescript` 5/6, optionally with a TypeScript 7 alias            | `svelte-check`                          | Default TypeScript 5/6 checker                        |
-| `typescript` 5/6 plus `@typescript/native` or `tsrs` 7.1 or newer | `svelte-check --tsgo`                   | Native TypeScript CLI with the Svelte content mapper  |
-| `@typescript/native` 7.1 or newer, without a primary `typescript` | `svelte-check --tsgo`                   | Native TypeScript CLI; TypeScript 5/6 is not required |
-| `tsrs` 7.1 or newer, without TypeScript 5/6                       | `svelte-check` or `svelte-check --tsgo` | Native TypeScript CLI with the Svelte content mapper  |
-| `typescript` 5/6 plus a TypeScript 7.0 alias                      | `svelte-check --tsgo`                   | Legacy generated-source checker                       |
-
-`--tsgo` therefore has a version-dependent meaning: 7.1 or newer selects native content mapping, while 7.0 retains the older generated-source path. TypeScript 7.0 cannot be the primary `typescript` package; that legacy path still needs TypeScript 5/6.
-
-TypeScript 7 has no in-process JavaScript compiler API, which the TypeScript 5/6 mode of svelte-check needs. Instead, TypeScript 7.1 checks `.svelte` files itself, with a _content mapper_: [`@sveltejs/ts-content-mapper`](https://github.com/sveltejs/language-tools/tree/master/packages/typescript-content-mapper), which you register in your tsconfig. svelte-check invokes the project's native compiler, parses its diagnostics and complete program file list, and adds the Svelte compiler and CSS diagnostics. This permits native parallel checking and TypeScript's persisted incremental cache. The language server's programmatic TypeScript 7 checker implementation remains available to API consumers, but is not selectable through a svelte-check CLI flag.
+TypeScript 7.1 checks `.svelte` files through a _content mapper_, [`@sveltejs/ts-content-mapper`](https://github.com/sveltejs/language-tools/tree/master/packages/typescript-content-mapper), registered in your `tsconfig.json`. `svelte-check` runs your project's native TypeScript compiler and combines its diagnostics with Svelte compiler and CSS diagnostics.
 
 #### Requirements
 
 -   Svelte 5
--   TypeScript 7.1 or higher (tested with `7.1.1-rc`). Use this RC or newer for declaration fallback when library `.svelte` sources are excluded from content mapping. TypeScript 7.0 has no content mappers and only works through the [legacy generated-source path](#legacy-typescript-7-api-flag).
--   `@sveltejs/ts-content-mapper`, registered in your tsconfig (see [below](#tsconfig))
--   Node.js 20.16 or later: TypeScript 7's API, which svelte-check and the content mapper use, needs it
+-   TypeScript 7.1 or higher (or `tsrs` 7.1+)
+-   `@sveltejs/ts-content-mapper`, registered in your `tsconfig.json`
+-   Node.js 20.16 or later
 
 #### Installation
 
-TypeScript 7.1 as your project's `typescript`:
+With TypeScript 7.1 as your project's `typescript`:
 
 ```sh
 npm install --save-dev svelte-check typescript@^7.1 @sveltejs/ts-content-mapper
 ```
 
-Then plain `svelte-check` uses the TypeScript 7 support, as its default mode can't run with TypeScript 7.
-
-Alternatively you can also use [tsrs](https://www.npmjs.com/package/tsrs), a Rust port of TypeScript 7 with the same API:
+Or with [tsrs](https://www.npmjs.com/package/tsrs):
 
 ```sh
 npm install --save-dev svelte-check tsrs @sveltejs/ts-content-mapper
 ```
 
-> tsrs (tested with `7.1.0-beta.tsrs7`) doesn't take the extensions from the content mapper's package yet, so add them to the [tsconfig](#tsconfig) entry: `{ "package": "@sveltejs/ts-content-mapper", "extensions": [".svelte"] }`.
+> `tsrs` currently requires `"extensions": [".svelte"]` in the `contentMappers` entry in `tsconfig.json`.
 
-Or, if other tools of your project still need TypeScript 6 (or 5) as `typescript`, install TypeScript 7.1 next to it under the npm alias `@typescript/native`, and run `svelte-check --tsgo`:
+Or alongside TypeScript 5 or 6 under the `@typescript/native` alias (run with `svelte-check --tsgo`):
 
 ```sh
 npm install --save-dev svelte-check typescript@^6 @typescript/native@npm:typescript@^7.1 @sveltejs/ts-content-mapper
@@ -102,7 +89,7 @@ npm install --save-dev svelte-check typescript@^6 @typescript/native@npm:typescr
 
 #### tsconfig
 
-Add the content mapper to the tsconfig that includes your Svelte files, at the top level next to `"compilerOptions"`:
+Add the content mapper at the top level of the `tsconfig.json` that includes your Svelte files:
 
 ```jsonc
 {
@@ -113,43 +100,28 @@ Add the content mapper to the tsconfig that includes your Svelte files, at the t
 }
 ```
 
-Adjust the mapper's `include` to cover your component source directories. Restricting mapping to your own sources lets TypeScript use dependencies' published `.d.ts`/`.d.svelte.ts` declarations instead of checking their `.svelte` implementation against your project's options. This declaration fallback needs TypeScript `7.1.1-rc` or newer; older builds can silently lose library types when the sources are excluded. Libraries without declarations need to supply them or be deliberately included in mapping.
-
-Also make sure that the tsconfig's `include` (or `files`) covers your Svelte entry files. Imported files are discovered by TypeScript even when they aren't roots. Only actual program members receive Svelte/CSS diagnostics. Without a content mapper for `.svelte`, TypeScript silently leaves Svelte files out.
+Scoping `include` to your own sources lets TypeScript use dependencies' published `.d.ts`/`.d.svelte.ts` declarations instead of checking their `.svelte` sources. Make sure your tsconfig's `include` (or `files`) covers your Svelte entry files; imported Svelte files are discovered automatically.
 
 #### Svelte config
 
-There's one Svelte config (`svelte.config.*`, or `vite.config.*` with `@sveltejs/vite-plugin-svelte`) per TypeScript project: the one in the directory of its tsconfig, or the first one above. It applies to all Svelte files of the project, for the TypeScript and the Svelte compiler diagnostics. When using TS6, the config nearest to each Svelte file is used instead, so if you have a monorepo with a shared tsconfig and switch to TS7, the Svelte configs of the packages below it aren't used anymore. To check packages with their own Svelte config, give them their own tsconfig and reference them from the tsconfig svelte-check checks (`"references"`), or run `svelte-check` in each of the packages separatly (preferred). A Svelte file in several projects is checked with the config of each of them. `--config` sets the Svelte config of all projects.
+One Svelte config (`svelte.config.*`, or `vite.config.*` with `@sveltejs/vite-plugin-svelte`) is resolved per TypeScript project — from the tsconfig directory or the nearest parent — rather than per file as in TypeScript 6 mode. In a monorepo where packages have separate Svelte configs, give each package its own `tsconfig.json` (either checked separately or via `"references"`). `--config` overrides the Svelte config for all projects.
 
 #### Usage
 
 ```sh
-svelte-check                       # TypeScript 7.1 as `typescript`, or tsrs without TypeScript 5 or 6
-svelte-check --tsgo                 # Opt into a TypeScript 7.1 alias next to TypeScript 5 or 6
-svelte-check --incremental          # Reuse native checker and Svelte/CSS diagnostics caches
-svelte-check --tsgo --incremental   # The same caches when opting into a TypeScript 7.1 alias
+svelte-check                       # automatic with TypeScript 7.1+ (or tsrs 7.1+)
+svelte-check --tsgo                # opt into a TypeScript 7.1+ alias next to TypeScript 5/6
+svelte-check --incremental         # persist compiler build-info and Svelte/CSS diagnostic caches
 ```
 
-svelte-check prints `svelte-check: experimental TypeScript 7 support, with TypeScript <version> (<package>)` to stderr when it uses the TypeScript 7 support. It needs a tsconfig/jsconfig (the one found next to or above the workspace, or `--tsconfig`) and works with `--watch` and `--incremental`. It can't be combined with `--no-tsconfig` or the separate legacy `--tsgo-experimental-api` flag.
-
-In this native mode, `--incremental` persists the native compiler's checker/build-info cache and reuses Svelte compiler and CSS diagnostics from the existing incremental manifest on subsequent runs. It does not write transformed Svelte sources to disk. Without the flag, Svelte/CSS diagnostics are not read from or written to the persistent cache; TypeScript's own `incremental`/`composite` config settings are still honored.
-
-The native backend removes Svelte's catch-all `declare module '*.svelte'` block from the installed Svelte type declarations so that TypeScript itself can report missing components, including dynamic imports and import types. This is an idempotent on-disk patch: it requires a writable installation, persists until Svelte is reinstalled, and affects other tools using that same Svelte installation. User-authored ambient declarations are not changed.
+Requires a `tsconfig.json`/`jsconfig.json` (cannot be combined with `--no-tsconfig`) and supports `--watch` and `--incremental`.
 
 #### Known limitations
 
 -   **Svelte 5 only.**
--   **SvelteKit's implicit types for route files are not applied.** In the default mode, svelte-check types the exports of files like `+page.ts`, `+layout.ts`, `+server.ts` and `hooks.server.ts` without annotations (for example the parameter of `load` or of a `GET` handler). Content mappers can only transform `.svelte` files, not `.ts` files, so with TypeScript 7 these exports are untyped: with `strict`, you get errors like "Binding element 'params' implicitly has an 'any' type" (7031), and type errors that depend on the implicit types are missed. Annotate them instead, e.g. `export const load: PageLoad = ...` with `import type { PageLoad } from './$types'`.
--   **The native backend uses check-only CLI project semantics.** Solution-style references are discovered, but source-consuming references need their declaration outputs built first. Unlike the API backend, the CLI does not redirect missing referenced outputs to source. It reports native errors such as TS6305/TS6310 rather than silently emitting project artifacts. Build your project's declaration outputs before checking it.
--   **Store-error relocation is text-based.** Invalid `$store` diagnostics are placed using a simple regex over authored uses rather than symbol references, so shadowing or same-spelled text can affect locations. The programmatic language-server checker retains semantic relocation.
--   **Terminal output is not a lossless diagnostic protocol.** Messages and available pretty-output underlines are preserved, but a few ranges and generated-code locations can differ from the API backend.
--   Diagnostics in code that svelte-check generates for Svelte files are mapped back differently than in the default mode, so a few messages and positions differ. If you find a difference that looks wrong, please [open an issue](https://github.com/sveltejs/language-tools/issues).
-
-#### Legacy TypeScript 7 API flag
-
-`--tsgo-experimental-api` is a separate, legacy flag: it checks svelte2tsx-generated code through the TypeScript 7 API, not through content mappers. It needs TypeScript 5 or 6 as `typescript` and TypeScript 7 as `@typescript/native` (or `@typescript/native-preview`, or `tsrs`). It cannot be combined with `--tsgo` or `--incremental`. This flag does not select the programmatic content-mapper checker described above.
-
-`--tsgo` also retains generated-source behavior when the installed alias is TypeScript 7.0. Prefer TypeScript 7.1 or newer with `--tsgo` for native content mapping instead.
+-   **SvelteKit route files are not typed implicitly.** Because content mappers only transform `.svelte` files, exports in files like `+page.ts`, `+layout.ts`, `+server.ts`, and `hooks.server.ts` need explicit annotations (e.g. `export const load: PageLoad = ...` from `./$types`).
+-   **Referenced projects must be built first.** Like `tsc --noEmit`, `svelte-check` does not emit declaration outputs for referenced projects.
+-   **Minor diagnostic differences.** Some diagnostics originating in generated code may differ slightly in wording or position compared to TypeScript 5/6 mode. If something looks wrong, please [open an issue](https://github.com/sveltejs/language-tools/issues).
 
 ### Args:
 
@@ -161,15 +133,15 @@ The native backend removes Svelte's catch-all `declare module '*.svelte'` block 
 | `--watch`                                                       | Will not exit after one pass but keep watching files for changes and rerun diagnostics                                                                                                                                                                                                                                                                                                      |
 | `--preserveWatchOutput`                                         | Do not clear the screen in watch mode                                                                                                                                                                                                                                                                                                                                                       |
 | `--tsconfig <path>`                                             | Pass a path to a tsconfig or jsconfig file. The path can be relative to the workspace path or absolute. Doing this means that only files matched by the files/include/exclude pattern of the config file are diagnosed. It also means that errors from TypeScript and JavaScript files are reported. If not given, will do an upwards traversal looking for the next jsconfig/tsconfig.json |
-| `--no-tsconfig`                                                 | Use this if you only want to check Svelte files found in the current directory and below and ignore JS/TS files (they will not be type-checked). Not available in native TypeScript 7.1 mode.                                                                                                                                                                                               |
+| `--no-tsconfig`                                                 | Use this if you only want to check Svelte files found in the current directory and below and ignore JS/TS files (they will not be type-checked). Not available in TypeScript 7.1 mode.                                                                                                                                                                                                      |
 | `--ignore <path1,path2>`                                        | Can only be used in conjunction with `--no-tsconfig`. Files/folders to ignore - relative to workspace root, comma-separated, inside quotes. Example: `--ignore "dist,build"`.                                                                                                                                                                                                               |
 | `--fail-on-warnings`                                            | Will also exit with error code when there are warnings                                                                                                                                                                                                                                                                                                                                      |
 | `--compiler-warnings <code1:error\|ignore,code2:error\|ignore>` | A list of Svelte compiler warning codes. Each entry defines whether that warning should be ignored or treated as an error. Warnings are comma-separated, between warning code and error level is a colon; all inside quotes. Example: `--compiler-warnings "css-unused-selector:ignore,unused-export-let:error"`                                                                            |
 | `--diagnostic-sources <js,svelte,css>`                          | A list of diagnostic sources which should run diagnostics on your code. Possible values are `js` (includes TS), `svelte`, `css`. Comma-separated, inside quotes. By default all are active. Example: `--diagnostic-sources "js,svelte"`                                                                                                                                                     |
 | `--threshold <error\|warning>`                                  | Filters the diagnostics to display. `error` will output only errors while `warning` will output warnings and errors.                                                                                                                                                                                                                                                                        |
-| `--incremental`                                                 | With native TypeScript 7.1 checking, persists the checker/build-info cache and reuses Svelte/CSS diagnostics from disk without generating transformed Svelte sources. With TypeScript 5 or 6, uses the legacy generated-source cache in `.svelte-kit` or `.svelte-check`; that path does not support Svelte files outside the tsconfig root.                                                |
-| `--tsgo`                                                        | Select TypeScript 7.1 or newer installed as `@typescript/native` or `tsrs` for native content-mapper checking. Optional when the primary `typescript` is 7.1 or newer. With a TypeScript 7.0 alias, retains legacy generated-source checking, which requires TypeScript 5/6 as `typescript`. See [routing](#typescript-7-experimental).                                                     |
-| `--tsgo-experimental-api`                                       | Legacy generated-source TypeScript 7 API checker. Requires TypeScript 5/6 as `typescript` and a TypeScript 7 alias. Does not support content mappers and cannot be combined with `--tsgo` or `--incremental`.                                                                                                                                                                               |
+| `--incremental`                                                 | Cache compiler build-info and Svelte/CSS diagnostics on disk (in `.svelte-kit/.svelte-check`, `node_modules/.svelte-check`, or `.svelte-check`). With TypeScript 5 or 6, also writes transpiled Svelte files to the cache and does not support Svelte files outside the tsconfig root.                                                                                                      |
+| `--tsgo`                                                        | Opt into TypeScript 7 installed as `@typescript/native` or `tsrs` alongside TypeScript 5/6 (automatic when `typescript` is 7.1+). TypeScript 7.1+ uses content mappers; TypeScript 7.0 uses the legacy generated-source mode and still requires TypeScript 5/6.                                                                                                                             |
+| `--tsgo-experimental-api`                                       | Legacy generated-source TypeScript 7 API mode (requires TypeScript 5/6 as `typescript` and a TypeScript 7 alias; incompatible with `--tsgo` and `--incremental`).                                                                                                                                                                                                                           |
 
 ### FAQ
 

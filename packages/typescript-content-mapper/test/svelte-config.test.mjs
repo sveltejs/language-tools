@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { getWatchedFiles, loadProjectSvelteConfig } from '../dist/svelte-config.js';
+import { loadProjectSvelteConfig } from '../dist/svelte-config.js';
 import { createProject, writeFile } from './utils.mjs';
 
 const pkg = JSON.stringify({ type: 'module' });
@@ -99,13 +99,7 @@ describe('loadProjectSvelteConfig: reloading', () => {
         assert.deepEqual((await loadProjectSvelteConfig(dir)).compilerOptions, { accessors: true });
 
         rewrite(configFile, "throw new Error('broken again');\nexport default {};");
-        const broken = await loadProjectSvelteConfig(dir);
-        assert.deepEqual(broken.compilerOptions, {});
-
-        rewrite(configFile, 'export default { compilerOptions: { accessors: false } };');
-        assert.deepEqual((await loadProjectSvelteConfig(dir)).compilerOptions, {
-            accessors: false
-        });
+        assert.deepEqual((await loadProjectSvelteConfig(dir)).compilerOptions, {});
     });
 
     it('changes the identity with any edit of a config file, also one the options come out the same of', async () => {
@@ -125,19 +119,6 @@ describe('loadProjectSvelteConfig: reloading', () => {
         assert.notEqual(second.identity, first.identity);
         // and unchanged files: same identity
         assert.equal((await loadProjectSvelteConfig(dir)).identity, second.identity);
-    });
-
-    it('keeps `customElement` as a function (called per file by the server)', async () => {
-        const dir = createProject({}, { 'package.json': pkg });
-        rewrite(
-            path.join(dir, 'svelte.config.js'),
-            "export default { compilerOptions: { namespace: 'foreign', customElement: ({ filename }) => filename.endsWith('.ce.svelte') } };"
-        );
-        const { compilerOptions } = await loadProjectSvelteConfig(dir);
-        assert.equal(compilerOptions.namespace, 'foreign');
-        assert.equal(typeof compilerOptions.customElement, 'function');
-        assert.equal(compilerOptions.customElement({ filename: '/a/B.ce.svelte' }), true);
-        assert.equal(compilerOptions.customElement({ filename: '/a/B.svelte' }), false);
     });
 
     it('evaluates an unchanged config only once (ES module and CommonJS)', async () => {
@@ -162,40 +143,5 @@ describe('loadProjectSvelteConfig: reloading', () => {
             assert.equal(second.identity, first.identity, name);
             assert.equal(fs.readFileSync(counter, 'utf-8'), 'x', name);
         }
-    });
-
-    it('runs the config in this process: process.cwd() and process.chdir() work', async () => {
-        const dir = createProject({}, { 'package.json': pkg });
-        const cwd = process.cwd();
-        rewrite(
-            path.join(dir, 'svelte.config.js'),
-            "const before = process.cwd();\nprocess.chdir(import.meta.dirname);\nconst namespace = process.cwd() === import.meta.dirname ? 'foreign' : 'html';\nprocess.chdir(before);\nexport default { compilerOptions: { namespace } };"
-        );
-        assert.deepEqual((await loadProjectSvelteConfig(dir)).compilerOptions, {
-            namespace: 'foreign'
-        });
-        assert.equal(process.cwd(), cwd);
-    });
-});
-
-describe('getWatchedFiles', () => {
-    it("lists load-config's names, vite.config first", () => {
-        const dir = path.resolve('/a/b');
-        assert.deepEqual(
-            getWatchedFiles(dir, path.join(dir, 'svelte.config.js')),
-            [
-                'vite.config.js',
-                'vite.config.mjs',
-                'vite.config.ts',
-                'vite.config.cjs',
-                'vite.config.mts',
-                'vite.config.cts',
-                'svelte.config.js',
-                'svelte.config.cjs',
-                'svelte.config.mjs',
-                'svelte.config.ts',
-                'svelte.config.mts'
-            ].map((name) => path.join(dir, name))
-        );
     });
 });

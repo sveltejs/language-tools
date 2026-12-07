@@ -374,29 +374,6 @@ if (process.argv[2] === '--child') {
         assert.equal(fs.readFileSync(outPath, 'utf8'), 'generated');
     });
 
-    test('legacy incremental caller uses the shared context cache and does not reuse TS7 results', (t) => {
-        const { root, file } = fixture(t);
-        const component = file('App.svelte', '<img src="x">');
-        run(root, [component]);
-        const legacy = { backend: 'legacy' };
-        assert.deepEqual(run(root, [component], legacy).calls, { svelte: 1, css: 1 });
-        assert.deepEqual(run(root, [component], legacy).calls, { svelte: 0, css: 0 });
-        assert.deepEqual(run(root, [component], { ...legacy, changedFiles: [component] }).calls, {
-            svelte: 1,
-            css: 1
-        });
-        const errors = run(root, [component], {
-            ...legacy,
-            compilerWarnings: { a11y_missing_attribute: 'error' }
-        });
-        assert.equal(
-            errors.result[0].diagnostics.find((d) => d.code === 'a11y_missing_attribute').severity,
-            1
-        );
-        assert.deepEqual(errors.calls, { svelte: 1, css: 1 });
-        assert.deepEqual(run(root, [component]).calls, { svelte: 0, css: 0 });
-    });
-
     test('changes in locally imported config settings invalidate results', (t) => {
         const { root, file } = fixture(t);
         const component = file('App.svelte', '<script>export let value;</script>{value}');

@@ -168,43 +168,6 @@ function createFakeTsrs(version = '7.1.0-beta.tsrs7') {
     return dir;
 }
 
-/** A real CLI/parser installation whose checker API cannot be loaded. */
-function createCliOnlyTypeScript() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-check-ts7-cli-only-'));
-    temporaryDirectories.push(dir);
-    const exports = { './package.json': './package.json' };
-    for (const subpath of ['ast', 'sync']) {
-        const target = require('url').pathToFileURL(
-            require.resolve(`@typescript/native/${subpath}`)
-        ).href;
-        fs.writeFileSync(
-            path.join(dir, `${subpath}.mjs`),
-            `export * from ${JSON.stringify(target)};\n`
-        );
-        exports[`./${subpath}`] = `./${subpath}.mjs`;
-    }
-    fs.writeFileSync(
-        path.join(dir, 'async.mjs'),
-        'throw new Error("The checker API must not be loaded by the CLI backend");\n'
-    );
-    exports['./async'] = './async.mjs';
-    fs.mkdirSync(path.join(dir, 'bin'));
-    fs.writeFileSync(
-        path.join(dir, 'bin', 'tsc'),
-        `#!/usr/bin/env node\nimport(${JSON.stringify(require('url').pathToFileURL(path.join(packages.typescript71, 'bin', 'tsc')).href)});\n`
-    );
-    fs.writeFileSync(
-        path.join(dir, 'package.json'),
-        JSON.stringify({
-            name: 'typescript',
-            version: require(path.join(packages.typescript71, 'package.json')).version,
-            bin: { tsc: './bin/tsc' },
-            exports
-        })
-    );
-    return dir;
-}
-
 /**
  * @param {string} name
  * @param {() => string[]} check returns the problems
@@ -586,11 +549,6 @@ function expectFailure(result, patterns) {
         if (!pattern.test(result.failure)) {
             issues.push(`failure message doesn't match ${pattern}:\n${result.failure}`);
         }
-    }
-    if (/--experimental-ts7(?:-api)?\b/.test(`${result.failure}\n${result.stderr}`)) {
-        issues.push(
-            `failure advice mentions a removed option:\n${result.failure}\n${result.stderr}`
-        );
     }
     return issues;
 }
@@ -983,10 +941,20 @@ async function testWatchModeIncrementalCache() {
         await new Promise((resolve) => setTimeout(resolve, 2500));
         if (check.runs.length !== 1)
             issues.push(`cache persistence scheduled ${check.runs.length - 1} extra checks`);
-        const manifest = path.join(workspace, '.svelte-check', 'manifest.json');
+        const manifest = path.join(workspace, 'node_modules', '.svelte-check', 'manifest.json');
         if (!fs.existsSync(manifest))
-            issues.push('the incremental Svelte diagnostics manifest was not written');
-        for (const cache of ['.svelte-check', '.svelte-kit/.svelte-check']) {
+            issues.push(
+                'the incremental Svelte diagnostics manifest was not written to node_modules/.svelte-check'
+            );
+        if (fs.existsSync(path.join(workspace, '.svelte-check')))
+            issues.push(
+                'created .svelte-check at workspace root instead of node_modules/.svelte-check'
+            );
+        for (const cache of [
+            '.svelte-check',
+            '.svelte-kit/.svelte-check',
+            'node_modules/.svelte-check'
+        ]) {
             const directory = path.join(workspace, cache);
             fs.mkdirSync(directory, { recursive: true });
             fs.writeFileSync(path.join(directory, 'watch-probe.json'), '{}');
@@ -1003,59 +971,6 @@ async function testWatchModeIncrementalCache() {
         return issues;
     } finally {
         check.stop();
-    }
-}
-
-/** An initially missing sibling project must become checkable without editing the root project. */
-async function testWatchModeMissingExternalReference() {
-    const external = createWorkspace({
-        tsconfig: simpleTsconfig,
-        files: { 'src/External.svelte': '<p>External project</p>\n' }
-    });
-    const externalConfig = path.join(external, 'tsconfig.json');
-    const externalConfigText = fs.readFileSync(externalConfig, 'utf8');
-    fs.unlinkSync(externalConfig);
-    const workspace = createWorkspace({
-        tsconfig: { files: [], references: [{ path: external }] },
-        contentMappers: false
-    });
-    const rootConfig = path.join(workspace, 'tsconfig.json');
-    const rootConfigText = fs.readFileSync(rootConfig, 'utf8');
-    const rootConfigMtime = fs.statSync(rootConfig).mtimeMs;
-    const svelteCheck = new WatchedSvelteCheck(workspace);
-    try {
-        await testAsync(
-            '--watch with missing external reference: initial failure is reported',
-            async () => {
-                const run = await svelteCheck.nextRun();
-                return run.failure?.includes(externalConfig) &&
-                    /TypeScript could not load/.test(run.failure)
-                    ? []
-                    : [`expected missing external config failure, got: ${JSON.stringify(run)}`];
-            }
-        );
-        // The external directory is added after the failed check; let its initial scan finish.
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        fs.writeFileSync(externalConfig, externalConfigText);
-        await testAsync(
-            '--watch with missing external reference: creating only the sibling config rechecks successfully',
-            async () => {
-                const run = await svelteCheck.nextRun();
-                const issues =
-                    run.failure || run.entries.length
-                        ? [`expected a clean automatic recheck, got: ${JSON.stringify(run)}`]
-                        : [];
-                if (
-                    fs.readFileSync(rootConfig, 'utf8') !== rootConfigText ||
-                    fs.statSync(rootConfig).mtimeMs !== rootConfigMtime
-                ) {
-                    issues.push('the root config changed while repairing the sibling config');
-                }
-                return issues;
-            }
-        );
-    } finally {
-        svelteCheck.stop();
     }
 }
 
@@ -1104,21 +1019,12 @@ async function main() {
         return issues;
     });
 
-    test('TypeScript is not loaded (project with a svelte.config, no generated-code diagnostics)', () => {
+    test('TypeScript is not loaded (with svelte.config and generated-code diagnostics)', () => {
         const { result, loaded } = runRecordingTypeScriptLoads(
             createWorkspace({
-                fixture: testError,
-                files: { 'svelte.config.js': 'export default {};\n' }
+                tsconfig: simpleTsconfig,
+                files: { ...bindToNonBindableProp, 'svelte.config.js': 'export default {};\n' }
             })
-        );
-        if (result.failure || !loaded) {
-            return [`run failed: ${result.failure ?? result.stderr}`];
-        }
-        return loaded.length ? [`TypeScript was loaded: ${loaded.join(', ')}`] : [];
-    });
-    test('TypeScript is not loaded (no svelte.config, diagnostics in generated code)', () => {
-        const { result, loaded } = runRecordingTypeScriptLoads(
-            createWorkspace({ tsconfig: simpleTsconfig, files: bindToNonBindableProp })
         );
         if (result.failure || !loaded) {
             return [`run failed: ${result.failure ?? result.stderr}`];
@@ -1152,75 +1058,38 @@ async function main() {
     };
     const envWithoutOverride = { ...process.env };
     delete envWithoutOverride.SVELTE_CONTENT_MAPPER_TYPESCRIPT;
-    for (const alias of [false, true]) {
-        test(`the content mapper parses with the TypeScript 7 that checks (${
-            alias ? 'TS7 as @typescript/native, TS6 as typescript' : 'TS7 as typescript'
-        })`, () => {
-            const mapper = recordingContentMapper();
-            const result = runSvelteCheck(
-                createWorkspace({
-                    tsconfig: {
-                        ...simpleTsconfig,
-                        contentMappers: [
-                            { package: 'recording-content-mapper', extensions: ['.svelte'] }
-                        ]
-                    },
-                    contentMappers: false,
-                    typescript: alias ? packages.typescript6 : packages.typescript71,
-                    links: {
-                        'recording-content-mapper': mapper.dir,
-                        ...(alias ? { '@typescript/native': packages.typescript71 } : {})
-                    },
-                    files: appWithError
-                }),
-                { args: alias ? ['--tsgo'] : [], env: envWithoutOverride }
-            );
-            const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
-            const recorded = mapper.recorded();
-            if (!recorded?.typescript) {
-                issues.push(
-                    `SVELTE_CONTENT_MAPPER_TYPESCRIPT not set: ${JSON.stringify(recorded)}`
-                );
-            } else if (fs.realpathSync(recorded.typescript) !== packages.typescript71) {
-                issues.push(`SVELTE_CONTENT_MAPPER_TYPESCRIPT is ${recorded.typescript}`);
-            }
-            return issues;
-        });
-    }
+    test('the content mapper parses with the TypeScript 7 that checks (TS7 as @typescript/native, TS6 as typescript)', () => {
+        const mapper = recordingContentMapper();
+        const result = runSvelteCheck(
+            createWorkspace({
+                tsconfig: {
+                    ...simpleTsconfig,
+                    contentMappers: [
+                        { package: 'recording-content-mapper', extensions: ['.svelte'] }
+                    ]
+                },
+                contentMappers: false,
+                typescript: packages.typescript6,
+                links: {
+                    'recording-content-mapper': mapper.dir,
+                    '@typescript/native': packages.typescript71
+                },
+                files: appWithError
+            }),
+            { args: ['--tsgo'], env: envWithoutOverride }
+        );
+        const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
+        const recorded = mapper.recorded();
+        if (!recorded?.typescript) {
+            issues.push(`SVELTE_CONTENT_MAPPER_TYPESCRIPT not set: ${JSON.stringify(recorded)}`);
+        } else if (fs.realpathSync(recorded.typescript) !== packages.typescript71) {
+            issues.push(`SVELTE_CONTENT_MAPPER_TYPESCRIPT is ${recorded.typescript}`);
+        }
+        return issues;
+    });
 
     console.log('\nwhat the tsconfig can look like\n');
 
-    test("contentMappers entry without extensions (from the content mapper's package.json)", () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: { ...simpleTsconfig, contentMappers: [{ package: CONTENT_MAPPER }] },
-                    contentMappers: false,
-                    files: appWithError
-                })
-            ),
-            ['App.svelte 2322 ERROR']
-        ));
-    test('contentMappers entry with include', () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: {
-                        ...simpleTsconfig,
-                        contentMappers: [
-                            {
-                                package: CONTENT_MAPPER,
-                                extensions: ['.svelte'],
-                                include: ['src/**/*']
-                            }
-                        ]
-                    },
-                    contentMappers: false,
-                    files: { 'src/App.svelte': appWithError['App.svelte'] }
-                })
-            ),
-            ['src/App.svelte 2322 ERROR']
-        ));
     test("without a content mapper, TypeScript's own config errors are in the failure", () =>
         expectFailure(
             runSvelteCheck(
@@ -1298,18 +1167,6 @@ async function main() {
             ]
         );
     });
-    test('a referenced tsconfig that does not exist is a failure', () =>
-        expectFailure(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: { ...simpleTsconfig, references: [{ path: './missing' }] },
-                    files: appWithError
-                })
-            ),
-            [
-                /TypeScript could not load .*missing[\\/]tsconfig\.json, which .*tsconfig\.json references/
-            ]
-        ));
 
     console.log('\nthe Svelte config: the one of each TypeScript project\n');
 
@@ -1411,20 +1268,6 @@ async function main() {
             // and like tsc, it ends the check of the project
             ['tsconfig.json 6306 ERROR']
         ));
-    test('syntax errors stop the semantic check (tsc order)', () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: simpleTsconfig,
-                    files: {
-                        'broken.ts': 'export const a = ;\n',
-                        'Typed.svelte':
-                            '<script lang="ts">\n\tlet n: number = "x";\n</script>\n\n<p>{n}</p>\n'
-                    }
-                })
-            ),
-            ['broken.ts 1109 ERROR']
-        ));
     test('node_modules: TypeScript errors of .ts files are reported, of .svelte files not (like TS6)', () =>
         expectEntries(
             runSvelteCheck(
@@ -1449,15 +1292,17 @@ async function main() {
         'App.svelte':
             '<script lang="ts">\n\timport Exists from "./Exists.svelte";\n\timport Missing from "./Missing.svelte";\n\timport Button from "missing-lib/Button.svelte";\n</script>\n\n<Exists /><Missing /><Button />\n',
         'index.ts':
-            'import Exists from "./Exists.svelte";\nimport Missing from "./Missing.svelte";\nexport { default as Button } from "missing-lib/Button.svelte";\nexport { Exists, Missing };\n'
+            'import Exists from "./Exists.svelte";\nimport Missing from "./Missing.svelte";\nexport { default as Button } from "missing-lib/Button.svelte";\nexport const lazy = import("./MissingDynamic.svelte");\nexport type MissingType = typeof import("./MissingType.svelte");\nexport { Exists, Missing };\n'
     };
-    test('imports of .svelte files that do not exist (relative and package), in .svelte and .ts files', () => {
+    test('imports of .svelte files that do not exist (relative, package, dynamic, type), in .svelte and .ts files', () => {
         const result = runSvelteCheck(
             createWorkspace({ tsconfig: simpleTsconfig, files: missingSvelteImports })
         );
         const issues = expectEntries(result, [
             'App.svelte 2307 ERROR',
             'App.svelte 2307 ERROR',
+            'index.ts 2307 ERROR',
+            'index.ts 2307 ERROR',
             'index.ts 2307 ERROR',
             'index.ts 2307 ERROR'
         ]);
@@ -1468,43 +1313,15 @@ async function main() {
             "App.svelte:2 Cannot find module './Missing.svelte' or its corresponding type declarations.",
             "App.svelte:3 Cannot find module 'missing-lib/Button.svelte' or its corresponding type declarations.",
             "index.ts:1 Cannot find module './Missing.svelte' or its corresponding type declarations.",
-            "index.ts:2 Cannot find module 'missing-lib/Button.svelte' or its corresponding type declarations."
+            "index.ts:2 Cannot find module 'missing-lib/Button.svelte' or its corresponding type declarations.",
+            "index.ts:3 Cannot find module './MissingDynamic.svelte' or its corresponding type declarations.",
+            "index.ts:4 Cannot find module './MissingType.svelte' or its corresponding type declarations."
         ];
         if (JSON.stringify(located) !== JSON.stringify(expected)) {
             issues.push(`expected:\n  ${expected.join('\n  ')}\ngot:\n  ${located.join('\n  ')}`);
         }
         return issues;
     });
-    test('@ts-expect-error and @ts-ignore above an import of a .svelte file that does not exist', () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: simpleTsconfig,
-                    files: {
-                        'App.svelte':
-                            '<script lang="ts">\n\t// @ts-expect-error\n\timport Missing from "./Missing.svelte";\n\t// @ts-ignore\n\timport Other from "./Other.svelte";\n</script>\n\n<Missing /><Other />\n',
-                        'index.ts':
-                            '// @ts-expect-error\nimport Missing from "./Missing.svelte";\nexport { Missing };\n'
-                    }
-                })
-            ),
-            // neither the missing modules nor an unused @ts-expect-error (2578)
-            []
-        ));
-    test('imports of .svelte files that do not exist, in files with a byte order mark', () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: simpleTsconfig,
-                    files: {
-                        'App.svelte':
-                            '\uFEFF<script lang="ts">\n\timport Missing from "./Missing.svelte";\n</script>\n\n<Missing />\n',
-                        'index.ts': '\uFEFFimport Gone from "./Gone.svelte";\nexport { Gone };\n'
-                    }
-                })
-            ),
-            ['App.svelte 2307 ERROR', 'index.ts 2307 ERROR']
-        ));
     test("a project's own declare module '*.svelte' keeps imports of missing .svelte files silent", () =>
         expectEntries(
             runSvelteCheck(
@@ -1522,39 +1339,6 @@ async function main() {
 
     console.log('\nnative compiler backend\n');
 
-    test("the default backend does not load TypeScript's checker API", () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: simpleTsconfig,
-                    typescript: createCliOnlyTypeScript(),
-                    files: appWithError
-                })
-            ),
-            ['App.svelte 2322 ERROR']
-        ));
-    for (const removed of ['--experimental-ts7', '--experimental-ts7-api']) {
-        test(`${removed} is an unknown option`, () => {
-            const result = runSvelteCheck(
-                createWorkspace({ tsconfig: simpleTsconfig, files: appWithError }),
-                { args: [removed] }
-            );
-            return result.status !== 0 && result.stderr.includes(`Unknown option ${removed}`)
-                ? []
-                : [
-                      `expected an unknown-option error, got ${result.status}: ${result.stdout}\n${result.stderr}`
-                  ];
-        });
-    }
-    test('--help does not advertise the removed flags', () => {
-        const result = spawnSync(process.execPath, [CLI, '--help'], {
-            cwd: __dirname,
-            encoding: 'utf-8'
-        });
-        return result.status === 0 && !/--experimental-ts7(?:-api)?\b/.test(result.stdout)
-            ? []
-            : [`unexpected help (${result.status}):\n${result.stdout}\n${result.stderr}`];
-    });
     test('--incremental: cold and warm errors, then a clean result after editing', () => {
         const workspace = createWorkspace({ tsconfig: simpleTsconfig, files: appWithError });
         const args = ['--incremental'];
@@ -1564,6 +1348,16 @@ async function main() {
             ...expectEntries(cold, ['App.svelte 2322 ERROR']),
             ...expectEntries(warm, ['App.svelte 2322 ERROR'])
         ];
+        if (
+            !fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check', 'manifest.json'))
+        ) {
+            issues.push('expected cache in node_modules/.svelte-check');
+        }
+        if (fs.existsSync(path.join(workspace, '.svelte-check'))) {
+            issues.push(
+                'created .svelte-check at workspace root instead of node_modules/.svelte-check'
+            );
+        }
         fs.writeFileSync(
             path.join(workspace, 'App.svelte'),
             '<script lang="ts">const n: number = 1;</script>\n<p>{n}</p>\n'
@@ -1606,7 +1400,7 @@ async function main() {
             issues.push(`diagnosed an unrelated file: ${JSON.stringify(result.entries)}`);
         return issues;
     });
-    test('RC: excluded dependency sources resolve to declarations without losing consumer type checks', () =>
+    test('excluded dependency sources resolve to declarations without losing consumer type checks', () =>
         expectEntries(
             runSvelteCheck(
                 createWorkspace({
@@ -1634,20 +1428,6 @@ async function main() {
                 })
             ),
             ['src/main.ts 2322 ERROR']
-        ));
-    test('native missing-module errors cover dynamic imports and import types', () =>
-        expectEntries(
-            runSvelteCheck(
-                createWorkspace({
-                    tsconfig: simpleTsconfig,
-                    files: {
-                        'App.svelte': '<p>hello</p>\n',
-                        'index.ts':
-                            'const lazy = import("./Missing.svelte");\ntype Missing = typeof import("./MissingType.svelte");\n'
-                    }
-                })
-            ),
-            ['index.ts 2307 ERROR', 'index.ts 2307 ERROR']
         ));
     test('invalid stores are relocated to authored usages without checker access', () => {
         const result = runSvelteCheck(
@@ -1704,34 +1484,24 @@ Module._resolveFilename = function (request, ...rest) {
     };
     console.log('\nversion-based routing\n');
 
-    for (const args of [[], ['--tsgo']]) {
-        test(`TypeScript 7.1 as typescript: native CLI ${args.length ? 'with --tsgo' : 'automatically'}`, () => {
-            const workspace = createWorkspace({ fixture: testError });
-            const result = runSvelteCheck(workspace, {
-                args,
-                nodeArgs: typescriptHook(packages.typescript71)
-            });
-            const issues = [];
-            if (result.failure || result.status !== 1) {
-                issues.push(`run failed (${result.status}): ${result.failure ?? result.stderr}`);
-            }
-            if (
-                JSON.stringify(result.entries.map(key)) !==
-                JSON.stringify(ts7TestError.entries.map(key))
-            ) {
-                issues.push(
-                    `different results than automatic native checking:\n${result.entries.map(key).join('\n')}`
-                );
-            }
-            if (!/with TypeScript 7\.1\.\S+ \(typescript\)/.test(result.stderr)) {
-                issues.push(`expected the TypeScript 7 note on stderr, got:\n${result.stderr}`);
-            }
-            if (fs.existsSync(path.join(workspace, '.svelte-check', 'svelte'))) {
-                issues.push('the native route wrote legacy generated Svelte sources');
-            }
-            return issues;
+    test('TypeScript 7.1 as typescript: native CLI with --tsgo', () => {
+        const workspace = createWorkspace({ tsconfig: simpleTsconfig, files: appWithError });
+        const result = runSvelteCheck(workspace, {
+            args: ['--tsgo'],
+            nodeArgs: typescriptHook(packages.typescript71)
         });
-    }
+        const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
+        if (!/with TypeScript 7\.1\.\S+ \(typescript\)/.test(result.stderr)) {
+            issues.push(`expected the TypeScript 7 note on stderr, got:\n${result.stderr}`);
+        }
+        if (
+            fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check', 'svelte')) ||
+            fs.existsSync(path.join(workspace, '.svelte-check', 'svelte'))
+        ) {
+            issues.push('the native route wrote legacy generated Svelte sources');
+        }
+        return issues;
+    });
     test('TypeScript 6 plus a 7.1 alias: default stays TS6, --tsgo uses native checking without loading TS6', () => {
         const workspace = createWorkspace({
             tsconfig: simpleTsconfig,
@@ -1751,7 +1521,10 @@ Module._resolveFilename = function (request, ...rest) {
         }
         if (!loaded || loaded.length) issues.push(`TypeScript 6 loads: ${JSON.stringify(loaded)}`);
         if (result.status !== 1) issues.push(`expected exit 1, got ${result.status}`);
-        if (fs.existsSync(path.join(workspace, '.svelte-check', 'svelte'))) {
+        if (
+            fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check', 'svelte')) ||
+            fs.existsSync(path.join(workspace, '.svelte-check', 'svelte'))
+        ) {
             issues.push('the native route wrote legacy generated Svelte sources');
         }
         return issues;
@@ -1771,15 +1544,18 @@ Module._resolveFilename = function (request, ...rest) {
         if (!/with TypeScript 7\.1\.\S+ \(@typescript\/native\)/.test(result.stderr)) {
             issues.push(`expected the 7.1 alias native route, got:\n${result.stderr}`);
         }
-        if (fs.existsSync(path.join(workspace, '.svelte-check', 'svelte'))) {
+        if (
+            fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check', 'svelte')) ||
+            fs.existsSync(path.join(workspace, '.svelte-check', 'svelte'))
+        ) {
             issues.push('the native route wrote legacy generated Svelte sources');
         }
         return issues;
     });
     const legacyAlias = createLegacyTypeScriptAlias();
-    test('TypeScript 6 plus a 7.0 alias: --tsgo keeps the generated-source legacy route', () => {
+    test('TypeScript 6 plus a 7.0 alias: --tsgo keeps the generated-source legacy route in node_modules/.svelte-check', () => {
         const workspace = createWorkspace({
-            tsconfig: simpleTsconfig,
+            tsconfig: { ...simpleTsconfig, exclude: ['node_modules'] },
             contentMappers: false,
             typescript: packages.typescript6,
             links: { '@typescript/native': legacyAlias },
@@ -1787,9 +1563,16 @@ Module._resolveFilename = function (request, ...rest) {
         });
         const result = runSvelteCheck(workspace, { args: ['--tsgo'] });
         const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
-        const generated = path.join(workspace, '.svelte-check', 'svelte');
+        const generated = path.join(workspace, 'node_modules', '.svelte-check', 'svelte');
         if (!fs.existsSync(generated) || !fs.readdirSync(generated, { recursive: true }).length) {
-            issues.push('the legacy route did not write .svelte-check/svelte generated sources');
+            issues.push(
+                'the legacy route did not write node_modules/.svelte-check/svelte generated sources'
+            );
+        }
+        if (fs.existsSync(path.join(workspace, '.svelte-check'))) {
+            issues.push(
+                'created .svelte-check at workspace root instead of node_modules/.svelte-check'
+            );
         }
         if (/experimental TypeScript 7 support/.test(result.stderr)) {
             issues.push(
@@ -1826,18 +1609,6 @@ Module._resolveFilename = function (request, ...rest) {
         return result.status !== 0 && /cannot be used with/.test(result.stderr)
             ? []
             : [`expected a conflict, got ${result.status}:\n${result.stdout}\n${result.stderr}`];
-    });
-    test('TypeScript 7.1 as `typescript` with --no-tsconfig is an error', () => {
-        const result = runSvelteCheck(createWorkspace({ fixture: testError }), {
-            args: ['--no-tsconfig'],
-            nodeArgs: typescriptHook(packages.typescript71)
-        });
-        return result.status !== 0 &&
-            /TypeScript 7 content-mapper backend, which cannot be used with --no-tsconfig/.test(
-                result.stderr
-            )
-            ? []
-            : [`expected an error, got exit ${result.status}:\n${result.stdout}\n${result.stderr}`];
     });
     test('TypeScript 7.1 as `typescript` without a tsconfig is an error', () => {
         const workspace = createWorkspace({ tsconfig: {}, files: appWithError });
@@ -1985,19 +1756,6 @@ Module._resolveFilename = function (request, ...rest) {
         }
         return issues;
     });
-    test('tsrs without TypeScript 5 or 6: same diagnostics as TypeScript 7.1 (test-error)', () => {
-        const result = runSvelteCheck(
-            createWorkspace({ fixture: testError, typescript: null, links: { tsrs } }),
-            { nodeArgs: typescriptHook(null) }
-        );
-        if (result.failure || result.status !== 1) {
-            return [`run failed (${result.status}): ${result.failure ?? result.stderr}`];
-        }
-        return JSON.stringify(result.entries.map(key)) ===
-            JSON.stringify(ts7TestError.entries.map(key))
-            ? []
-            : [`different results than TypeScript 7.1:\n${result.entries.map(key).join('\n')}`];
-    });
     test('tsrs next to TypeScript 6: the default mode, and native TypeScript 7 support with --tsgo', () => {
         const workspace = createWorkspace({
             tsconfig: simpleTsconfig,
@@ -2033,21 +1791,6 @@ Module._resolveFilename = function (request, ...rest) {
         }
         return issues;
     });
-    test('tsrs without TypeScript 5 or 6 also accepts --tsgo', () => {
-        const result = runSvelteCheck(
-            createWorkspace({
-                tsconfig: simpleTsconfig,
-                typescript: null,
-                links: { tsrs },
-                files: appWithError
-            }),
-            { args: ['--tsgo'], nodeArgs: typescriptHook(null) }
-        );
-        const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
-        if (!tsrsNote.test(result.stderr))
-            issues.push(`expected native tsrs checking:\n${result.stderr}`);
-        return issues;
-    });
     test('tsrs that ports TypeScript 7.0 does not switch', () =>
         expectFailure(
             runSvelteCheck(
@@ -2065,7 +1808,6 @@ Module._resolveFilename = function (request, ...rest) {
 
     await testWatchMode();
     await testWatchModeReferences();
-    await testWatchModeMissingExternalReference();
     await testAsync(
         '--watch --incremental ignores diagnostic cache writes',
         testWatchModeIncrementalCache

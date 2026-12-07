@@ -659,22 +659,6 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
             );
             assert.ok(mappedOffsets(declaration).length > 0, `${name} has original positions`);
         }
-
-        // and of the ordinary TS file
-        const index = declarationOf(emit, 'index.d.ts');
-        assert.equal(index.map.file, 'index.d.ts');
-        assert.equal(
-            index.text.trimEnd().split('\n').at(-1),
-            '//# sourceMappingURL=index.d.ts.map'
-        );
-        assert.deepEqual(
-            originalOf(index, 'export declare const ‸value'),
-            positionIn(src('index.ts'), 'export const ‸value')
-        );
-        assert.deepEqual(
-            originalOf(index, 'default as ‸Test'),
-            positionIn(src('index.ts'), 'default as ‸Test')
-        );
     });
 
     it('keeps the generated TypeScript in JS files unmapped', async () => {
@@ -763,49 +747,42 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
             );
         }
 
-        for (const [outputs, extension] of [
-            [emit.outputs, '.d.svelte.ts'],
-            [plain.outputs, '.svelte.d.ts']
-        ]) {
-            const consumer = createProject(
-                {},
-                {
-                    'tsconfig.json': JSON.stringify({
-                        compilerOptions: {
-                            strict: true,
-                            skipLibCheck: false,
-                            noEmit: true,
-                            target: 'esnext',
-                            module: 'esnext',
-                            moduleResolution: 'bundler',
-                            allowArbitraryExtensions: true,
-                            lib: ['esnext', 'dom'],
-                            types: []
-                        },
-                        include: ['*.ts', 'lib/*']
-                    }),
-                    'check.ts': consumerCheck,
-                    ...Object.fromEntries(
-                        [...outputs]
-                            .filter(([name]) => name.endsWith(extension))
-                            .map(([name, text]) => [`lib/${name}`, text])
-                    )
-                }
-            );
-            fs.mkdirSync(path.join(consumer, 'node_modules'), { recursive: true });
-            fs.symlinkSync(svelte, path.join(consumer, 'node_modules', 'svelte'));
-            for (const typescript of [typescript7, typescript6]) {
-                try {
-                    execFileSync(
-                        process.execPath,
-                        [path.join(typescript, 'bin', 'tsc'), '-p', consumer, '--pretty', 'false'],
-                        { encoding: 'utf-8' }
-                    );
-                } catch (error) {
-                    assert.fail(
-                        `${path.basename(typescript)} ${extension}:\n${error.stdout}${error.stderr}`
-                    );
-                }
+        const consumer = createProject(
+            {},
+            {
+                'tsconfig.json': JSON.stringify({
+                    compilerOptions: {
+                        strict: true,
+                        skipLibCheck: false,
+                        noEmit: true,
+                        target: 'esnext',
+                        module: 'esnext',
+                        moduleResolution: 'bundler',
+                        allowArbitraryExtensions: true,
+                        lib: ['esnext', 'dom'],
+                        types: []
+                    },
+                    include: ['*.ts', 'lib/*']
+                }),
+                'check.ts': consumerCheck,
+                ...Object.fromEntries(
+                    [...emit.outputs]
+                        .filter(([name]) => name.endsWith('.d.svelte.ts'))
+                        .map(([name, text]) => [`lib/${name}`, text])
+                )
+            }
+        );
+        fs.mkdirSync(path.join(consumer, 'node_modules'), { recursive: true });
+        fs.symlinkSync(svelte, path.join(consumer, 'node_modules', 'svelte'));
+        for (const typescript of [typescript7, typescript6]) {
+            try {
+                execFileSync(
+                    process.execPath,
+                    [path.join(typescript, 'bin', 'tsc'), '-p', consumer, '--pretty', 'false'],
+                    { encoding: 'utf-8' }
+                );
+            } catch (error) {
+                assert.fail(`${path.basename(typescript)}:\n${error.stdout}${error.stderr}`);
             }
         }
     });

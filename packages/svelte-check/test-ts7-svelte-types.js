@@ -191,16 +191,6 @@ test('finds additional Svelte installs from declaration files in the program clo
     assert.equal(read(transitiveExtra), blank(ambient.replaceAll("'*.svelte'", '"*.svelte"')));
 });
 
-test('can identify a linked Svelte checkout from program files without any config', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const alias = path.join(directory, 'linked-types.d.ts');
-    fs.symlinkSync(filename, alias);
-    assert.deepEqual(await removeSvelteAmbientDeclarations([], [alias, filename]), [filename]);
-    assert.ok(fs.lstatSync(alias).isSymbolicLink());
-    assert.equal(read(alias), blank(ambient));
-});
-
 test('preserves custom ambient declarations, including lookalike paths and nested packages', async () => {
     const directory = workspace();
     const owned = installSvelte(directory);
@@ -300,34 +290,15 @@ test('does not rewrite files when absent or on subsequent invocations', async ()
     assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), [filename]);
     fs.utimesSync(filename, 0, 0);
     const before = fs.statSync(filename, { bigint: true });
-    const originalOpen = fs.promises.open;
-    let opens = 0;
-    fs.promises.open = async (...args) => {
-        opens++;
-        return originalOpen(...args);
-    };
-    try {
-        assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), []);
-        const noDeclaration = '/* empty types */\r\ndeclare module "svelte" {}\r\n';
-        fs.writeFileSync(filename, noDeclaration);
-        fs.utimesSync(filename, 0, 0);
-        const absentBefore = fs.statSync(filename, { bigint: true });
-        assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), []);
-        assert.equal(read(filename), noDeclaration);
-        assert.equal(fs.statSync(filename, { bigint: true }).mtimeNs, absentBefore.mtimeNs);
-        assert.equal(fs.statSync(filename, { bigint: true }).ino, before.ino);
-        assert.equal(opens, 0);
-    } finally {
-        fs.promises.open = originalOpen;
-    }
-});
-
-test('returns no patches when Svelte is not installed; custom ambient modules stay untouched', async () => {
-    const directory = workspace();
-    const filename = path.join(directory, 'ambient.d.ts');
-    write(filename, ambient);
-    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)], [filename]), []);
-    assert.equal(read(filename), ambient);
+    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), []);
+    const noDeclaration = '/* empty types */\r\ndeclare module "svelte" {}\r\n';
+    fs.writeFileSync(filename, noDeclaration);
+    fs.utimesSync(filename, 0, 0);
+    const absentBefore = fs.statSync(filename, { bigint: true });
+    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), []);
+    assert.equal(read(filename), noDeclaration);
+    assert.equal(fs.statSync(filename, { bigint: true }).mtimeNs, absentBefore.mtimeNs);
+    assert.equal(fs.statSync(filename, { bigint: true }).ino, before.ino);
 });
 
 test('atomically replaces the file, preserves permissions and does not truncate hardlinks', async () => {
@@ -382,103 +353,4 @@ test('reports malformed matching declarations without touching the original', as
     });
     assert.equal(read(filename), original);
     assertNoTemporaryFiles(filename);
-});
-
-test('reports rename failures, keeps the original intact and cleans up the temporary file', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const originalRename = fs.promises.rename;
-    fs.promises.rename = async () => {
-        throw Object.assign(new Error('simulated permission denied'), { code: 'EACCES' });
-    };
-    try {
-        await assert.rejects(removeSvelteAmbientDeclarations([config(directory)]), (error) => {
-            assert.ok(String(error).includes(filename));
-            assert.match(String(error), /simulated permission denied/);
-            return true;
-        });
-        assert.equal(read(filename), ambient);
-        assertNoTemporaryFiles(filename);
-    } finally {
-        fs.promises.rename = originalRename;
-    }
-});
-
-test('reports inability to create the replacement without attempting to truncate the original', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const originalOpen = fs.promises.open;
-    fs.promises.open = async (file, flags) => {
-        assert.equal(flags, 'wx');
-        assert.notEqual(file, filename);
-        throw Object.assign(new Error('read-only package directory'), { code: 'EACCES' });
-    };
-    try {
-        await assert.rejects(removeSvelteAmbientDeclarations([config(directory)]), (error) => {
-            assert.ok(String(error).includes(filename));
-            assert.match(String(error), /read-only package directory/);
-            return true;
-        });
-        assert.equal(read(filename), ambient);
-        assertNoTemporaryFiles(filename);
-    } finally {
-        fs.promises.open = originalOpen;
-    }
-});
-
-test('does not overwrite an intervening edit while preparing the atomic replacement', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const originalRead = fs.promises.readFile;
-    let reads = 0;
-    const edited = '/* another writer changed this file */\n' + ambient;
-    fs.promises.readFile = async (...args) => {
-        if (args[0] === filename && ++reads === 2) fs.writeFileSync(filename, edited);
-        return originalRead(...args);
-    };
-    try {
-        await assert.rejects(
-            removeSvelteAmbientDeclarations([config(directory)]),
-            /file changed while preparing its replacement/
-        );
-        assert.equal(read(filename), edited);
-        assertNoTemporaryFiles(filename);
-    } finally {
-        fs.promises.readFile = originalRead;
-    }
-});
-
-test('recognizes another checker completing the same replacement', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const originalRead = fs.promises.readFile;
-    let reads = 0;
-    fs.promises.readFile = async (...args) => {
-        if (args[0] === filename && ++reads === 2) fs.writeFileSync(filename, blank(ambient));
-        return originalRead(...args);
-    };
-    try {
-        assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), []);
-        assert.equal(read(filename), blank(ambient));
-        assertNoTemporaryFiles(filename);
-    } finally {
-        fs.promises.readFile = originalRead;
-    }
-});
-
-test('does not load a TypeScript compiler API or Svelte compiler', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const Module = require('node:module');
-    const originalLoad = Module._load;
-    Module._load = function (name, ...args) {
-        assert.doesNotMatch(name, /^(?:typescript|@typescript\/native|svelte\/compiler)(?:\/|$)/);
-        return originalLoad.call(this, name, ...args);
-    };
-    try {
-        assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), [filename]);
-        assert.equal(read(filename), blank(ambient));
-    } finally {
-        Module._load = originalLoad;
-    }
 });

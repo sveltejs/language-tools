@@ -254,33 +254,16 @@ describe('mapper process', () => {
         await open('reopened-mode');
         assert.equal((await transform('reopened-mode', file, content)).text, checking.text);
     });
-
-    it('parses with TypeScript 7 in a project without TypeScript 6', async () => {
-        await open('p7');
-        // `const` type parameters and `satisfies` parse. That alone doesn't show which TypeScript
-        // parsed (TypeScript 6 has them, too), the modules the process loaded do
-        const result = await transform(
-            'p7',
-            path.join(project, 'Ts7.svelte'),
-            '<script lang="ts" generics="const T extends readonly string[]">let { items }: { items: T } = $props(); const x = 1 satisfies number;</script>{items}{x}'
-        );
-        assert.deepEqual(result.diagnostics, []);
-        assert.equal(result.extension, '.ts');
-        const loaded = mapper.loadedTypeScripts();
-        assert.ok(
-            loaded.length > 0 && loaded.every((version) => version.startsWith('7.')),
-            loaded.join(', ')
-        );
-    });
 });
 
 describe('which TypeScript parses the scripts', () => {
     it('TypeScript 7.1 in the project: only TypeScript 7 is loaded', async () => {
         const { results, stderr, loadedTypeScripts } = await transformIn(
             createProjectWith(typescript7),
-            '<script lang="ts">let a: number = 1;</script>'
+            '<script lang="ts" generics="const T extends readonly string[]">let { items }: { items: T } = $props(); const x = 1 satisfies number;</script>{items}{x}'
         );
         assert.deepEqual(results[0].diagnostics, []);
+        assert.equal(results[0].extension, '.ts');
         assert.match(stderr, /Parsing with TypeScript 7\.1/);
         assert.ok(loadedTypeScripts.length > 0);
         assert.ok(

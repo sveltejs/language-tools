@@ -30,6 +30,7 @@ export type Manifest = {
 
 export const MANIFEST_VERSION = 3;
 const SVELTE_KIT_DIR = '.svelte-kit';
+const NODE_MODULES_DIR = 'node_modules';
 const CACHE_DIR_NAME = '.svelte-check';
 
 function toPosixPath(value: string) {
@@ -45,14 +46,19 @@ export function getCacheDir(workspacePath: string): string {
     if (fs.existsSync(svelteKitDir) && fs.statSync(svelteKitDir).isDirectory()) {
         return path.join(svelteKitDir, CACHE_DIR_NAME);
     }
+    const nodeModulesDir = path.join(workspacePath, NODE_MODULES_DIR);
+    if (fs.existsSync(nodeModulesDir) && fs.statSync(nodeModulesDir).isDirectory()) {
+        return path.join(nodeModulesDir, CACHE_DIR_NAME);
+    }
     return path.join(workspacePath, CACHE_DIR_NAME);
 }
 
-/** Both cache locations are ignored even if .svelte-kit is created during a watch session. */
+/** All cache locations are ignored even if .svelte-kit or node_modules is created during a watch session. */
 export function isInCacheDir(workspacePath: string, filePath: string): boolean {
     return [
         path.join(workspacePath, CACHE_DIR_NAME),
-        path.join(workspacePath, SVELTE_KIT_DIR, CACHE_DIR_NAME)
+        path.join(workspacePath, SVELTE_KIT_DIR, CACHE_DIR_NAME),
+        path.join(workspacePath, NODE_MODULES_DIR, CACHE_DIR_NAME)
     ].some((directory) => filePath === directory || filePath.startsWith(directory + path.sep));
 }
 

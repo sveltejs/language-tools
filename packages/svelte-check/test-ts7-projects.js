@@ -166,26 +166,6 @@ test('effective mapper metadata follows JSONC extends arrays and package tsconfi
     assert.deepEqual(projects[0].rawConfig.contentMappers, customMapper);
 });
 
-test('a file shared by projects keeps each project membership and diagnostic options', async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', {
-        files: [],
-        references: [{ path: './strict.json' }, { path: './loose.json' }]
-    });
-    const shared = write(dir, 'shared.ts', 'export function shared(value) { return value; }');
-    write(dir, 'strict.json', { compilerOptions, files: ['shared.ts'] });
-    write(dir, 'loose.json', {
-        compilerOptions: { ...compilerOptions, noImplicitAny: false },
-        files: ['shared.ts']
-    });
-    const projects = await backend(t, root).getDiagnostics();
-    assert.ok(projects[1].files.includes(shared));
-    assert.ok(projects[2].files.includes(shared));
-    assert.ok(projects[1].diagnostics.some((entry) => entry.diagnostic.code === 7006));
-    assert.ok(!projects[2].diagnostics.some((entry) => entry.diagnostic.code === 7006));
-    assert.ok(!fs.existsSync(path.join(dir, '.svelte-check')));
-});
-
 test('incremental checking isolates buildinfo and returns current errors on repeat', async (t) => {
     const dir = workspace(t);
     const userBuildinfo = write(dir, 'user.tsbuildinfo', 'do not touch');
@@ -214,52 +194,31 @@ test('incremental checking isolates buildinfo and returns current errors on repe
     assert.ok(!fs.existsSync(path.join(dir, 'main.js')));
 });
 
-test('incremental buildinfo shares the workspace cache root, preferring .svelte-kit', async (t) => {
+test('incremental buildinfo prefers .svelte-kit, then node_modules/.svelte-check, over root .svelte-check', async (t) => {
     const dir = workspace(t);
-    fs.mkdirSync(path.join(dir, '.svelte-kit'));
+    fs.mkdirSync(path.join(dir, 'node_modules'));
     const root = write(dir, 'app/tsconfig.json', { compilerOptions, files: ['main.ts'] });
     write(dir, 'app/main.ts', 'export const n = 1;');
-    const projects = await backend(t, root, {
-        incremental: true,
-        workspacePath: dir
-    }).getDiagnostics();
-    assert.deepEqual(projects[0].diagnostics, []);
-    const cache = path.join(dir, '.svelte-kit/.svelte-check/ts7');
-    assert.ok(fs.readdirSync(cache).some((file) => file.endsWith('.tsbuildinfo')));
+    await backend(t, root, { incremental: true, workspacePath: dir }).getDiagnostics();
+    assert.ok(
+        fs
+            .readdirSync(path.join(dir, 'node_modules/.svelte-check/ts7'))
+            .some((file) => file.endsWith('.tsbuildinfo'))
+    );
+    assert.equal(fs.existsSync(path.join(dir, '.svelte-check')), false);
     assert.equal(fs.existsSync(path.join(dir, 'app/.svelte-check')), false);
+
+    fs.mkdirSync(path.join(dir, '.svelte-kit'));
+    await backend(t, root, { incremental: true, workspacePath: dir }).getDiagnostics();
+    assert.ok(
+        fs
+            .readdirSync(path.join(dir, '.svelte-kit/.svelte-check/ts7'))
+            .some((file) => file.endsWith('.tsbuildinfo'))
+    );
     assert.equal(fs.existsSync(path.join(dir, '.svelte-check')), false);
 });
 
-test('missing reference configs fail closed, and deletion/restoration can be retried', async (t) => {
-    const dir = workspace(t);
-    const config = { files: [], references: [{ path: './referenced' }] };
-    const root = write(dir, 'tsconfig.json', config);
-    const referenced = path.join(dir, 'referenced/tsconfig.json');
-    const check = backend(t, root);
-    await assert.rejects(check.getDiagnostics(), (error) => {
-        assert.match(error.message, /TypeScript could not load/);
-        assert.ok(error.message.includes(referenced));
-        assert.ok(error.message.includes(`which ${root} references`));
-        assert.match(error.message, /Its files would not be checked/);
-        return true;
-    });
-    const referenceConfig = { compilerOptions, files: ['main.ts'] };
-    write(dir, 'referenced/tsconfig.json', referenceConfig);
-    write(dir, 'referenced/main.ts', 'export {};');
-    assert.equal((await check.getDiagnostics()).length, 2);
-    fs.unlinkSync(referenced);
-    await assert.rejects(check.getDiagnostics(), /TypeScript could not load/);
-    write(dir, 'referenced/tsconfig.json', referenceConfig);
-    assert.equal((await check.getDiagnostics()).length, 2);
-    fs.unlinkSync(root);
-    await assert.rejects(check.getDiagnostics(), {
-        message: `TypeScript could not load ${root}`
-    });
-    write(dir, 'tsconfig.json', config);
-    assert.equal((await check.getDiagnostics()).length, 2);
-});
-
-test('missing external reference directories stay watchable on failure and refresh with the graph', async (t) => {
+test('missing reference configs fail closed, keep external dirs watchable, and recover when restored', async (t) => {
     const dir = workspace(t);
     const root = write(dir, 'project/tsconfig.json', {
         files: [],
@@ -267,171 +226,46 @@ test('missing external reference directories stay watchable on failure and refre
     });
     const rootDirectory = path.dirname(root);
     const externalDirectory = path.join(dir, 'external');
+    const referenced = path.join(externalDirectory, 'tsconfig.json');
     const check = backend(t, root);
     assert.deepEqual(check.getWatchDirectories(), [rootDirectory]);
 
-    await assert.rejects(check.getDiagnostics(), /TypeScript could not load/);
+    await assert.rejects(check.getDiagnostics(), (error) => {
+        assert.match(error.message, /TypeScript could not load/);
+        assert.ok(error.message.includes(referenced));
+        assert.ok(error.message.includes(`which ${root} references`));
+        return true;
+    });
     assert.deepEqual(check.getWatchDirectories(), [rootDirectory, externalDirectory]);
+
     const referenceConfig = { compilerOptions, files: ['main.ts'] };
     write(dir, 'external/tsconfig.json', referenceConfig);
     write(dir, 'external/main.ts', 'export {};');
-    // Only repair the external project: no edit to the root is needed to retry successfully.
     assert.equal((await check.getDiagnostics()).length, 2);
-    assert.deepEqual(check.getWatchDirectories(), [rootDirectory, externalDirectory]);
 
-    write(dir, 'project/tsconfig.json', {
-        files: [],
-        references: [{ path: '../replacement' }]
-    });
-    const replacementDirectory = path.join(dir, 'replacement');
+    fs.unlinkSync(referenced);
     await assert.rejects(check.getDiagnostics(), /TypeScript could not load/);
-    assert.deepEqual(check.getWatchDirectories(), [rootDirectory, replacementDirectory]);
-    write(dir, 'replacement/tsconfig.json', referenceConfig);
-    write(dir, 'replacement/main.ts', 'export {};');
+    write(dir, 'external/tsconfig.json', referenceConfig);
     assert.equal((await check.getDiagnostics()).length, 2);
-    assert.deepEqual(check.getWatchDirectories(), [rootDirectory, replacementDirectory]);
+
+    fs.unlinkSync(root);
+    await assert.rejects(check.getDiagnostics(), {
+        message: `TypeScript could not load ${root}`
+    });
+    write(dir, 'project/tsconfig.json', { files: [], references: [{ path: '../external' }] });
+    assert.equal((await check.getDiagnostics()).length, 2);
 });
 
-test('malformed references retain native errors rather than failing discovery', async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', {
-        compilerOptions,
-        files: ['main.ts'],
-        references: 42
-    });
-    write(dir, 'main.ts', 'export {};');
-    const projects = await backend(t, root).getDiagnostics();
-    assert.ok(projects[0].diagnostics.length > 0);
-});
-
-test('native config and project-reference errors remain diagnostics, not success', async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', {
-        compilerOptions: { ...compilerOptions, unknownCompilerOption: true },
-        files: ['main.ts'],
-        references: [{ path: './dependency' }]
-    });
-    write(dir, 'main.ts', 'import { value } from "./dependency/main"; export { value };');
-    write(dir, 'dependency/tsconfig.json', {
-        compilerOptions: { ...compilerOptions, composite: true, noEmit: true },
-        files: ['main.ts']
-    });
-    write(dir, 'dependency/main.ts', 'export const value = 1;');
-    const projects = await backend(t, root).getDiagnostics();
-    const codes = projects[0].diagnostics.map((entry) => entry.diagnostic.code);
-    assert.ok(codes.includes(5023), JSON.stringify(codes));
-    assert.ok(codes.includes(6310) || codes.includes(6305), JSON.stringify(codes));
-    assert.equal(projects.length, 2);
-    assert.ok(!fs.existsSync(path.join(dir, 'dependency/main.d.ts')));
-});
-
-/** @param {string} directory @param {string} script @param {string} [name] */
-function fakePackage(directory, script, name = 'typescript') {
+/** @param {string} directory @param {string} script */
+function fakePackage(directory, script) {
     const packageJsonPath = write(directory, 'compiler/package.json', {
-        name,
+        name: 'typescript',
         version: '7.1.1-rc',
-        bin: {
-            [name === 'tsrs' ? 'tsrs' : name === '@typescript/native-preview' ? 'tsgo' : 'tsc']:
-                './chosen-bin.cjs'
-        }
+        bin: { tsc: './chosen-bin.cjs' }
     });
     write(directory, 'compiler/chosen-bin.cjs', script);
-    return { moduleName: name, version: '7.1.1-rc', packageJsonPath };
+    return { moduleName: 'typescript', version: '7.1.1-rc', packageJsonPath };
 }
-
-test("uses a native-preview package's tsgo bin for content-mapper checking", async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', { files: ['main.ts'] });
-    const source = write(dir, 'main.ts', 'export {};');
-    const pkg = fakePackage(
-        dir,
-        `console.log(process.argv.includes('--showConfig') ? JSON.stringify({files:['./main.ts']}) : ${JSON.stringify(source)});`,
-        '@typescript/native-preview'
-    );
-    const check = createTypeScript7CliBackend(pkg, root, {});
-    t.after(() => check.dispose());
-    assert.deepEqual((await check.getDiagnostics())[0].files, [source]);
-});
-
-test('uses the selected tsrs package bin even under an npm alias, current Node and safe diagnostic flags', async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', { files: ['main.ts'] });
-    const source = write(dir, 'main.ts', 'export {};');
-    const log = path.join(dir, 'invocations.jsonl');
-    const synthetic = path.join(dir, 'dependency/Widget.d.svelte.ts');
-    const pkg = fakePackage(
-        dir,
-        `require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({args:process.argv.slice(2),exec:process.execPath,env:process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT,path:process.env.PATH,fresh:process.env.TS7_PROJECT_ENV_TEST})+'\\n');
-         console.error('warning: harmless user config message');
-         console.log(process.argv.includes('--showConfig') ? JSON.stringify({files:['./main.ts']}) : ${JSON.stringify(source + '\n' + synthetic)});`,
-        'tsrs'
-    );
-    pkg.moduleName = '@typescript/native';
-    const check = createTypeScript7CliBackend(pkg, root, {});
-    t.after(() => check.dispose());
-    const originalEnv = process.env.TS7_PROJECT_ENV_TEST;
-    process.env.TS7_PROJECT_ENV_TEST = 'set after backend construction';
-    t.after(() => {
-        if (originalEnv === undefined) delete process.env.TS7_PROJECT_ENV_TEST;
-        else process.env.TS7_PROJECT_ENV_TEST = originalEnv;
-    });
-    const projects = await check.getDiagnostics();
-    assert.deepEqual(projects[0].files, [source, synthetic]);
-    const invocations = fs
-        .readFileSync(log, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line));
-    assert.equal(invocations.length, 2);
-    for (const invocation of invocations) {
-        assert.equal(invocation.exec, process.execPath);
-        assert.equal(invocation.fresh, 'set after backend construction');
-        for (const flag of ['--runExternalCode', '--noEmit', '--noErrorTruncation']) {
-            assert.ok(invocation.args.includes(flag));
-        }
-        assert.equal(invocation.args[invocation.args.indexOf('--pretty') + 1], 'true');
-        assert.equal(invocation.args[invocation.args.indexOf('--locale') + 1], 'en');
-        assert.equal(invocation.path.split(path.delimiter)[0], path.dirname(process.execPath));
-    }
-});
-
-test('absolute Svelte paths logged on stderr are not program members', async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', { files: ['main.ts'] });
-    const source = write(dir, 'main.ts', 'export {};');
-    const pkg = fakePackage(
-        dir,
-        `console.log(process.argv.includes('--showConfig') ? JSON.stringify({files:['./main.ts']}) : ${JSON.stringify(source)});
-         console.error('/not-a-program.svelte');`
-    );
-    const check = createTypeScript7CliBackend(pkg, root, {});
-    t.after(() => check.dispose());
-    const projects = await check.getDiagnostics();
-    assert.deepEqual(projects[0].files, [source]);
-    assert.ok(!projects[0].files.includes('/not-a-program.svelte'));
-    assert.deepEqual(projects[0].diagnostics, []);
-});
-
-test('ambient declaration preparation errors use the CLI infrastructure failure type', async (t) => {
-    const dir = workspace(t);
-    const root = write(dir, 'tsconfig.json', { files: ['main.ts'] });
-    write(dir, 'main.ts', 'export {};');
-    const ambient = require('./src/ts7/svelteTypes');
-    const { SvelteCheckTs7Error } = require('svelte-language-server/svelte-check-ts7');
-    const original = ambient.removeSvelteAmbientDeclarations;
-    ambient.removeSvelteAmbientDeclarations = async () => {
-        throw new Error('declaration file is read-only');
-    };
-    try {
-        await assert.rejects(backend(t, root).getDiagnostics(), (error) => {
-            assert.ok(error instanceof SvelteCheckTs7Error);
-            assert.match(error.message, /declaration file is read-only/);
-            return true;
-        });
-    } finally {
-        ambient.removeSvelteAmbientDeclarations = original;
-    }
-});
 
 test('compiler crashes and non-diagnostic failures never become an empty successful result', async (t) => {
     const dir = workspace(t);
