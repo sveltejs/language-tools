@@ -7,10 +7,17 @@
 export { SvelteCheckTs7 } from './SvelteCheckTs7';
 export type {
     SvelteCheckTs7Options,
+    SvelteCheckTs7DiagnosticCache,
+    SvelteCheckTs7DiagnosticCacheContext,
     SvelteCheckFileDiagnostics,
     FileChange
 } from './SvelteCheckTs7';
 export type { TypeScript7Modules } from './project';
+export type {
+    SvelteCheckTs7CliBackend,
+    SvelteCheckTs7CliDiagnostic,
+    SvelteCheckTs7CliProject
+} from './cli';
 export { SvelteCheckTs7Error, CONTENT_MAPPER_PACKAGE } from './infrastructure';
 // for svelte-check's output, which both paths share
 export { offsetAt } from '../lib/documents/utils';

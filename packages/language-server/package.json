@@ -40,19 +40,19 @@
         "node": ">= 18.0.0"
     },
     "devDependencies": {
+        "@sveltejs/ts-content-mapper": "workspace:^",
         "@types/estree": "^0.0.42",
         "@types/globrex": "^0.1.4",
         "@types/mocha": "^10.0.10",
         "@types/node": "^18.0.0",
         "@types/sinon": "^7.5.2",
-        "@typescript/native": "npm:typescript@7.1.0-dev.20261125.1",
+        "@typescript/native": "npm:typescript@7.1.1-rc",
         "cross-env": "^7.0.2",
         "mocha": "^11.7.6",
         "sinon": "^11.0.0",
         "svelte": "^5.57.0",
         "ts-node": "^10.0.0",
-        "typescript": "^6.0.3",
-        "@sveltejs/ts-content-mapper": "workspace:^"
+        "typescript": "^6.0.3"
     },
     "dependencies": {
         "@jridgewell/trace-mapping": "^0.3.25",
@@ -76,7 +76,7 @@
         "vscode-uri": "~3.1.0"
     },
     "peerDependencies": {
-        "typescript": "^5.9.2 || ^6.0.2",
-        "svelte": "^4.2.0 || ^5.0.0"
+        "svelte": "^4.2.0 || ^5.0.0",
+        "typescript": "^5.9.2 || ^6.0.2"
     }
 }

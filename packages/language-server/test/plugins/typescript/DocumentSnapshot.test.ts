@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import ts from 'typescript';
 import {
     computeChangeRange,
+    DocumentSnapshot,
     JSOrTSDocumentSnapshot,
     SvelteDocumentSnapshot
 } from '../../../src/plugins/typescript/DocumentSnapshot';
@@ -27,6 +28,33 @@ function assertValidChangeRange(oldText: string, newText: string, label?: string
     );
     return range;
 }
+
+describe('Svelte declaration snapshots', () => {
+    const file = '/project/node_modules/svelte/types/index.d.ts';
+    const snapshotText = (text: string) => {
+        const snapshot = DocumentSnapshot.fromNonSvelteFilePath(file, {
+            ...ts.sys,
+            readFile: () => text
+        });
+        return snapshot.getText(0, snapshot.getLength());
+    };
+
+    it('keeps declarations intact when native svelte-check already removed the wildcard', () => {
+        const text = "declare module 'svelte' {\n    export const value: number;\n}\n";
+        assert.strictEqual(snapshotText(text), text);
+    });
+
+    it('still masks an unpatched wildcard without removing adjacent declarations', () => {
+        const prefix = "declare module 'svelte' {\n    export const value: number;\n}\n";
+        const wildcard =
+            "declare module '*.svelte' {\n    const component: any;\n    export default component;\n}";
+        const suffix = '\ndeclare function $state<T>(initial: T): T;\n';
+        assert.strictEqual(
+            snapshotText(prefix + wildcard + suffix),
+            prefix + ' '.repeat(wildcard.length) + suffix
+        );
+    });
+});
 
 describe('computeChangeRange', () => {
     it('returns empty change range for identical texts', () => {

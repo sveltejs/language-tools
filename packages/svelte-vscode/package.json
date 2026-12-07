@@ -777,17 +777,17 @@
         "@types/vscode": "^1.67",
         "js-yaml": "^3.14.0",
         "semver": "^7.7.2",
+        "textmate-grammar-test": "^0.6.0",
         "tslib": "^2.4.0",
-        "vitest": "^3.2.4",
-        "textmate-grammar-test": "^0.6.0"
+        "vitest": "^3.2.4"
     },
     "dependencies": {
-        "@typescript/native": "npm:typescript@7.1.0-dev.20261125.1",
+        "@typescript/native": "npm:typescript@7.1.1-rc",
         "svelte": "^5.57.0",
         "svelte-language-server": "workspace:*",
+        "typescript": "^6.0.3",
         "typescript-svelte-plugin": "workspace:*",
         "vscode-languageclient": "^9.0.1",
-        "vscode-languageserver-protocol": "3.17.5",
-        "typescript": "^6.0.3"
+        "vscode-languageserver-protocol": "3.17.5"
     }
 }

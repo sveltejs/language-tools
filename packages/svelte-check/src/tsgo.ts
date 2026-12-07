@@ -4,6 +4,8 @@ import type * as syncApi from '@typescript/native/sync';
 import type * as syncAst from '@typescript/native/ast';
 import type * as syncFs from '@typescript/native/fs';
 import { pathToFileURL } from 'url';
+import { dirname } from 'path';
+import { getTsgoTypeScript } from './typescriptVersions';
 
 interface PkgInfo {
     pkgJsonName: string;
@@ -27,10 +29,8 @@ export const TS7_BINS: Record<string, string> = {
 };
 
 export function tryParseTs7Version(tsconfigPath: string): PkgInfo | null {
-    const pkg =
-        tryParsePkg(tsconfigPath, '@typescript/native') ??
-        tryParsePkg(tsconfigPath, '@typescript/native-preview') ??
-        tryParsePkg(tsconfigPath, 'tsrs');
+    const selected = getTsgoTypeScript(dirname(tsconfigPath));
+    const pkg = selected ? tryParsePkg(tsconfigPath, selected.moduleName) : null;
 
     if (pkg && pkg.pkgJsonName in TS7_BINS && pkg.major >= 7) {
         return pkg;
@@ -42,9 +42,9 @@ export function tryParseTs7Version(tsconfigPath: string): PkgInfo | null {
 export function formatTsGoNotFoundError(flagName: string) {
     return (
         `svelte-check ${flagName} requires TypeScript 7 installed as \`@typescript/native\` (or \`@typescript/native-preview\`, or \`tsrs\`) ` +
-        'next to TypeScript 6 as `typescript`. You can set up both versions with an npm alias:\n' +
+        'for the native checker. You can install it alongside TypeScript 6 with an npm alias:\n' +
         'npm install --save-dev typescript@~6 @typescript/native@npm:typescript@7\n' +
-        'For TypeScript 7.1, svelte-check --experimental-ts7 is recommended instead (see the README).\n'
+        'TypeScript 7.1+ uses content mappers; TypeScript 7.0 still requires TypeScript 5 or 6 as `typescript`.\n'
     );
 }
 

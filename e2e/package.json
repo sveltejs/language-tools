@@ -15,7 +15,7 @@
     "devDependencies": {
         "@vscode/test-electron": "^3.1.0",
         "svelte": "^5.57.3",
-        "typescript-next": "npm:typescript@7.1.0-dev.20261125.1",
+        "typescript-next": "npm:typescript@7.1.1-rc",
         "vscode-jsonrpc": "^8.2.0"
     }
 }

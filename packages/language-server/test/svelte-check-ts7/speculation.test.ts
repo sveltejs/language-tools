@@ -26,6 +26,7 @@ function setup(onCheck?: (file: string) => void | Promise<void>, sources = ['sve
     };
     // Exercise the real scheduling loop without starting TS7, loading configs, or compiling files.
     const checker = Object.create(SvelteCheckTs7.prototype);
+    checker.options = {};
     checker.sources = new Set(sources);
     checker.getDocument = (_group: unknown, file: string) => {
         opened.push(file);
