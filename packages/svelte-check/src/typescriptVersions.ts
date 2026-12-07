@@ -65,23 +65,26 @@ export function findPackage(
 }
 
 export interface ImpliedTypeScript7 {
-    /** `typescript` or `tsrs` */
+    /** `typescript`, the native alias, native-preview, or `tsrs` */
     moduleName: string;
     version: string;
 }
 
 /**
- * The TypeScript 7.1+ that makes svelte-check use its TypeScript 7 support (`--experimental-ts7`)
- * without being asked, as its default mode can't run:
- * - `typescript` if it's TypeScript 7.1 or newer
- * - `tsrs` 7.1 or newer from the project (`projectDirectory`) if there's no TypeScript 5 or 6 as
- *   `typescript`. Next to TypeScript 5 or 6 the default mode keeps running, like with TypeScript 7
- *   as `@typescript/native`, and `--experimental-ts7` switches.
+ * The project's primary TypeScript selects the content-mapper backend automatically from 7.1.
+ * With TypeScript 5/6 as `typescript`, a native alias remains opt-in through --tsgo. tsrs can
+ * select the backend automatically when no TypeScript 5/6 is installed alongside it.
  */
 export function getImpliedTypeScript7(projectDirectory: string): ImpliedTypeScript7 | undefined {
-    const typescript = findTypeScript();
+    const typescript = findPackage('typescript', projectDirectory) ?? findTypeScript();
     if (typescript && isSupportedTypeScript7(parseVersion(typescript.version))) {
         return { moduleName: 'typescript', version: typescript.version };
+    }
+    // The legacy chunk resolves its compiler from svelte-check. If that is TS7, loading it
+    // would fail even when another TypeScript is visible from the project.
+    const ownTypeScript = findTypeScript();
+    if (ownTypeScript && isSupportedTypeScript7(parseVersion(ownTypeScript.version))) {
+        return { moduleName: 'typescript', version: ownTypeScript.version };
     }
     if (typescript && parseVersion(typescript.version).major < 7) {
         return undefined;
@@ -92,10 +95,29 @@ export function getImpliedTypeScript7(projectDirectory: string): ImpliedTypeScri
         : undefined;
 }
 
+/** The actual native installation selected by --tsgo, including legacy TypeScript 7.0. */
+export function getTsgoTypeScript(
+    projectDirectory: string
+): (ImpliedTypeScript7 & { packageJsonPath: string }) | undefined {
+    // Prefer all project-local choices over svelte-check's own fallback installation. This
+    // also keeps an explicitly installed project tsrs from being shadowed by our dev alias.
+    for (const directory of new Set([projectDirectory, __dirname])) {
+        for (const moduleName of [TS7_ALIAS, '@typescript/native-preview', TSRS]) {
+            const found = findPackage(moduleName, directory);
+            if (!found || parseVersion(found.version).major < 7) continue;
+            const { name } = JSON.parse(fs.readFileSync(found.packageJsonPath, 'utf8'));
+            if (['typescript', '@typescript/native-preview', TSRS].includes(name)) {
+                return { moduleName, ...found };
+            }
+        }
+    }
+    return undefined;
+}
+
 /**
- * Why the TypeScript 6 path (the default, and `--incremental`/`--tsgo`/`--tsgo-experimental-api`)
- * can't run, if it can't: it needs the JS compiler API of TypeScript 5 or 6. TypeScript 7.1 or
- * newer (or tsrs 7.1 or newer without TypeScript 5 or 6) doesn't get here (see
+ * Why the legacy TypeScript 5/6 path cannot run: it needs that compiler's JS API. TS7.0
+ * --tsgo and --tsgo-experimental-api still use it, whereas the content-mapper backend does not.
+ * TypeScript 7.1 or newer (or tsrs without TypeScript 5/6) doesn't get here (see
  * `getImpliedTypeScript7`), but TypeScript 7.0 does.
  */
 export function getTypeScript6Problem(): string | undefined {

@@ -32,11 +32,10 @@ interface FoundPackage extends TypeScript7Package {
  * silently not be checked.
  */
 export function resolveTypeScript7(tsconfigPath: string): TypeScript7Package {
-    const found = [
-        findPackage('typescript', tsconfigPath),
-        findPackage(TS7_ALIAS, tsconfigPath),
-        findPackage(TSRS, tsconfigPath)
-    ];
+    const moduleNames = ['typescript', TS7_ALIAS, '@typescript/native-preview', TSRS];
+    const found = [...new Set([path.dirname(tsconfigPath), __dirname])].flatMap((directory) =>
+        moduleNames.map((moduleName) => findPackage(moduleName, directory))
+    );
     const supported = found.find((pkg) => pkg && isSupportedTypeScript7(pkg.parsed));
     if (supported) {
         const { parsed, ...pkg } = supported;
@@ -44,7 +43,7 @@ export function resolveTypeScript7(tsconfigPath: string): TypeScript7Package {
     }
 
     const typescript7 = found.find((pkg) => pkg && pkg.parsed.major >= 7);
-    const requirement = 'svelte-check --experimental-ts7 requires TypeScript 7.1 or higher';
+    const requirement = "svelte-check's content-mapper backend requires TypeScript 7.1 or higher";
     throw new SvelteCheckTs7Error(
         (typescript7
             ? `${requirement}, found ${typescript7.version} (${typescript7.packageJsonPath}). ` +
@@ -77,8 +76,8 @@ export async function loadTypeScript7(
     return { api, ast };
 }
 
-function findPackage(moduleName: string, tsconfigPath: string): FoundPackage | undefined {
-    const found = findPackageVersion(moduleName, path.dirname(tsconfigPath));
+function findPackage(moduleName: string, directory: string): FoundPackage | undefined {
+    const found = findPackageVersion(moduleName, directory);
     return found && { moduleName, ...found, parsed: parseVersion(found.version) };
 }
 

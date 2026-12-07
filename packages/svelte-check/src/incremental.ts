@@ -15,25 +15,8 @@ import { loadConfig } from '@sveltejs/load-config';
 import { findFiles } from './utils';
 import { formatTsGoNotFoundError, tryParseTs7Version, TS7_BINS } from './tsgo';
 
-type ManifestEntry = {
-    sourcePath: string;
-    outPath: string;
-    mtimeMs: number;
-    size: number;
-    // Svelte file specific fields
-    dtsPath?: string;
-    isTsFile?: boolean;
-    compilerWarnings?: Diagnostic[];
-    cssDiagnostics?: Diagnostic[];
-    // Kit file specific fields
-    isKitFile?: boolean;
-    addedCode?: InternalHelpers.AddedCode[];
-};
-
-type Manifest = {
-    version: number;
-    entries: Record<string, ManifestEntry>;
-};
+import { getCacheDir, loadManifest, writeManifest, MANIFEST_VERSION } from './incrementalManifest';
+import type { Manifest, ManifestEntry } from './incrementalManifest';
 
 export type EmitResult = {
     cacheDir: string;
@@ -56,34 +39,8 @@ export type ParsedDiagnostic = {
     message: string;
 };
 
-const MANIFEST_VERSION = 3;
-const SVELTE_KIT_DIR = '.svelte-kit';
-const CACHE_DIR_NAME = '.svelte-check';
 const EMIT_SUBDIR = 'svelte';
-
-/**
- * Determines the cache directory location for svelte-check output.
- * Uses `.svelte-kit/.svelte-check` if a SvelteKit project is detected,
- * otherwise falls back to `.svelte-check` in the workspace root.
- */
-function getCacheDir(workspacePath: string): string {
-    const svelteKitDir = path.join(workspacePath, SVELTE_KIT_DIR);
-    if (fs.existsSync(svelteKitDir) && fs.statSync(svelteKitDir).isDirectory()) {
-        return path.join(svelteKitDir, CACHE_DIR_NAME);
-    }
-    return path.join(workspacePath, CACHE_DIR_NAME);
-}
-
-/**
- * Checks whether a path is one of the possible cache directories or inside of them.
- * Both locations are checked because `.svelte-kit` can be created while watching.
- */
-export function isInCacheDir(workspacePath: string, filePath: string): boolean {
-    return [
-        path.join(workspacePath, CACHE_DIR_NAME),
-        path.join(workspacePath, SVELTE_KIT_DIR, CACHE_DIR_NAME)
-    ].some((cacheDir) => filePath === cacheDir || filePath.startsWith(cacheDir + path.sep));
-}
+export { isInCacheDir } from './incrementalManifest';
 
 function toPosixPath(value: string) {
     return value.replace(/\\/g, '/');
@@ -1179,73 +1136,6 @@ function safeUnlink(filePath: string) {
 }
 
 /**
- * Loads the incremental build manifest from disk.
- * The manifest tracks which files have been processed and their metadata
- * to enable incremental rebuilds. Returns an empty manifest if the file
- * doesn't exist, is corrupt, or has an incompatible version.
- * Converts relative paths stored in the manifest to absolute paths for processing.
- *
- * @param manifestPath - Path to the manifest.json file
- * @param workspacePath - Workspace root for resolving relative paths
- * @returns The loaded manifest with absolute paths, or a fresh empty manifest
- */
-function loadManifest(manifestPath: string, workspacePath: string): Manifest {
-    if (!fs.existsSync(manifestPath)) {
-        return { version: MANIFEST_VERSION, entries: {} };
-    }
-    try {
-        const data = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as Manifest;
-        if (data.version !== MANIFEST_VERSION) {
-            return { version: MANIFEST_VERSION, entries: {} };
-        }
-        // Resolve relative paths to absolute
-        const resolvedEntries: Record<string, ManifestEntry> = {};
-        for (const [relKey, entry] of Object.entries(data.entries)) {
-            const absKey = toPosixPath(path.resolve(workspacePath, relKey));
-            resolvedEntries[absKey] = {
-                ...entry,
-                sourcePath: toPosixPath(path.resolve(workspacePath, entry.sourcePath)),
-                outPath: toPosixPath(path.resolve(workspacePath, entry.outPath)),
-                dtsPath: entry.dtsPath
-                    ? toPosixPath(path.resolve(workspacePath, entry.dtsPath))
-                    : undefined
-            };
-        }
-        return { version: data.version, entries: resolvedEntries };
-    } catch {
-        return { version: MANIFEST_VERSION, entries: {} };
-    }
-}
-
-/**
- * Persists the incremental build manifest to disk.
- * Converts all absolute paths to relative paths before writing to ensure
- * the manifest remains portable across different machines/environments.
- *
- * @param manifestPath - Path where the manifest.json should be written
- * @param manifest - The manifest data with absolute paths
- * @param workspacePath - Workspace root for computing relative paths
- */
-function writeManifest(manifestPath: string, manifest: Manifest, workspacePath: string) {
-    // Convert absolute paths to relative for storage
-    const relativeEntries: Record<string, ManifestEntry> = {};
-    for (const [absKey, entry] of Object.entries(manifest.entries)) {
-        const relKey = toRelativePosix(workspacePath, absKey);
-        relativeEntries[relKey] = {
-            ...entry,
-            sourcePath: toRelativePosix(workspacePath, entry.sourcePath),
-            outPath: toRelativePosix(workspacePath, entry.outPath),
-            dtsPath: entry.dtsPath ? toRelativePosix(workspacePath, entry.dtsPath) : undefined
-        };
-    }
-    const data: Manifest = {
-        version: MANIFEST_VERSION,
-        entries: relativeEntries
-    };
-    fs.writeFileSync(manifestPath, JSON.stringify(data, null, 2), 'utf-8');
-}
-
-/**
  * Updates the manifest with Svelte compiler warnings and CSS diagnostics.
  * These diagnostics are cached per-file to avoid recomputing them on incremental runs
  * when the source files haven't changed.
@@ -1282,6 +1172,11 @@ export function updateDiagnosticsCache(
             }
         }
     }
+    // The shared diagnostics cache can have written after this transform manifest was loaded.
+    manifest.diagnosticContexts = loadManifest(
+        emitResult.manifestPath,
+        emitResult.workspacePath
+    ).diagnosticContexts;
     writeManifest(emitResult.manifestPath, manifest, emitResult.workspacePath);
 }
 

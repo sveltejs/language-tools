@@ -15,6 +15,36 @@ const CLI = path.join(__dirname, 'dist', 'src', 'index.js');
 
 let passed = 0;
 let failed = 0;
+let legacyNativeDirectory;
+
+// These two --tsgo fixtures exercise the TS7.0 generated-source path, not whichever native
+// version is installed for the content-mapper tests. Delegate compilation to the installed bin.
+function legacyNativeHook() {
+    if (legacyNativeDirectory) return path.join(legacyNativeDirectory, 'hook.cjs');
+    legacyNativeDirectory = mkdtempSync(path.join(os.tmpdir(), 'svelte-check-legacy-native-'));
+    const actual = require.resolve('@typescript/native/package.json');
+    const compiler = path.resolve(path.dirname(actual), require(actual).bin.tsc);
+    mkdirSync(path.join(legacyNativeDirectory, 'bin'));
+    writeFileSync(
+        path.join(legacyNativeDirectory, 'bin', 'tsc'),
+        `#!/usr/bin/env node\nimport(${JSON.stringify(require('url').pathToFileURL(compiler).href)}).catch(error => { console.error(error); process.exitCode = 1; });\n`
+    );
+    const packageJson = path.join(legacyNativeDirectory, 'package.json');
+    writeFileSync(
+        packageJson,
+        JSON.stringify({ name: 'typescript', version: '7.0.2', bin: { tsc: './bin/tsc' } })
+    );
+    const hook = path.join(legacyNativeDirectory, 'hook.cjs');
+    writeFileSync(
+        hook,
+        `const Module = require('module');\nconst resolve = Module._resolveFilename;\nModule._resolveFilename = function(request, ...args) {\n    if (request === '@typescript/native/package.json') return ${JSON.stringify(packageJson)};\n    return resolve.call(this, request, ...args);\n};\n`
+    );
+    return hook;
+}
+
+process.on('exit', () => {
+    if (legacyNativeDirectory) rmSync(legacyNativeDirectory, { recursive: true, force: true });
+});
 
 /**
  * @typedef {object} ExpectedError
@@ -51,6 +81,7 @@ function test(name, opts) {
         args.push('--tsgo-experimental-api');
     }
     if (opts.tsgo) {
+        args.unshift('--require', legacyNativeHook());
         args.push('--tsgo');
     }
 
@@ -160,6 +191,7 @@ function testCrashedCompiler(
 
     let exitCode = 0;
     let stderr = '';
+    let stdout = '';
     try {
         execFileSync(
             'node',
@@ -186,6 +218,7 @@ function testCrashedCompiler(
         const { status, stderr: errStderr, signal } = /** @type {any} */ (err);
         exitCode = status ?? 0;
         stderr = errStderr || '';
+        stdout = /** @type {any} */ (err).stdout || '';
         // Without this a signal-killed svelte-check reports "got exit 0", which sends the
         // next person looking in the wrong place.
         if (signal) {
@@ -197,7 +230,9 @@ function testCrashedCompiler(
     // code on Windows, so accept either way of reporting the failed compiler process.
     if (
         exitCode !== 0 &&
-        /The TypeScript compiler process (was killed by signal|exited with code)/.test(stderr)
+        /The TypeScript compiler process (was killed by signal|exited with code)|TypeScript CLI (failed|terminated)/.test(
+            `${stderr}\n${stdout}`
+        )
     ) {
         passed++;
         console.log(`  PASS: ${name}`);

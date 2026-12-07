@@ -9,6 +9,8 @@ import {
 } from 'vscode-languageserver';
 import { TsgoResponseTransformer } from '../../../../../src/plugins/typescript-go/middleware';
 import { findUnresolvedSvelteImports } from '../../../../../src/plugins/typescript-go/middleware/unresolvedSvelteImports';
+import { toFileDiagnostic } from '../../../../../src/svelte-check-ts7/convert';
+import { withUnresolvedSvelteImports } from '../../../../../src/svelte-check-ts7/postprocess';
 import { TemplateASTParseLoader } from '../../../../../src/plugins/svelte/TemplateASTLoader';
 import {
     TsApiService,
@@ -159,15 +161,23 @@ import {
             assert.deepStrictEqual(await getDiagnostics(path.join(withAmbient, 'App.svelte')), []);
         });
 
-        it('finds them in TypeScript files, too (for svelte-check)', async () => {
+        it('reports them in TypeScript files with native diagnostics or ambient supplementation', async () => {
             const file = path.join(project, 'main.ts');
             open(file);
-            const diagnostics = await findUnresolvedSvelteImports(
-                api,
-                pathToUrl(file),
-                fs.readFileSync(file, 'utf-8')
+            const uri = pathToUrl(file);
+            // Native svelte-check can already have removed Svelte's wildcard on disk. Exercise
+            // the real API fallback pipeline: native errors plus supplementation when needed.
+            const native = await api.withProject(uri, async (project) =>
+                (await project.program.getSemanticDiagnostics({ uri })).map(toFileDiagnostic)
             );
-            assert.deepStrictEqual(summarize(diagnostics ?? []), ['1:20-1:38 2307']);
+            const diagnostics = await withUnresolvedSvelteImports(
+                native ?? [],
+                api,
+                uri,
+                fs.readFileSync(file, 'utf-8'),
+                undefined
+            );
+            assert.deepStrictEqual(summarize(diagnostics), ['1:20-1:38 2307']);
         });
     }
 );

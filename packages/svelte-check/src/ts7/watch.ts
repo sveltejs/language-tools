@@ -4,6 +4,7 @@ import type { FileChange, SvelteCheckTs7 } from 'svelte-language-server/svelte-c
 import { SvelteCheckCliOptions } from '../options';
 import { writeDiagnostics } from '../output';
 import { Writer } from '../writers';
+import { isInCacheDir } from '../incrementalManifest';
 
 /**
  * The files whose changes can affect the results. Like the TypeScript 6 path, plus `.json`: TS7
@@ -16,9 +17,9 @@ const VITE_CONFIG_REGEX = /vite\.config\.(js|ts)\.timestamp-/;
 const DEBOUNCE_MS = 1000;
 
 /**
- * `--watch` for the TypeScript 7 path: checks once, then again after files changed. The changes
- * are passed on to TS7, which derives the next program from the previous one (see
- * `SvelteCheckTs7.fileChanged`). Never resolves.
+ * `--watch` for the native TypeScript 7 path: checks once, then again after source/config changes.
+ * The compiler and Svelte/CSS caches are reused, but writes to those caches must not trigger
+ * new checks. File notifications also invalidate the checker's in-memory documents. Never resolves.
  */
 export async function watch(
     opts: SvelteCheckCliOptions,
@@ -32,6 +33,7 @@ export async function watch(
 
     const watcher = watchFiles([], {
         ignored: (filePath, stats) =>
+            isInCacheDir(opts.workspaceUri.fsPath, filePath) ||
             filePath.includes('node_modules') ||
             filePath.includes('.git') ||
             !!stats?.isSocket() ||

@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Parity report: today's svelte-check (TypeScript 6) vs. its TypeScript 7 path
- * (`--experimental-ts7`) on any number of projects ("corpora").
+ * (`--tsgo`, with TypeScript 7.1+) on any number of projects ("corpora").
  *
  * Compares the errors and warnings of both runs by (file, line, column, code, severity), lists
  * messages that differ separately, and buckets every difference:
@@ -333,7 +333,7 @@ function main() {
             : (corpus.ts7Tsconfig ?? corpus.tsconfig);
         try {
             const ts6 = runSvelteCheck(corpus.tsconfig, [], options.sources);
-            const ts7 = runSvelteCheck(ts7Tsconfig, ['--experimental-ts7'], options.sources);
+            const ts7 = runSvelteCheck(ts7Tsconfig, ['--tsgo'], options.sources);
 
             const relative = (/** @type {string} */ file) =>
                 path.relative(path.dirname(corpus.tsconfig), file).replace(/\\/g, '/');
