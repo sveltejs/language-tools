@@ -36,7 +36,10 @@ export function createDiagnosticsCache(
     workspacePath: string,
     backend: 'ts7' | 'legacy' = 'ts7'
 ): SvelteCheckTs7DiagnosticCache {
-    const manifestPath = path.join(getCacheDir(workspacePath), 'manifest.json');
+    const manifestPath = path.join(
+        getCacheDir(workspacePath, { useNodeModules: backend === 'ts7' }),
+        'manifest.json'
+    );
     const manifest = loadManifest(manifestPath, workspacePath);
     const contexts = (manifest.diagnosticContexts ??= {});
     const dirty = new Set<string>();

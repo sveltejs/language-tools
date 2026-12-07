@@ -395,7 +395,7 @@ testCrashedCompiler(
 // tsrs, a Rust port of TypeScript 7, is accepted under its own name and runs its `tsrs` bin
 testCrashedCompiler('tsrs runs as TypeScript 7 through its tsrs bin', 'process.exit(1);\n', {
     name: 'tsrs',
-    version: '7.1.0-beta.tsrs5',
+    version: '7.0.0-tsrs5',
     bin: { tsrs: './fake-tsgo.js' }
 });
 

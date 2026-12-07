@@ -160,101 +160,20 @@ function collectExportTypes(value: unknown, paths: Set<string>, isTypes = false)
     }
 }
 
-interface Token {
-    start: number;
-    end: number;
-    text: string;
-}
-
 function blankAmbientDeclarations(text: string): string {
-    let cursor = 0;
-    let depth = 0;
-    let previousEnd = 0;
-    let result = '';
-    let token: Token | undefined;
-    while ((token = nextToken(text, cursor))) {
-        cursor = token.end;
-        if (token.text === '{') depth++;
-        if (token.text === '}') depth--;
-        if (depth !== 0 || token.text !== 'declare') continue;
-        const module = nextToken(text, cursor);
-        if (module?.text !== 'module') continue;
-        const name = nextToken(text, module.end);
-        if (name?.text !== "'*.svelte'" && name?.text !== '"*.svelte"') continue;
-        const opening = nextToken(text, name.end);
-        if (opening?.text !== '{') {
-            throw new Error("Expected a block after declare module '*.svelte'");
-        }
-        const declarationStart = token.start;
-        let braces = 1;
-        cursor = opening.end;
-        while ((token = nextToken(text, cursor))) {
-            cursor = token.end;
-            if (token.text === '{') braces++;
-            if (token.text === '}') braces--;
-            if (braces === 0) break;
-        }
-        if (!token || braces !== 0) {
-            throw new Error("Unterminated declare module '*.svelte' block");
-        }
-        // Include the declaration header, not just the body. Preserve UTF-16 offsets and every
-        // kind of line separator, including CRLF, for diagnostics in the remaining declarations.
-        result += text.slice(previousEnd, declarationStart);
-        result += text.slice(declarationStart, cursor).replace(/[^\r\n\u2028\u2029]/g, ' ');
-        previousEnd = cursor;
-    }
-    return previousEnd ? result + text.slice(previousEnd) : text;
-}
-
-/** A small lexer, not a TypeScript parser: ignore comments, strings and template literal braces. */
-function nextToken(text: string, start: number): Token | undefined {
-    let i = start;
-    while (i < text.length) {
-        if (/\s/.test(text[i])) {
-            i++;
-        } else if (text[i] === '/' && text[i + 1] === '/') {
-            i += 2;
-            while (i < text.length && !/[\r\n\u2028\u2029]/.test(text[i])) i++;
-        } else if (text[i] === '/' && text[i + 1] === '*') {
-            const end = text.indexOf('*/', i + 2);
-            i = end < 0 ? text.length : end + 2;
-        } else {
-            break;
+    for (const marker of [`declare module '*.svelte' {`, `declare module "*.svelte" {`]) {
+        const startIdx = text.indexOf(marker);
+        if (startIdx === -1) continue;
+        const closeIdx = text.indexOf('\n}', startIdx + 1);
+        if (closeIdx !== -1) {
+            const endIdx = closeIdx + 2;
+            text =
+                text.substring(0, startIdx) +
+                text.substring(startIdx, endIdx).replace(/[^\r\n]/g, ' ') +
+                text.substring(endIdx);
         }
     }
-    if (i >= text.length) return undefined;
-    start = i;
-    const char = text[i++];
-    if (char === '"' || char === "'") {
-        while (i < text.length) {
-            if (text[i] === '\\') i += 2;
-            else if (text[i++] === char) break;
-        }
-    } else if (char === '`') {
-        while (i < text.length) {
-            if (text[i] === '\\') {
-                i += 2;
-            } else if (text[i] === '`') {
-                i++;
-                break;
-            } else if (text[i] === '$' && text[i + 1] === '{') {
-                i += 2;
-                let braces = 1;
-                let token: Token | undefined;
-                while (braces && (token = nextToken(text, i))) {
-                    i = token.end;
-                    if (token.text === '{') braces++;
-                    if (token.text === '}') braces--;
-                }
-                if (braces) i = text.length;
-            } else {
-                i++;
-            }
-        }
-    } else if (/[\w$\u0080-\uffff]/.test(char)) {
-        while (i < text.length && /[\w$\u0080-\uffff]/.test(text[i])) i++;
-    }
-    return { start, end: i, text: text.slice(start, i) };
+    return text;
 }
 
 async function replaceAtomically(filename: string, original: string, updated: string) {

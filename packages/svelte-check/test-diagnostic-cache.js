@@ -1,5 +1,9 @@
 // @ts-check
 // Focused persistence tests: node test-diagnostic-cache.js (build language-server first).
+if (Number(require('svelte/package.json').version.split('.')[0]) < 5) {
+    console.log('svelte-check TS7 diagnostic cache tests: SKIPPED (needs Svelte 5)');
+    process.exit(0);
+}
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

@@ -1,5 +1,9 @@
 // @ts-check
 /** Focused CLI project discovery tests. Run: node --test test-ts7-projects.js */
+if (Number(require('svelte/package.json').version.split('.')[0]) < 5) {
+    console.log('svelte-check TS7 project discovery tests: SKIPPED (needs Svelte 5)');
+    process.exit(0);
+}
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');

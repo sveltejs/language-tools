@@ -41,14 +41,16 @@ function toRelativePosix(baseDir: string, targetPath: string) {
     return toPosixPath(path.relative(baseDir, targetPath) || '.');
 }
 
-export function getCacheDir(workspacePath: string): string {
+export function getCacheDir(workspacePath: string, { useNodeModules = true } = {}): string {
     const svelteKitDir = path.join(workspacePath, SVELTE_KIT_DIR);
     if (fs.existsSync(svelteKitDir) && fs.statSync(svelteKitDir).isDirectory()) {
         return path.join(svelteKitDir, CACHE_DIR_NAME);
     }
-    const nodeModulesDir = path.join(workspacePath, NODE_MODULES_DIR);
-    if (fs.existsSync(nodeModulesDir) && fs.statSync(nodeModulesDir).isDirectory()) {
-        return path.join(nodeModulesDir, CACHE_DIR_NAME);
+    if (useNodeModules) {
+        const nodeModulesDir = path.join(workspacePath, NODE_MODULES_DIR);
+        if (fs.existsSync(nodeModulesDir) && fs.statSync(nodeModulesDir).isDirectory()) {
+            return path.join(nodeModulesDir, CACHE_DIR_NAME);
+        }
     }
     return path.join(workspacePath, CACHE_DIR_NAME);
 }

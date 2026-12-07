@@ -1553,9 +1553,9 @@ Module._resolveFilename = function (request, ...rest) {
         return issues;
     });
     const legacyAlias = createLegacyTypeScriptAlias();
-    test('TypeScript 6 plus a 7.0 alias: --tsgo keeps the generated-source legacy route in node_modules/.svelte-check', () => {
+    test('TypeScript 6 plus a 7.0 alias: --tsgo keeps the generated-source legacy route in .svelte-check', () => {
         const workspace = createWorkspace({
-            tsconfig: { ...simpleTsconfig, exclude: ['node_modules'] },
+            tsconfig: simpleTsconfig,
             contentMappers: false,
             typescript: packages.typescript6,
             links: { '@typescript/native': legacyAlias },
@@ -1563,16 +1563,12 @@ Module._resolveFilename = function (request, ...rest) {
         });
         const result = runSvelteCheck(workspace, { args: ['--tsgo'] });
         const issues = expectEntries(result, ['App.svelte 2322 ERROR']);
-        const generated = path.join(workspace, 'node_modules', '.svelte-check', 'svelte');
+        const generated = path.join(workspace, '.svelte-check', 'svelte');
         if (!fs.existsSync(generated) || !fs.readdirSync(generated, { recursive: true }).length) {
-            issues.push(
-                'the legacy route did not write node_modules/.svelte-check/svelte generated sources'
-            );
+            issues.push('the legacy route did not write .svelte-check/svelte generated sources');
         }
-        if (fs.existsSync(path.join(workspace, '.svelte-check'))) {
-            issues.push(
-                'created .svelte-check at workspace root instead of node_modules/.svelte-check'
-            );
+        if (fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check'))) {
+            issues.push('legacy --tsgo wrote cache inside node_modules/.svelte-check');
         }
         if (/experimental TypeScript 7 support/.test(result.stderr)) {
             issues.push(
