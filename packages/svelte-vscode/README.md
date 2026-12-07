@@ -90,32 +90,28 @@ Settings to toggle specific features of the extension. The full list of all sett
 
 ### TypeScript 7 (experimental)
 
-With the TypeScript 7 extension (`TypeScriptTeam.native-preview` 1.0.2 or newer) and `js/ts.experimental.useTsgo` turned on, TypeScript 7 can serve the TypeScript features of Svelte files itself, through the content mapper `@sveltejs/ts-content-mapper`. This needs a TypeScript 7.1 or higher as the TypeScript 7 server, the package installed in the project, TypeScript 7.1 or higher installed in the project as well (`typescript@^7.1` as `typescript`, or as `@typescript/native` next to an older `typescript`; the content mapper parses with it and reports an error on each Svelte file if it finds none), and this registration in the tsconfig:
+With the TypeScript 7 extension (`TypeScriptTeam.native-preview` 1.0.2 or newer) and `js/ts.experimental.useTsgo` enabled, TypeScript 7 can provide TypeScript features in Svelte files directly via `@sveltejs/ts-content-mapper`. This requires TypeScript 7.1+ (as `typescript` or `@typescript/native`) and `@sveltejs/ts-content-mapper` installed in your project and registered in `tsconfig.json`:
 
 ```jsonc
 "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }]
 ```
 
-The Svelte language server then turns its own TypeScript features off and keeps the Svelte, HTML and CSS ones.
+When active, the Svelte language server disables its own TypeScript features and continues handling Svelte, HTML, and CSS.
 
 #### Differences in TypeScript 7 mode
 
--   Formatting: the TypeScript 7 extension also registers a formatter for Svelte files (it does not format them), so VS Code may ask which one to use; set `"[svelte]": { "editor.defaultFormatter": "svelte.svelte-vscode" }` in your settings.
+-   **Formatting**: Set `"[svelte]": { "editor.defaultFormatter": "svelte.svelte-vscode" }` in VS Code settings, since the TypeScript 7 extension also registers a formatter for Svelte files.
+-   **Import updates on rename/move**: Updates to imports inside `.svelte` files are handled by this extension for relative imports within loaded TypeScript 7 projects (aliases like `$lib/...` and query imports like `?raw` are not updated).
+-   **SvelteKit route files**: Files like `+page.ts` are not typed implicitly; annotate them with types from `./$types` (e.g. `export const load: PageLoad = ...`).
+-   **Code actions**: Fewer quick fixes and refactorings are available than in TypeScript 6 mode.
+-   **Svelte config resolution**: Uses the Svelte config of the file's TypeScript project rather than the config nearest to the file.
 
--   Updating imports when renaming or moving files: TypeScript 7 updates the imports in `.ts`/`.js` files; the imports in Svelte files are updated by this extension. It searches the projects TypeScript 7 has loaded (not the whole workspace) and only updates relative imports (not aliases like `$lib/…`, nor imports with a query like `?raw`).
--   SvelteKit route files (`+page.ts` etc.) are not typed implicitly: TypeScript 7 does not let a content mapper change `.ts` files. Annotate them with the generated types, e.g. `export const load: PageLoad = …` with `import type { PageLoad } from './$types'`.
--   TypeScript 7 offers fewer quick fixes and refactorings than TypeScript 6 (for now mainly adding imports).
--   The Svelte config (`svelte.config.*`, or `vite.config.*` with the Svelte plugin) of a Svelte file is the one of its TypeScript project. In TypeScript 6 mode, it's the one closest to the file. For a Svelte file in no tsconfig, it's the one closest to the file in both modes. (This only makes any difference if you have e.g. a `vite.config.*` in a folder without a `tsconfig.json` and expect it to get picked up)
+#### Workspace detection
 
-#### How the mode is decided
+TypeScript 7 mode is enabled workspace-wide when a `tsconfig*.json` or `jsconfig*.json` (or a config it extends) configures the Svelte content mapper.
 
-The decision is made for the whole workspace (it is assumed to be either all TypeScript 7 or all TypeScript 6), when the Svelte language server starts: if a `tsconfig*.json` or `jsconfig*.json` of the workspace folders (without `node_modules` and folders starting with `.`), or a config it extends, mentions `contentMappers` and `svelte`, TypeScript 7 serves the TypeScript features of Svelte files. Changes to `tsconfig*.json` and `jsconfig*.json` files are picked up automatically.
-
-Known limits:
-
--   Changes to an extended config with another name (e.g. `base.json`) are only picked up when the Svelte language server restarts ("Svelte: Restart Language Server").
--   An `extends` of a package is followed to the package's `tsconfig.json` or the file it names, not through the `tsconfig` field of the package's `package.json`.
--   TypeScript 7 only loads content mappers from a `node_modules` inside an open workspace folder. In a monorepo with a hoisted `node_modules`, open the monorepo root. TypeScript 7 reads the workspace folders when its server starts, so after adding a folder, restart the TypeScript 7 server.
+-   If you edit an extended config with a non-standard name (e.g. `base.json`), run "Svelte: Restart Language Server".
+-   In a monorepo with a hoisted `node_modules`, open the monorepo root so TypeScript 7 can resolve `@sveltejs/ts-content-mapper`.
 
 ### Usage with Yarn 2 PnP
 

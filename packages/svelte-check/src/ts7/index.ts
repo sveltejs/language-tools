@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { SvelteCheckTs7, SvelteCheckTs7Error } from 'svelte-language-server/svelte-check-ts7';
 import { SvelteCheckCliOptions } from '../options';
+import { createDiagnosticsCache } from '../diagnosticCache';
 import {
     exitAfterFlush,
     getExitCode,
@@ -9,14 +10,15 @@ import {
     Result,
     writeDiagnostics
 } from '../output';
-import { loadTypeScript7, resolveTypeScript7, TypeScript7Package } from './typescript';
+import { createTypeScript7CliBackend } from './projects';
+import { resolveTypeScript7, TypeScript7Package } from './typescript';
 import { watch } from './watch';
 
 /**
- * svelte-check on TypeScript 7 (`--experimental-ts7`, implied by TypeScript 7.1 as `typescript` or
- * by tsrs 7.1 without TypeScript 5 or 6): TypeScript diagnostics from the project's TypeScript 7.1+
- * (or tsrs) through its API, with `.svelte` files transformed by the content mapper that the
- * tsconfig configures.
+ * svelte-check on TypeScript 7.1+: automatic with a primary TypeScript 7.1 installation, or
+ * selected through --tsgo when the native compiler is installed alongside TypeScript 5/6.
+ * Diagnostics come from the compiler CLI; the language-server still supports its API backend
+ * for programmatic callers. Svelte files use the content mapper configured in the tsconfig.
  */
 export async function run(opts: SvelteCheckCliOptions) {
     const writer = instantiateWriter(opts);
@@ -32,16 +34,30 @@ export async function run(opts: SvelteCheckCliOptions) {
         console.error(
             `svelte-check: experimental TypeScript 7 support, with TypeScript ${typescriptPackage.version} (${typescriptPackage.moduleName})`
         );
-        const typescript = await loadTypeScript7(typescriptPackage, tsconfig);
         ensureNodeOnPath();
         setContentMapperTypeScript(typescriptPackage);
+        // The CLI backend captures its subprocess environment when it is created.
+        if (opts.config) {
+            process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG = opts.config;
+        } else {
+            delete process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
+        }
+        const backend = {
+            cli: createTypeScript7CliBackend(typescriptPackage, tsconfig, {
+                incremental: opts.incremental,
+                workspacePath: opts.workspaceUri.fsPath
+            })
+        };
 
         svelteCheck = new SvelteCheckTs7(opts.workspaceUri.fsPath, {
             tsconfig,
-            typescript,
+            ...backend,
             configPath: opts.config,
             compilerWarnings: opts.compilerWarnings,
-            diagnosticSources: opts.diagnosticSources
+            diagnosticSources: opts.diagnosticSources,
+            diagnosticCache: opts.incremental
+                ? createDiagnosticsCache(opts.workspaceUri.fsPath)
+                : undefined
         });
     } catch (error) {
         if (!(error instanceof SvelteCheckTs7Error)) {
@@ -86,7 +102,7 @@ function assertSvelte5(tsconfigPath: string) {
     }
     if (version && parseInt(version, 10) < 5) {
         throw new SvelteCheckTs7Error(
-            `svelte-check --experimental-ts7 supports Svelte 5 only, found Svelte ${version}`
+            `svelte-check's TypeScript 7.1 content-mapper backend supports Svelte 5 only, found Svelte ${version}`
         );
     }
 }
@@ -95,7 +111,7 @@ function assertSvelte5(tsconfigPath: string) {
  * The content mapper parses the scripts of Svelte files with the TypeScript named by this variable
  * (default: the first TypeScript 7.1+ it resolves from the project, as `typescript` or as the
  * alias). Make that the exact TypeScript 7 that checks them. TypeScript starts the
- * mapper with svelte-check's environment (svelte-check → TS7 API process → mapper process).
+ * mapper with svelte-check's environment (svelte-check → native compiler → mapper process).
  * A value the user set is kept.
  */
 function setContentMapperTypeScript(pkg: TypeScript7Package) {

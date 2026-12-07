@@ -16,6 +16,8 @@ import type { tsApiAsync } from '../plugins/typescript-go/types';
 import type { SvelteCheckDiagnosticSource } from '../svelte-check';
 import { normalizePath, pathToUrl } from '../utils';
 import { ApiDiagnostic, getSvelteFileSource, toFileDiagnostic } from './convert';
+import { postProcessCliSvelteDiagnostics } from './cli';
+import type { SvelteCheckTs7CliBackend, SvelteCheckTs7CliDiagnostic } from './cli';
 import { isSvelteFile, shouldCheckFile } from './files';
 import {
     hasContentMappers,
@@ -29,19 +31,47 @@ import { SpeculativeDiagnosticsBudget } from './speculation';
 import {
     FileNotifications,
     ProjectFileDiagnostics,
+    ProgramFile,
     Ts7Project,
     TypeScript7Modules
 } from './project';
 
+export interface SvelteCheckTs7DiagnosticCacheContext {
+    /** Initial project, isolated even when several projects use the same workspace cache. */
+    project: string;
+    /** Directory whose Svelte config is used for this group. */
+    configDirectory: string;
+    configPath?: string;
+    diagnosticSources: readonly SvelteCheckDiagnosticSource[];
+    compilerWarnings?: Record<string, 'ignore' | 'error'>;
+}
+
+/** Optional persistent Svelte/CSS cache. TypeScript diagnostics never pass through it. */
+export interface SvelteCheckTs7DiagnosticCache {
+    /** Start a new check/watch pass; invalidate memoized filesystem fingerprints. */
+    beginRun?(): void;
+    get(filePath: string, context: SvelteCheckTs7DiagnosticCacheContext): Diagnostic[] | undefined;
+    set(
+        filePath: string,
+        context: SvelteCheckTs7DiagnosticCacheContext,
+        diagnostics: Diagnostic[]
+    ): void;
+    flush(): void;
+}
+
 export interface SvelteCheckTs7Options {
     /** Absolute path of the tsconfig/jsconfig. It must map `.svelte` files with the content mapper */
     tsconfig: string;
-    /** The API modules of the project's TypeScript 7 (7.1 or newer) */
-    typescript: TypeScript7Modules;
+    /** The API modules of the project's TypeScript 7 (7.1 or newer), required without `cli` */
+    typescript?: TypeScript7Modules;
+    /** Compiler CLI transport. When provided, no TypeScript API session is opened. */
+    cli?: SvelteCheckTs7CliBackend;
     /** Absolute path of a svelte.config or vite.config file: the Svelte config of all projects */
     configPath?: string;
     compilerWarnings?: Record<string, 'ignore' | 'error'>;
     diagnosticSources?: SvelteCheckDiagnosticSource[];
+    /** Supplied by incremental CLI callers; omitted checks retain their in-memory-only behavior. */
+    diagnosticCache?: SvelteCheckTs7DiagnosticCache;
 }
 
 export interface SvelteCheckFileDiagnostics {
@@ -64,6 +94,7 @@ interface CheckRun {
 
 /** Documents and Svelte compiler and CSS diagnostics with one Svelte config */
 interface SvelteConfigGroup {
+    cacheContext?: SvelteCheckTs7DiagnosticCacheContext;
     docManager: DocumentManager;
     pluginHost: PluginHost;
     /** Svelte compiler and CSS diagnostics per (normalized) file path */
@@ -77,7 +108,7 @@ interface SvelteConfigGroup {
 const CONTENT_MAPPER_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
 
 /**
- * svelte-check on TypeScript 7: TypeScript diagnostics come from TS7 through its API, with
+ * svelte-check on TypeScript 7: TypeScript diagnostics come from an injected CLI backend or API, with
  * `.svelte` files transformed by the content mapper (`@sveltejs/ts-content-mapper`) configured in
  * the tsconfig. Svelte compiler and CSS diagnostics come from the Svelte and CSS plugins, like in
  * `SvelteCheck`.
@@ -88,14 +119,14 @@ const CONTENT_MAPPER_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
  * each of them, identical diagnostics are reported once.
  *
  * Reports the same files as `SvelteCheck` with a tsconfig (the program's files, see `files.ts`),
- * in the same shape. Nothing in here loads TypeScript, neither 6 nor the `typescript` package of 7
- * (only its API modules, passed in as `typescript`). svelte2tsx is only loaded on demand, through
+ * in the same shape. Nothing in here loads TypeScript, neither 6 nor the `typescript` package of 7:
+ * the caller supplies a CLI backend or API modules. svelte2tsx is only loaded on demand, through
  * its TypeScript-free `svelte2tsx/tsgo` entry point, see `postprocess.ts`.
  *
- * One API session (`tsc --api`, with the content mapper process and its transforms) is kept for
- * all `getDiagnostics` calls, until `dispose`. In watch mode, the caller reports file changes with
- * `fileChanged`; the next `getDiagnostics` hands them to TS7, which derives the new snapshot from
- * the previous one.
+ * With API modules, one session (`tsc --api`, with the content mapper process and its transforms)
+ * is kept for all `getDiagnostics` calls, until `dispose`. In watch mode, `fileChanged` invalidates
+ * the Svelte/CSS documents and diagnostics for both backends. The API also receives those changes
+ * to derive its next snapshot; the CLI backend rediscovers the program on each check.
  */
 export class SvelteCheckTs7 {
     private readonly configManager = new LSConfigManager();
@@ -113,6 +144,8 @@ export class SvelteCheckTs7 {
     private pendingChanges = createFileChanges();
     /** The program's files as of the last check */
     private programFiles: readonly string[] = [];
+    /** The CLI projects as of the last check, including referenced configs without files */
+    private cliTsconfigPaths: readonly string[] | undefined;
 
     constructor(
         workspacePath: string,
@@ -124,6 +157,9 @@ export class SvelteCheckTs7 {
         }
         if (options.configPath && !isAbsolute(options.configPath)) {
             throw new Error('configPath needs to be absolute, got ' + options.configPath);
+        }
+        if (!options.cli && !options.typescript) {
+            throw new Error('Either typescript API modules or a cli backend must be provided');
         }
         this.sources = new Set(options.diagnosticSources ?? ['js', 'svelte', 'css']);
         this.tsconfigDirectory = dirname(options.tsconfig);
@@ -149,29 +185,34 @@ export class SvelteCheckTs7 {
      * Throws a `SvelteCheckTs7Error` if the results can't be trusted (configuration, content mapper).
      */
     async getDiagnostics(): Promise<SvelteCheckFileDiagnostics[]> {
+        this.options.diagnosticCache?.beginRun?.();
         const run: CheckRun = { speculativeBudget: new SpeculativeDiagnosticsBudget() };
         // Building the first program takes a while (the content mapper transforms every Svelte
         // file). Meanwhile, give Svelte diagnostics a bounded head start below the root tsconfig.
         // Once the program is known, all its Svelte files are checked with their actual configs.
         // Later programs reuse the Svelte diagnostics of unchanged files.
-        const early = this.project
-            ? Promise.resolve()
-            : Promise.all([
-                  findSvelteFiles(this.tsconfigDirectory),
-                  this.getConfigGroup(this.options.tsconfig)
-              ])
-                  .then(([files, group]) =>
-                      this.runSvelteDiagnostics(
-                          files.map((file) => ({ file, group })),
-                          run
+        const early =
+            this.project || this.cliTsconfigPaths
+                ? Promise.resolve()
+                : Promise.all([
+                      findSvelteFiles(this.tsconfigDirectory),
+                      this.getConfigGroup(this.options.tsconfig)
+                  ])
+                      .then(([files, group]) =>
+                          this.runSvelteDiagnostics(
+                              files.map((file) => ({ file, group })),
+                              run
+                          )
                       )
-                  )
-                  .catch(() => {});
+                      .catch(() => {});
         try {
-            return await this.check(await this.getProject(), run);
+            return this.options.cli
+                ? await this.checkCli(this.options.cli, run)
+                : await this.check(await this.getProject(), run);
         } finally {
             run.svelteFilesToCheck = new Map();
             await early;
+            this.options.diagnosticCache?.flush();
         }
     }
 
@@ -182,14 +223,16 @@ export class SvelteCheckTs7 {
      */
     fileChanged(filePath: string, change: FileChange): void {
         // TS7 also handles `created` for files it knows (replaced) and `changed` for ones it doesn't
-        const changes = this.pendingChanges;
-        if (change === 'deleted') {
-            changes.created.delete(filePath);
-            changes.changed.delete(filePath);
-        } else {
-            changes.deleted.delete(filePath);
+        if (!this.options.cli) {
+            const changes = this.pendingChanges;
+            if (change === 'deleted') {
+                changes.created.delete(filePath);
+                changes.changed.delete(filePath);
+            } else {
+                changes.deleted.delete(filePath);
+            }
+            changes[change].add(filePath);
         }
-        changes[change].add(filePath);
 
         const key = normalizePath(filePath);
         const uri = pathToUrl(filePath);
@@ -210,7 +253,10 @@ export class SvelteCheckTs7 {
     getWatchDirectories(): string[] {
         const directories = [
             this.tsconfigDirectory,
-            ...(this.project?.tsconfigPaths.map((tsconfig) => dirname(tsconfig)) ?? []),
+            ...(this.options.cli?.getWatchDirectories?.() ?? []),
+            ...(this.cliTsconfigPaths ?? this.project?.tsconfigPaths ?? []).map((tsconfig) =>
+                dirname(tsconfig)
+            ),
             ...this.programFiles
                 .filter(
                     (fileName) =>
@@ -221,17 +267,19 @@ export class SvelteCheckTs7 {
         return outermostDirectories(directories);
     }
 
-    /** Ends the TS7 API session, which also stops the content mapper */
+    /** Ends the compiler backend, including its content mapper processes */
     async dispose(): Promise<void> {
         const { api, project } = this;
         this.api = undefined;
         this.project = undefined;
         await project?.dispose();
         await api?.close().catch(() => {});
+        await this.options.cli?.dispose?.();
     }
 
     /** The project with the pending file changes applied */
     private async getProject(): Promise<Ts7Project> {
+        const typescript = this.options.typescript!;
         try {
             if (!this.project) {
                 // The first snapshot reads everything. Changes from now on are for the next one.
@@ -245,16 +293,12 @@ export class SvelteCheckTs7 {
                     } else {
                         delete process.env[CONTENT_MAPPER_CONFIG_ENV];
                     }
-                    this.api = new this.options.typescript.api.API({
+                    this.api = new typescript.api.API({
                         cwd: this.tsconfigDirectory,
                         runExternalCode: true
                     });
                 }
-                this.project = await Ts7Project.open(
-                    this.api,
-                    this.options.typescript,
-                    this.options.tsconfig
-                );
+                this.project = await Ts7Project.open(this.api, typescript, this.options.tsconfig);
             } else {
                 const changes = this.takePendingChanges();
                 if (changes) {
@@ -276,6 +320,143 @@ export class SvelteCheckTs7 {
         }
         this.pendingChanges = createFileChanges();
         return { created: [...created], changed: [...changed], deleted: [...deleted] };
+    }
+
+    /** Terminal diagnostics are already mapped to authored files by the content mapper. */
+    private async checkCli(
+        cli: SvelteCheckTs7CliBackend,
+        run: CheckRun
+    ): Promise<SvelteCheckFileDiagnostics[]> {
+        // Like the API subprocess, the CLI and its content mapper inherit this environment.
+        if (this.options.configPath) {
+            process.env[CONTENT_MAPPER_CONFIG_ENV] = this.options.configPath;
+        } else {
+            delete process.env[CONTENT_MAPPER_CONFIG_ENV];
+        }
+        const projects = await cli.getDiagnostics();
+        this.cliTsconfigPaths = projects.map((project) => project.tsconfig);
+        const files = new Map<string, ProgramFile>();
+        for (const project of projects) {
+            for (const fileName of project.files) {
+                const key = normalizePath(fileName);
+                let file = files.get(key);
+                if (!file) {
+                    file = { fileName, tsconfigs: [] };
+                    files.set(key, file);
+                }
+                if (!file.tsconfigs.includes(project.tsconfig)) {
+                    file.tsconfigs.push(project.tsconfig);
+                }
+            }
+        }
+        this.programFiles = [...files.values()].map((file) => file.fileName);
+        // Infrastructure problems must surface even when JS diagnostics have been disabled.
+        const problems = projects.flatMap((project) =>
+            project.diagnostics.map(toCliInfrastructureDiagnostic)
+        );
+        throwIfContentMapperFailed(problems, this.tsconfigDirectory);
+        if (
+            !this.programFiles.some(isSvelteFile) &&
+            !hasContentMappers(projects.map((project) => project.rawConfig))
+        ) {
+            throw missingContentMapperError(
+                this.cliTsconfigPaths.length ? this.cliTsconfigPaths : [this.options.tsconfig],
+                problems,
+                this.tsconfigDirectory
+            );
+        }
+
+        const svelteFiles = [...files.values()].filter(
+            (file) => isSvelteFile(file.fileName) && shouldCheckFile(file.fileName)
+        );
+        const groupsByTsconfig = await this.checkSvelteFiles(svelteFiles, run);
+        const diagnosticsByFile = new Map<string, Map<string, SvelteCheckTs7CliDiagnostic[]>>();
+        const projectDiagnostics = new Map<string, Diagnostic[]>();
+        const configPaths = new Set(this.cliTsconfigPaths.map(normalizePath));
+        for (const project of projects) {
+            for (const entry of project.diagnostics) {
+                const filePath = entry.filePath ?? project.tsconfig;
+                const key = normalizePath(filePath);
+                if (entry.filePath && files.has(key)) {
+                    // A config imported as a JSON module is still a config diagnostic.
+                    if (
+                        (!this.sources.has('js') && !configPaths.has(key)) ||
+                        !shouldCheckFile(filePath)
+                    ) {
+                        continue;
+                    }
+                    let byProject = diagnosticsByFile.get(key);
+                    if (!byProject) {
+                        diagnosticsByFile.set(key, (byProject = new Map()));
+                    }
+                    const diagnostics = byProject.get(project.tsconfig) ?? [];
+                    diagnostics.push(entry);
+                    byProject.set(project.tsconfig, diagnostics);
+                } else if (shouldCheckFile(filePath)) {
+                    // Global errors belong to the project that emitted them, not the root config.
+                    const diagnostic = entry.filePath
+                        ? entry.diagnostic
+                        : {
+                              ...entry.diagnostic,
+                              data: { ...entry.diagnostic.data, positionUnknown: true }
+                          };
+                    const diagnostics = projectDiagnostics.get(filePath) ?? [];
+                    diagnostics.push(diagnostic);
+                    projectDiagnostics.set(filePath, diagnostics);
+                }
+            }
+        }
+
+        const result = await Promise.all(
+            [...files].map(async ([key, { fileName, tsconfigs }]) => {
+                if (!shouldCheckFile(fileName)) {
+                    return { filePath: fileName, text: '', diagnostics: [] };
+                }
+                const byProject = diagnosticsByFile.get(key);
+                if (!isSvelteFile(fileName)) {
+                    const diagnostics = dedupeLspDiagnostics(
+                        [...(byProject?.values() ?? [])].flat().map((entry) => entry.diagnostic)
+                    );
+                    return {
+                        filePath: fileName,
+                        text: diagnostics.length ? readFileSync(fileName, 'utf-8') : '',
+                        diagnostics
+                    };
+                }
+                const groups = [
+                    ...new Set(tsconfigs.map((tsconfig) => groupsByTsconfig.get(tsconfig)!))
+                ];
+                const svelteDiagnostics = await Promise.all(
+                    groups.map(async (group) => (await group.diagnostics.get(key)) ?? [])
+                );
+                const diagnostics = (
+                    await Promise.all(
+                        tsconfigs.map((tsconfig) =>
+                            postProcessCliSvelteDiagnostics(
+                                this.getDocument(groupsByTsconfig.get(tsconfig)!, fileName),
+                                byProject?.get(tsconfig) ?? [],
+                                { keepMapperDiagnostics: !this.sources.has('svelte') }
+                            )
+                        )
+                    )
+                ).flat();
+                return {
+                    filePath: fileName,
+                    text: this.getDocument(groups[0], fileName).getText(),
+                    diagnostics: dedupeLspDiagnostics([...svelteDiagnostics.flat(), ...diagnostics])
+                };
+            })
+        );
+        for (const [filePath, diagnostics] of projectDiagnostics) {
+            result.push({
+                filePath,
+                text: diagnostics.some((diagnostic) => !diagnostic.data?.positionUnknown)
+                    ? readFileSync(filePath, 'utf-8')
+                    : '',
+                diagnostics: dedupeLspDiagnostics(diagnostics)
+            });
+        }
+        return result;
     }
 
     private async check(project: Ts7Project, run: CheckRun): Promise<SvelteCheckFileDiagnostics[]> {
@@ -304,44 +485,7 @@ export class SvelteCheckTs7 {
         // awaited below, after the Svelte files
         typeScriptDiagnostics.catch(() => {});
 
-        // Each Svelte file with the Svelte configs of its projects
-        const groupsByTsconfig = new Map(
-            await Promise.all(
-                [...new Set(svelteFiles.flatMap((file) => file.tsconfigs))].map(
-                    async (tsconfig) => [tsconfig, await this.getConfigGroup(tsconfig)] as const
-                )
-            )
-        );
-        const svelteFilesToCheck = new Map(
-            svelteFiles.map((file) => [
-                normalizePath(file.fileName),
-                new Set(file.tsconfigs.map((tsconfig) => groupsByTsconfig.get(tsconfig)!))
-            ])
-        );
-        run.svelteFilesToCheck = svelteFilesToCheck;
-        for (const group of this.configGroups.values()) {
-            for (const file of group.diagnostics.keys()) {
-                if (!svelteFilesToCheck.get(file)?.has(group)) {
-                    // e.g. checked early with the root tsconfig's Svelte config, but in a project
-                    // with another one, or not in a program at all
-                    group.diagnostics.delete(file);
-                    const uri = pathToUrl(file);
-                    if (group.docManager.get(uri)) {
-                        group.docManager.closeDocument(uri);
-                    }
-                }
-            }
-        }
-        // the Svelte files that weren't checked yet, while TypeScript checks
-        await this.runSvelteDiagnostics(
-            svelteFiles.flatMap((file) =>
-                [...svelteFilesToCheck.get(normalizePath(file.fileName))!].map((group) => ({
-                    file: file.fileName,
-                    group
-                }))
-            ),
-            run
-        );
+        const groupsByTsconfig = await this.checkSvelteFiles(svelteFiles, run);
         const {
             config,
             program,
@@ -390,6 +534,52 @@ export class SvelteCheckTs7 {
         // reports the errors among them as warnings)
         result.push(...this.reportProjectDiagnostics([...config, ...program]));
         return result;
+    }
+
+    /** Shared Svelte/CSS scheduling and cache invalidation for both compiler transports. */
+    private async checkSvelteFiles(
+        svelteFiles: readonly ProgramFile[],
+        run: CheckRun
+    ): Promise<Map<string, SvelteConfigGroup>> {
+        // Each Svelte file with the Svelte configs of its projects
+        const groupsByTsconfig = new Map(
+            await Promise.all(
+                [...new Set(svelteFiles.flatMap((file) => file.tsconfigs))].map(
+                    async (tsconfig) => [tsconfig, await this.getConfigGroup(tsconfig)] as const
+                )
+            )
+        );
+        const svelteFilesToCheck = new Map(
+            svelteFiles.map((file) => [
+                normalizePath(file.fileName),
+                new Set(file.tsconfigs.map((tsconfig) => groupsByTsconfig.get(tsconfig)!))
+            ])
+        );
+        run.svelteFilesToCheck = svelteFilesToCheck;
+        for (const group of this.configGroups.values()) {
+            for (const file of group.diagnostics.keys()) {
+                if (!svelteFilesToCheck.get(file)?.has(group)) {
+                    // e.g. checked early with the root tsconfig's Svelte config, but in a project
+                    // with another one, or not in a program at all
+                    group.diagnostics.delete(file);
+                    const uri = pathToUrl(file);
+                    if (group.docManager.get(uri)) {
+                        group.docManager.closeDocument(uri);
+                    }
+                }
+            }
+        }
+        // the Svelte files that weren't checked yet, while TypeScript checks
+        await this.runSvelteDiagnostics(
+            svelteFiles.flatMap((file) =>
+                [...svelteFilesToCheck.get(normalizePath(file.fileName))!].map((group) => ({
+                    file: file.fileName,
+                    group
+                }))
+            ),
+            run
+        );
+        return groupsByTsconfig;
     }
 
     /**
@@ -459,9 +649,20 @@ export class SvelteCheckTs7 {
                 // Program discovery will resume the required files, without a speculative limit.
                 break;
             }
-            const diagnostics = group.pluginHost.getDiagnostics({
-                uri: this.getDocument(group, file).uri
-            });
+            const cache = this.options.diagnosticCache;
+            const context = group.cacheContext;
+            const cached = context ? cache?.get(file, context) : undefined;
+            const diagnostics =
+                cached !== undefined
+                    ? Promise.resolve(cached)
+                    : group.pluginHost
+                          .getDiagnostics({
+                              uri: this.getDocument(group, file).uri
+                          })
+                          .then((diagnostics) => {
+                              if (context) cache?.set(file, context, diagnostics);
+                              return diagnostics;
+                          });
             group.diagnostics.set(key, diagnostics);
             // errors surface when the results are collected
             await diagnostics.catch(() => {});
@@ -490,6 +691,15 @@ export class SvelteCheckTs7 {
                 let existing = this.configGroups.get(config);
                 if (!existing) {
                     existing = this.createConfigGroup(config);
+                    if (!config.loadConfigError) {
+                        existing.cacheContext = {
+                            project: this.options.tsconfig,
+                            configDirectory: directory,
+                            configPath: this.options.configPath,
+                            diagnosticSources: [...this.sources],
+                            compilerWarnings: this.options.compilerWarnings
+                        };
+                    }
                     this.configGroups.set(config, existing);
                 }
                 return existing;
@@ -539,6 +749,28 @@ export class SvelteCheckTs7 {
             };
         });
     }
+}
+
+/** Adapt only for the shared infrastructure checks; no compiler API is used here. */
+function toCliInfrastructureDiagnostic(entry: SvelteCheckTs7CliDiagnostic): ApiDiagnostic {
+    const { diagnostic, filePath } = entry;
+    return {
+        code: Number(diagnostic.code),
+        category:
+            diagnostic.severity === 2
+                ? 0
+                : diagnostic.severity === 3
+                  ? 3
+                  : diagnostic.severity === 4
+                    ? 2
+                    : 1,
+        text: diagnostic.message,
+        fileName: (filePath ?? undefined) as ApiDiagnostic['fileName'],
+        pos: 0,
+        end: 0,
+        startPosition:
+            filePath && !diagnostic.data?.positionUnknown ? diagnostic.range.start : undefined
+    };
 }
 
 function createFileChanges(): Record<FileChange, Set<string>> {

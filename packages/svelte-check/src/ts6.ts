@@ -20,6 +20,7 @@ import {
     writeOverlayTsconfig
 } from './incremental';
 import { createIgnored, findFiles } from './utils';
+import { createDiagnosticsCache } from './diagnosticCache';
 import {
     formatTsGoNotFoundError,
     tryLoadApi as tryLoadTsApi,
@@ -252,35 +253,31 @@ async function getSvelteDiagnosticsForIncremental(
     const filesNeedingDiagnostics: string[] = [];
     const enabledSources = sources.filter((source) => source !== 'js');
 
-    // Phase 1: Partition files into "needs fresh diagnostics" vs "use cached diagnostics"
-    for (const entry of emitResult.entries) {
-        const needsSvelte =
-            sources.includes('svelte') &&
-            (!entry.compilerWarnings || changedFiles.has(entry.sourcePath));
-        const needsCss =
-            sources.includes('css') &&
-            (!entry.cssDiagnostics || changedFiles.has(entry.sourcePath));
-        if (needsSvelte || needsCss) {
-            filesNeedingDiagnostics.push(entry.sourcePath);
-            continue;
-        }
+    const cache = opts.incremental
+        ? createDiagnosticsCache(opts.workspaceUri.fsPath, 'legacy')
+        : undefined;
+    const cacheContext = {
+        project: opts.tsconfig ?? opts.workspaceUri.fsPath,
+        configDirectory: opts.workspaceUri.fsPath,
+        configPath: opts.config,
+        diagnosticSources: sources,
+        compilerWarnings: opts.compilerWarnings
+    };
 
-        if (sources.includes('svelte') && entry.compilerWarnings) {
-            const text = fs.readFileSync(entry.sourcePath, 'utf-8');
+    // Old transform-entry diagnostics are unscoped. Only reuse context-aware records, shared
+    // with TS7's storage; never reuse diagnostics from another config or warning policy.
+    for (const entry of emitResult.entries) {
+        // Always snapshot the source before opening/preprocessing it, even for changed files.
+        const previous = cache?.get(entry.sourcePath, cacheContext);
+        const cached = changedFiles.has(entry.sourcePath) ? undefined : previous;
+        if (cached === undefined) {
+            filesNeedingDiagnostics.push(entry.sourcePath);
+        } else {
             diagnosticsByFile.set(entry.sourcePath, {
                 filePath: entry.sourcePath,
-                text,
-                diagnostics: [...entry.compilerWarnings]
-            });
-        }
-        if (sources.includes('css') && entry.cssDiagnostics) {
-            const existing = diagnosticsByFile.get(entry.sourcePath) ?? {
-                filePath: entry.sourcePath,
                 text: fs.readFileSync(entry.sourcePath, 'utf-8'),
-                diagnostics: []
-            };
-            existing.diagnostics.push(...entry.cssDiagnostics);
-            diagnosticsByFile.set(entry.sourcePath, existing);
+                diagnostics: cached
+            });
         }
     }
 
@@ -345,6 +342,11 @@ async function getSvelteDiagnosticsForIncremental(
             });
         }
     }
+
+    for (const filePath of filesNeedingDiagnostics) {
+        cache?.set(filePath, cacheContext, diagnosticsByFile.get(filePath)?.diagnostics ?? []);
+    }
+    cache?.flush();
 
     return {
         diagnostics: Array.from(diagnosticsByFile.values()),
