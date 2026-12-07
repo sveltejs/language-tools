@@ -11,6 +11,7 @@ import type {
 } from '../../src/svelte-check-ts7/cli';
 import { SvelteCheckTs7Error } from '../../src/svelte-check-ts7/infrastructure';
 import type { TypeScript7Modules } from '../../src/svelte-check-ts7/project';
+import { isSvelte5Plus } from '../plugins/typescript-go/test-utils';
 
 function diagnostic(code: number, message = 'Type error'): Diagnostic {
     return {
@@ -23,7 +24,7 @@ function diagnostic(code: number, message = 'Type error'): Diagnostic {
 
 const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
 
-describe('TS7 CLI diagnostics pipeline', () => {
+(isSvelte5Plus ? describe : describe.skip)('TS7 CLI diagnostics pipeline', () => {
     let root: string;
     let tsconfig: string;
     let check: SvelteCheckTs7 | undefined;
