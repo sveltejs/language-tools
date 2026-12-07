@@ -21,6 +21,7 @@ require('ts-node').register({
     }
 });
 const { createTypeScript7CliBackend } = require('./src/ts7/projects');
+const { createTypeScript7WatchBackend } = require('./src/ts7/watch');
 const nativePackageJson = require.resolve('@typescript/native/package.json');
 const nativePackage = {
     moduleName: '@typescript/native',
@@ -286,4 +287,210 @@ test('compiler crashes and non-diagnostic failures never become an empty success
         await assert.rejects(check.getDiagnostics(), /TypeScript CLI (failed|terminated)/, name);
         await check.dispose();
     }
+});
+
+/**
+ * Helper to await sequential watch backend updates.
+ * @param {import('./src/ts7/watch').TypeScript7WatchBackend} watchBackend
+ */
+function createUpdateQueue(watchBackend) {
+    /** @type {Array<() => void>} */
+    const waiters = [];
+    let count = 0;
+    const onUpdate = () => {
+        count++;
+        const waiter = waiters.shift();
+        if (waiter) waiter();
+    };
+    return {
+        onUpdate,
+        get count() {
+            return count;
+        },
+        /** @param {number} target @param {number} [timeoutMs] */
+        async waitForCount(target, timeoutMs = 15_000) {
+            const deadline = Date.now() + timeoutMs;
+            while (count < target) {
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    throw new Error(`Timed out waiting for watch update #${target} (got ${count})`);
+                }
+                await new Promise((resolve) => {
+                    const timer = setTimeout(resolve, Math.min(remaining, 250));
+                    waiters.push(() => {
+                        clearTimeout(timer);
+                        resolve(undefined);
+                    });
+                });
+            }
+            return watchBackend.getDiagnostics();
+        }
+    };
+}
+
+test('watch backend tracks changed .svelte files on style-only edits, suppresses excluded dirs, and never emits', async (t) => {
+    const dir = workspace(t);
+    linkPackages(dir);
+    const root = write(dir, 'tsconfig.json', {
+        compilerOptions: {
+            ...compilerOptions,
+            composite: true,
+            declaration: true,
+            outDir: 'dist'
+        },
+        contentMappers: mapper,
+        include: ['src/**/*'],
+        exclude: ['worktrees']
+    });
+    const app = write(
+        dir,
+        'src/App.svelte',
+        '<script lang="ts">export const n: number = 1;</script><p>{n}</p><style>p { color: red; }</style>'
+    );
+    const untouched = write(dir, 'src/Untouched.svelte', '<p>static</p>');
+    write(dir, 'src/util.ts', 'export const value: number = 1;');
+    write(dir, 'worktrees/wt1/ignored.ts', 'export const broken: number = "no";');
+
+    const watchBackend = createTypeScript7WatchBackend(nativePackage, root, {
+        workspacePath: dir
+    });
+    t.after(() => watchBackend.dispose());
+
+    const queue = createUpdateQueue(watchBackend);
+    await watchBackend.start(queue.onUpdate);
+    assert.equal(queue.count, 1);
+
+    const initial = await watchBackend.getDiagnostics();
+    assert.ok(initial[0].files.includes(app));
+    assert.ok(initial[0].files.includes(untouched));
+    assert.deepEqual(watchBackend.takeChangedSvelteFiles(), []);
+    // --noEmit must hold in watch mode even with composite/declaration/outDir.
+    assert.equal(fs.existsSync(path.join(dir, 'dist')), false);
+
+    // Editing files inside an excluded directory must not schedule spurious runs.
+    write(dir, 'worktrees/wt1/ignored.ts', 'export const broken: number = "still no";');
+    write(dir, 'worktrees/wt1/extra.svelte', '<script lang="ts">const bad: number = "x";</script>');
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    assert.equal(queue.count, 1);
+
+    // A style-only edit in a .svelte file must trigger tsc --watch and mark only that file changed.
+    fs.writeFileSync(
+        app,
+        '<script lang="ts">export const n: number = 1;</script><p>{n}</p><style>p { color: blue; }</style>'
+    );
+    await queue.waitForCount(2);
+    assert.deepEqual(watchBackend.takeChangedSvelteFiles(), [app]);
+    assert.equal(fs.existsSync(path.join(dir, 'dist')), false);
+});
+
+test('watch backend suppresses no-op cycles for excluded dirs even without include', async (t) => {
+    const dir = workspace(t);
+    const root = write(dir, 'tsconfig.json', {
+        compilerOptions,
+        exclude: ['worktrees']
+    });
+    const main = write(dir, 'src/main.ts', 'export const n: number = 1;');
+    write(dir, 'worktrees/wt1/noise.ts', 'export const x = 1;');
+
+    const watchBackend = createTypeScript7WatchBackend(nativePackage, root, {
+        workspacePath: dir
+    });
+    t.after(() => watchBackend.dispose());
+
+    const queue = createUpdateQueue(watchBackend);
+    await watchBackend.start(queue.onUpdate);
+    assert.equal(queue.count, 1);
+
+    write(dir, 'worktrees/wt1/noise.ts', 'export const x = 2;');
+    write(dir, 'worktrees/wt1/new-file.ts', 'export const y = 3;');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.equal(queue.count, 1);
+
+    // Real source edit still triggers immediately.
+    fs.writeFileSync(main, 'export const n: number = "bad";');
+    const updated = await queue.waitForCount(2);
+    assert.ok(updated[0].diagnostics.some((entry) => entry.diagnostic.code === 2322));
+});
+
+test('watch backend dynamically adds and removes referenced projects and fails fast on missing startup config', async (t) => {
+    const dir = workspace(t);
+    const missingRoot = write(dir, 'missing-case/tsconfig.json', {
+        files: [],
+        references: [{ path: './does-not-exist' }]
+    });
+    const failing = createTypeScript7WatchBackend(nativePackage, missingRoot, {
+        workspacePath: dir
+    });
+    t.after(() => failing.dispose());
+    await assert.rejects(
+        failing.start(() => {}),
+        /TypeScript could not load/
+    );
+
+    const root = write(dir, 'sol/tsconfig.json', {
+        files: [],
+        references: [{ path: './a' }]
+    });
+    const projA = write(dir, 'sol/a/tsconfig.json', { compilerOptions, files: ['main.ts'] });
+    write(dir, 'sol/a/main.ts', 'export const a: number = 1;');
+    const projB = write(dir, 'sol/b/tsconfig.json', { compilerOptions, files: ['main.ts'] });
+    write(dir, 'sol/b/main.ts', 'export const b: number = "wrong";');
+
+    const watchBackend = createTypeScript7WatchBackend(nativePackage, root, {
+        workspacePath: dir
+    });
+    t.after(() => watchBackend.dispose());
+
+    const queue = createUpdateQueue(watchBackend);
+    await watchBackend.start(queue.onUpdate);
+    assert.deepEqual(
+        (await watchBackend.getDiagnostics()).map((p) => p.tsconfig),
+        [root, projA]
+    );
+
+    // Add reference to ./b dynamically.
+    write(dir, 'sol/tsconfig.json', {
+        files: [],
+        references: [{ path: './a' }, { path: './b' }]
+    });
+    const withB = await queue.waitForCount(2);
+    assert.deepEqual(
+        withB.map((p) => p.tsconfig),
+        [root, projA, projB]
+    );
+    assert.ok(withB[2].diagnostics.some((entry) => entry.diagnostic.code === 2322));
+
+    // Remove reference to ./a dynamically.
+    write(dir, 'sol/tsconfig.json', {
+        files: [],
+        references: [{ path: './b' }]
+    });
+    const onlyB = await queue.waitForCount(3);
+    assert.deepEqual(
+        onlyB.map((p) => p.tsconfig),
+        [root, projB]
+    );
+});
+
+test('watch backend reports compiler watch crash as failure', async (t) => {
+    const dir = workspace(t);
+    const root = write(dir, 'tsconfig.json', { files: ['main.ts'] });
+    write(dir, 'main.ts', 'export {};');
+    const pkg = fakePackage(
+        dir,
+        `
+        if (process.argv.includes('--showConfig')) {
+            console.log(JSON.stringify({ compilerOptions: {}, files: ['./main.ts'] }));
+            process.exit(0);
+        }
+        console.error('panic: watch compiler crashed');
+        process.exit(2);
+        `
+    );
+    const watchBackend = createTypeScript7WatchBackend(pkg, root, { workspacePath: dir });
+    t.after(() => watchBackend.dispose());
+    await assert.rejects(
+        watchBackend.start(() => {}),
+        /TypeScript CLI watch terminated/
+    );
 });

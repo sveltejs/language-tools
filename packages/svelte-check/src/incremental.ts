@@ -471,7 +471,15 @@ export function runTypeScriptDiagnostics(
         throw new Error('Failed to locate TypeScript command-line executable.');
     }
 
-    const args = [binPath, '-p', tsconfigPath, '--pretty', 'true', '--noErrorTruncation'];
+    const args = [
+        binPath,
+        '-p',
+        tsconfigPath,
+        '--noEmit',
+        '--pretty',
+        'true',
+        '--noErrorTruncation'
+    ];
 
     if (incremental) {
         args.push('--incremental');

@@ -79,6 +79,7 @@ class DiagnosticsWatcher {
     private updateDiagnostics: any;
     private watcher: FSWatcher;
     private currentWatchedDirs = new Set<string>();
+    private currentWatchedFiles = new Set<string>();
     private userIgnored: Array<(path: string) => boolean>;
     private pendingWatcherUpdate: any;
 
@@ -149,6 +150,28 @@ class DiagnosticsWatcher {
             }
         }
         return result;
+    }
+
+    addWatchFile(filePath: string) {
+        if (!filePath) {
+            return;
+        }
+
+        const resolved = path.resolve(filePath);
+        // Skip if already covered by an existing watched directory or individual file watch.
+        // Watching the file instead of its parent directory avoids pulling the repo root into
+        // recursive watching when a root-level file (e.g. vite.config.ts) is snapshotted.
+        for (const existing of this.currentWatchedDirs) {
+            if (this.isSubDir(resolved, existing)) {
+                return;
+            }
+        }
+        if (this.currentWatchedFiles.has(resolved)) {
+            return;
+        }
+
+        this.watcher.add(resolved);
+        this.currentWatchedFiles.add(resolved);
     }
 
     addWatchDirectory(dir: string) {
@@ -575,8 +598,7 @@ export async function run(opts: SvelteCheckCliOptions) {
             watcher.scheduleDiagnostics();
         };
         svelteCheckOptions.onFileSnapshotCreated = (filePath: string) => {
-            const dirPath = path.dirname(filePath);
-            watcher.addWatchDirectory(dirPath);
+            watcher.addWatchFile(filePath);
         };
         watcher = new DiagnosticsWatcher(
             opts.workspaceUri,
