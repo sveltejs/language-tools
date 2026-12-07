@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { VERSION } from 'svelte/compiler';
 import './infer';
 import { svelte2tsx } from '../build';
 import { get_svelte2tsx_config, test_samples } from '../helpers';
@@ -11,6 +12,35 @@ describe('svelte2tsx', () => {
         },
         'ts'
     );
+
+    it('transforms each blocks with object type annotations', function () {
+        const [major, minor] = VERSION.split('.').map(Number);
+        // Svelte 5.60 fixed parsing object type annotations in each blocks.
+        if (major < 5 || (major === 5 && minor < 60)) {
+            this.skip();
+        }
+
+        const { code } = svelte2tsx(`
+<script lang="ts">
+    const rows: { i?: number }[] = [];
+</script>
+{#each rows as row: { i?: number }}{row.i}{/each}
+{#each rows as row: { i?: number }, i}{row.i}{i}{/each}
+{#each rows as row: { i?: number }, i (row.i)}{row.i}{i}{/each}
+`);
+
+        assert.ok(code.includes('for(let row of __sveltets_2_ensureArray(rows)){row.i;}'), code);
+        assert.ok(
+            code.includes('for(let row of __sveltets_2_ensureArray(rows)){let i = 1;row.i;i;}'),
+            code
+        );
+        assert.ok(
+            code.includes(
+                'for(let row of __sveltets_2_ensureArray(rows)){let i = 1;row.i;row.i;i;}'
+            ),
+            code
+        );
+    });
 
     it('keeps the order of shimPaths and leaves the array as it is', () => {
         const shimPaths = ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts'];
