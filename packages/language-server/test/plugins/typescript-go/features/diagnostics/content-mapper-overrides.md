@@ -6,6 +6,7 @@
 
 ## By design
 
+-   `fixtures/bindings`: in content mapper mode, generic inline `$props()` is hoisted as `type $$ComponentProps<T> = ...` (for `--isolatedDeclarations`), so TypeScript prints `$$ComponentProps<unknown>` instead of `$$ComponentProps` when `T` is uninferred. (For `bind:` on a non-bindable prop, svelte2tsx places the error on the directive with TypeScript's message and the middleware gives it TS6's `withNonBindableMessage`.)
 -   `fixtures/parser-error`, `fixtures/svelte-element-error`: the Svelte plugin reports the compiler error, the middleware drops the mapper's duplicate. TS6 reported it as a TS diagnostic, too.
 
 ## Need a TypeScript change or a mapper workaround
@@ -18,7 +19,6 @@
 These fixtures match TS6 because the middleware adds what TS7 doesn't report. Plain `tsc` (and editors without the middleware) still differ; svelte-check needs the same post-processing.
 
 -   `fixtures/$$props-usage`, `fixtures/invalid-import`: imports of missing `.svelte` files resolve to Svelte's ambient `declare module '*.svelte'` in TS7 (TS6 blanks it out). `unresolvedSvelteImports.ts` adds the 2307 and applies `@ts-ignore` / `@ts-expect-error` to it.
--   `fixtures/bindings`: svelte2tsx places the error of a `bind:` on a prop that isn't `$bindable()` on the directive (also for `tsc`), with TypeScript's message (`Type '"x"' is not assignable to type ...`); the middleware gives it TS6's message (`withNonBindableMessage`).
 
 ## Known differences without a fixture
 
