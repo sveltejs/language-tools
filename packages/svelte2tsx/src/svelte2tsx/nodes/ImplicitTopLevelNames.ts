@@ -83,7 +83,8 @@ export class ImplicitTopLevelNames {
             .some((child) => this.isNodeStartsWithObjectLiteral(child));
     }
 
-    modifyCode(rootVariables: Set<string>) {
+    modifyCode(rootVariables: Set<string>): string[] {
+        const declared: string[] = [];
         for (const node of this.map.values()) {
             const names = getNamesFromLabeledStatement(this.ts, node);
             if (names.length === 0) {
@@ -91,6 +92,7 @@ export class ImplicitTopLevelNames {
             }
 
             const implicitTopLevelNames = names.filter((name) => !rootVariables.has(name));
+            declared.push(...implicitTopLevelNames);
             const pos = node.label.getStart();
 
             if (this.hasOnlyImplicitTopLevelNames(names, implicitTopLevelNames)) {
@@ -105,6 +107,7 @@ export class ImplicitTopLevelNames {
                 });
             }
         }
+        return declared;
     }
 
     private hasOnlyImplicitTopLevelNames(names: string[], implicitTopLevelNames: string[]) {

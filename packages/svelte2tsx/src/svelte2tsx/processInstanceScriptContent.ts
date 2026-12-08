@@ -250,7 +250,7 @@ export function processInstanceScriptContent(
         }
 
         if (ts.isFunctionDeclaration(node)) {
-            exportedNames.handleExportFunctionOrClass(node);
+            exportedNames.handleFunctionDeclaration(node, parent);
         }
 
         if (ts.isClassDeclaration(node)) {
@@ -382,7 +382,7 @@ export function processInstanceScriptContent(
     );
 
     // declare implicit reactive variables we found in the script
-    implicitTopLevelNames.modifyCode(rootScope.declared);
+    const implicitReactiveNames = implicitTopLevelNames.modifyCode(rootScope.declared);
     implicitStoreValues.modifyCode(astOffset, str);
 
     // move interfaces and types out of the render function if they are referenced
@@ -393,13 +393,32 @@ export function processInstanceScriptContent(
     }
 
     exportedNames.hoistableInterfaces.addDisallowed(implicitStoreValues.getAccessedStores());
+    if (spanMapGenerator) {
+        exportedNames.hoistableInterfaces.addDisallowed(implicitReactiveNames);
+        const genericRefs = generics.getReferences();
+        exportedNames.registerPublicTypes(genericRefs);
+        events.registerPublicTypes(exportedNames.hoistableInterfaces, genericRefs);
+    }
 
-    const hoisted = exportedNames.hoistableInterfaces.moveHoistableInterfaces(
+    const alreadyMovedNames = new Set(nodesToMove.map((n) => n.name.text));
+    const { hoistable, hoistedPropsUsesGenerics } =
+        exportedNames.hoistableInterfaces.computeHoistable(
+            generics.getReferences(),
+            alreadyMovedNames
+        );
+    if (spanMapGenerator) {
+        exportedNames.finalizeInlinePropsType(generics, hoistedPropsUsesGenerics);
+    }
+    const hoisted = exportedNames.hoistableInterfaces.moveComputedHoistable(
+        hoistable,
         str,
         astOffset,
         script.start + 1, // +1 because imports are also moved at that position, and we want to move interfaces after imports
-        generics.getReferences()
+        new Set(nodesToMove)
     );
+    if (spanMapGenerator) {
+        exportedNames.finalizeUntypedPropsType(script.start + 1);
+    }
 
     if (mode === 'dts') {
         // Transform interface declarations to type declarations because indirectly
