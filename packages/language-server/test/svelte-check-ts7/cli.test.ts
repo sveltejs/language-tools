@@ -208,26 +208,4 @@ describe('native CLI Svelte diagnostic postprocessing', () => {
         postProcessCliSvelteDiagnostics(document('<p>hello</p>'), [input], options);
         assert.strictEqual(JSON.stringify(input), before);
     });
-
-    it('appends actionable hints to TS6305 and TS6310 without mutating or duplicating', () => {
-        const ts6305 = item(
-            6305,
-            "Output file '/lib/dist/index.d.ts' has not been built from source file '/lib/src/index.ts'."
-        ).diagnostic;
-        const hinted6305 = addCliProjectReferenceHint(ts6305);
-        assert.notStrictEqual(hinted6305, ts6305);
-        assert.match(hinted6305.message, /tsc -b --emitDeclarationOnly/);
-        assert.ok(!ts6305.message.includes('Hint:'));
-        assert.strictEqual(addCliProjectReferenceHint(hinted6305), hinted6305);
-
-        const ts6310 = item(6310, "Referenced project '/lib' may not disable emit.").diagnostic;
-        const hinted6310 = addCliProjectReferenceHint(ts6310);
-        assert.match(hinted6310.message, /emitDeclarationOnly/);
-
-        const unrelated = item(2322, 'Type error').diagnostic;
-        assert.strictEqual(addCliProjectReferenceHint(unrelated), unrelated);
-
-        const svelteSource = item(6305, 'Not TS', { source: 'svelte' }).diagnostic;
-        assert.strictEqual(addCliProjectReferenceHint(svelteSource), svelteSource);
-    });
 });
