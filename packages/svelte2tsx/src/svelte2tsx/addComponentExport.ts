@@ -25,6 +25,8 @@ export interface AddComponentExportPara {
     mode: 'ts' | 'dts' | 'tsx';
     generics: Generics;
     usesSlots: boolean;
+    slots?: Map<string, Map<string, string>>;
+    uses$$SlotsInterface?: boolean;
     isSvelte5: boolean;
     hasTopLevelAwait: boolean;
     noSvelteComponentTyped?: boolean;
@@ -63,6 +65,30 @@ export function addComponentExport(params: AddComponentExportPara) {
     }
 }
 
+function getStaticSlotsType(
+    slots: Map<string, Map<string, string>> | undefined,
+    uses$$SlotsInterface: boolean | undefined
+): string | undefined {
+    if (uses$$SlotsInterface) {
+        return undefined;
+    }
+    if (!slots || slots.size === 0) {
+        return '{}';
+    }
+    for (const attrs of slots.values()) {
+        if (attrs.size > 0) {
+            return undefined;
+        }
+    }
+    return (
+        '{' +
+        Array.from(slots.keys())
+            .map((name) => `'${name}': {}`)
+            .join(', ') +
+        '}'
+    );
+}
+
 function addGenericsComponentExport({
     events,
     canHaveAnyProp,
@@ -75,6 +101,8 @@ function addGenericsComponentExport({
     isTsFile,
     generics,
     usesSlots,
+    slots,
+    uses$$SlotsInterface,
     isSvelte5,
     noSvelteComponentTyped,
     hasTopLevelAwait,
@@ -92,6 +120,51 @@ function addGenericsComponentExport({
 
     const doc = componentDocumentation.getFormatted();
     const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+
+    if (spanMapGenerator && isSvelte5 && useTSSyntax && (mode !== 'dts' || isTsFile)) {
+        const genericRefs = generics.getReferences();
+        const staticPropsType = exportedNames.getStaticPropsType(canHaveAnyProp, generics);
+        const staticEventsType = events.toTypeString(
+            exportedNames.hoistableInterfaces,
+            exportedNames.isRunesMode(),
+            genericRefs
+        );
+        const staticSlotsType = getStaticSlotsType(slots, uses$$SlotsInterface);
+        const staticExportsType = exportedNames.getStaticExportsType(generics);
+
+        if (staticPropsType && staticEventsType && staticSlotsType && staticExportsType) {
+            const eventsSlotsType = [];
+            if (events.hasEvents() || !exportedNames.isRunesMode()) {
+                eventsSlotsType.push(`$$events?: ${staticEventsType}`);
+            }
+            if (usesSlots) {
+                eventsSlotsType.push(`$$slots?: ${staticSlotsType}`);
+                eventsSlotsType.push(`children?: any`);
+            }
+            const propsType =
+                !canHaveAnyProp && exportedNames.hasNoProps()
+                    ? `{${eventsSlotsType.join(', ')}}`
+                    : `${staticPropsType} & {${eventsSlotsType.join(', ')}}`;
+            const bindingsType = exportedNames.createBindingsTypeStr();
+            const componentName = className || '$$Component';
+            const initializer =
+                mode === 'dts' ? 'null as any' : `__sveltets_2_any(${internalHelpers.renderName})`;
+
+            str.append(
+                `\ninterface $$IsomorphicComponent {\n` +
+                    `    new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${staticPropsType + (usesSlots ? '& {children?: any}' : '')}>): import('svelte').SvelteComponent<${staticPropsType}, ${staticEventsType}, ${staticSlotsType}> & { $$bindings?: ${bindingsType} } & ${staticExportsType};\n` +
+                    `    ${genericsDef}(internal: unknown, props: ${propsType}): ${staticExportsType};\n` +
+                    `    z_$$bindings?: ${bindingsType};\n` +
+                    `}\n` +
+                    `${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}: $$IsomorphicComponent = ${initializer};\n` +
+                    surroundWithIgnoreComments(
+                        `type ${componentName}${typeAliasGenericsDef} = InstanceType<typeof ${componentName}${genericsRef}>;\n`
+                    ) +
+                    `export default ${componentName};`
+            );
+            return;
+        }
+    }
 
     function returnType(forPart: string) {
         return `ReturnType<__sveltets_Render${genericsRef}['${forPart}']>`;
@@ -247,6 +320,9 @@ function addSimpleComponentExport({
     usesAccessors,
     str,
     usesSlots,
+    slots,
+    uses$$SlotsInterface,
+    generics,
     noSvelteComponentTyped,
     isSvelte5,
     hasTopLevelAwait,
@@ -274,11 +350,47 @@ function addSimpleComponentExport({
     const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
     const componentName = className || '$$Component';
 
+    const isFnComponent =
+        isSvelte5 && exportedNames.isRunesMode() && !usesSlots && !events.hasEvents();
+    const canAnnotate = !!spanMapGenerator && isSvelte5 && (mode !== 'dts' || isTsFile);
+    let staticComponentType: string | undefined;
+    let staticJsDocComponentType: string | undefined;
+    if (canAnnotate) {
+        const staticPropsType = exportedNames.getStaticPropsType(canHaveAnyProp, generics);
+        const staticExportsType = exportedNames.getStaticExportsType(generics);
+        const staticBindingsType = exportedNames.createBindingsTypeStr();
+        if (isFnComponent) {
+            if (staticPropsType && staticExportsType) {
+                const bindingsArg = exportedNames.hasBindings()
+                    ? surroundWithIgnoreComments(staticBindingsType)
+                    : staticBindingsType;
+                staticComponentType = `import("svelte").Component<${staticPropsType}, ${staticExportsType}, ${bindingsArg}>`;
+                staticJsDocComponentType = `import("svelte").Component<${staticPropsType}, ${staticExportsType}, ${staticBindingsType}>`;
+            }
+        } else {
+            const staticEventsType = events.toTypeString(
+                exportedNames.hoistableInterfaces,
+                false,
+                []
+            );
+            const staticSlotsType = getStaticSlotsType(slots, uses$$SlotsInterface);
+            if (staticPropsType && staticEventsType && staticSlotsType && staticExportsType) {
+                const prefix = mode === 'dts' ? '$$__sveltets_2_' : '__sveltets_2_';
+                const effectivePropsType = usesSlots
+                    ? `${prefix}PropsWithChildren<${staticPropsType}, ${staticSlotsType}>`
+                    : staticPropsType;
+                staticComponentType = `${prefix}IsomorphicComponent<${effectivePropsType}, ${staticEventsType}, ${staticSlotsType}, ${staticExportsType}, ${staticBindingsType}>`;
+                staticJsDocComponentType = staticComponentType;
+            }
+        }
+    }
+
     let statement: string;
     if (mode === 'dts') {
-        if (isSvelte5 && exportedNames.isRunesMode() && !usesSlots && !events.hasEvents()) {
+        const typeAnnotation = staticComponentType ? `: ${staticComponentType}` : '';
+        if (isFnComponent) {
             statement =
-                `\n${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_fn_component(${renderCall});\n` +
+                `\n${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${typeAnnotation} = __sveltets_2_fn_component(${renderCall});\n` +
                 `type ${componentName} = ReturnType<typeof ${componentName}>;\n` +
                 `export default ${componentName};`;
         } else if (isSvelte5) {
@@ -303,7 +415,7 @@ function addSimpleComponentExport({
 declare function $$__sveltets_2_isomorphic_component<
     Props extends Record<string, any>, Events extends Record<string, any>, Slots extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
 >(klass: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }): $$__sveltets_2_IsomorphicComponent<Props, Events, Slots, Exports, Bindings>;\n`) +
-                `${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = $$__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
+                `${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${typeAnnotation} = $$__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
                 // TODO for JS files the d.ts output of this type is broken: TypeScript's declaration emit for JS files
                 // re-serializes TS-syntax type aliases and drops the module qualifier of `import('svelte').SvelteComponent`
                 // in the process, so the d.ts references `SvelteComponent` without importing it. This happens even when
@@ -348,9 +460,15 @@ declare function $$__sveltets_2_isomorphic_component<
             // When emitting JSDoc (JS files in incremental mode), we use @typedef instead of
             // TS type syntax, and must export the const so declaration-merging with @typedef works.
             const useTypeScriptSyntax = isTsFile || !emitJsDoc;
-            if (exportedNames.isRunesMode() && !usesSlots && !events.hasEvents()) {
+            const jsDocType =
+                !useTypeScriptSyntax && staticJsDocComponentType
+                    ? `/** @type {${staticJsDocComponentType}} */\n`
+                    : '';
+            const tsType =
+                useTypeScriptSyntax && staticComponentType ? `: ${staticComponentType}` : '';
+            if (isFnComponent) {
                 statement =
-                    `\n${awaitDeclaration}${doc}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_fn_component(${renderCall});\n` +
+                    `\n${awaitDeclaration}${doc}${jsDocType}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${tsType} = __sveltets_2_fn_component(${renderCall});\n` +
                     // Surround the type with ignore comments so it is filtered out from go-to-definition etc,
                     // which for some editors can cause duplicates
                     surroundWithIgnoreComments(
@@ -361,7 +479,7 @@ declare function $$__sveltets_2_isomorphic_component<
                     `export default ${componentName};`;
             } else {
                 statement =
-                    `\n${awaitDeclaration}${doc}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
+                    `\n${awaitDeclaration}${doc}${jsDocType}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${tsType} = __sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
                     surroundWithIgnoreComments(
                         useTypeScriptSyntax
                             ? `type ${componentName} = InstanceType<typeof ${componentName}>;\n`

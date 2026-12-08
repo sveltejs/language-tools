@@ -561,7 +561,7 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
         // the constraints of all signatures, from the generics attribute
         const generic = declarationOf(emit, 'Generic.d.svelte.ts');
         const copies = generic.text.split('T extends {').length - 1;
-        assert.ok(copies >= 5, `${copies} copies`);
+        assert.ok(copies >= 4, `${copies} copies`);
         for (let i = 0; i < copies; i++) {
             assert.deepEqual(
                 originalOf(generic, '‸T extends {', i),
@@ -575,9 +575,8 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
             );
         }
         assert.deepEqual(
-            originalOf(generic, '        ‸items: T[];'),
-            null,
-            'an inferred property has no original'
+            originalOf(generic, '    ‸items: T[];'),
+            positionIn(src('Generic.svelte'), '‸items: T[]')
         );
         assert.deepEqual(
             originalOf(generic, 'items: ‸T[];'),
@@ -740,6 +739,13 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
         const withoutMapUrl = (text) => text.replace(/\n\/\/# sourceMappingURL=.*\n?$/, '\n');
         for (const file of svelteFiles) {
             const name = path.basename(file, '.svelte');
+            if (name === 'Generic') {
+                // Content-mapper mode hoists generic `$$ComponentProps<...>` and omits `__sveltets_Render`
+                const emitted = withoutMapUrl(emit.outputs.get(`${name}.d.svelte.ts`));
+                assert.ok(emitted.includes('type $$ComponentProps<T extends {'), emitted);
+                assert.ok(!emitted.includes('__sveltets_Render'), emitted);
+                continue;
+            }
             assert.equal(
                 withoutMapUrl(emit.outputs.get(`${name}.d.svelte.ts`)),
                 plain.outputs.get(`${name}.svelte.d.ts`),
@@ -785,5 +791,228 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
                 assert.fail(`${path.basename(typescript)}:\n${error.stdout}${error.stderr}`);
             }
         }
+    });
+});
+
+describe('with TypeScript 7: isolatedDeclarations', () => {
+    function createIsolatedProject(files, extraCompilerOptions = {}) {
+        const dir = createProject(
+            {},
+            {
+                'package.json': JSON.stringify({ type: 'module' }),
+                'tsconfig.json': JSON.stringify({
+                    compilerOptions: {
+                        strict: true,
+                        noUnusedLocals: true,
+                        exactOptionalPropertyTypes: true,
+                        noEmit: true,
+                        declaration: true,
+                        isolatedDeclarations: true,
+                        module: 'esnext',
+                        moduleResolution: 'bundler',
+                        types: [],
+                        ...extraCompilerOptions
+                    },
+                    include: ['src/**/*'],
+                    contentMappers: [{ package: '@sveltejs/ts-content-mapper' }]
+                }),
+                ...files
+            }
+        );
+        const nodeModules = path.join(dir, 'node_modules');
+        fs.mkdirSync(path.join(nodeModules, '@sveltejs'), { recursive: true });
+        fs.symlinkSync(typescript7, path.join(nodeModules, 'typescript'));
+        fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
+        fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
+        return dir;
+    }
+
+    function runTsc(dir) {
+        try {
+            return {
+                ok: true,
+                output: execFileSync(
+                    process.execPath,
+                    [
+                        path.join(typescript7, 'bin', 'tsc'),
+                        '-p',
+                        dir,
+                        '--runExternalCode',
+                        '--pretty',
+                        'false'
+                    ],
+                    {
+                        encoding: 'utf-8',
+                        env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
+                    }
+                )
+            };
+        } catch (error) {
+            return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
+        }
+    }
+
+    it('checks Svelte components with statically knowable types without isolatedDeclarations errors', () => {
+        const dir = createIsolatedProject({
+            'src/types.ts': 'export interface Box<T> { value: T }\n',
+            'src/Greeting.svelte':
+                '<script lang="ts">\n    let { name }: { name: string } = $props();\n</script>\n<p>Hello {name}</p>\n',
+            'src/InterfaceProps.svelte':
+                '<script lang="ts">\n    interface Props { title: string; count?: number }\n    let { title, count = 0 }: Props = $props();\n</script>\n<h1>{title} {count}</h1>\n',
+            'src/ImportedGenericProps.svelte':
+                '<script lang="ts">\n    import type { Box } from "./types.js";\n    interface Item { id: number }\n    let { value }: Box<Item> = $props();\n</script>\n<p>{value.id}</p>\n',
+            'src/Bindable.svelte':
+                '<script lang="ts">\n    let { value = $bindable("") }: { value?: string } = $props();\n</script>\n<p>{value}</p>\n',
+            'src/Exports.svelte': `<script lang="ts">
+    interface Result { ok: boolean }
+    let { name }: { name: string } = $props();
+    export const version: number = 1;
+    export const tag = "v1";
+    export const double = (n: number): number => n * 2;
+    export function greet(prefix: string = "hi"): string { return prefix + name; }
+    export function parse(x: string): number;
+    export function parse(x: number): string;
+    export function parse(x: string | number): string | number { return typeof x === "string" ? x.length : String(x); }
+    export function check(): Result { return { ok: true }; }
+</script>
+<p>{name}</p>
+`,
+            'src/Generic.svelte': `<script lang="ts" generics="T extends { id: string }, K extends keyof T = keyof T">
+    let { items, key }: { items: T[]; key: K } = $props();
+    export function first(): T | undefined { return items[0]; }
+</script>
+{#each items as item}{item[key]}{/each}
+`,
+            'src/NoProps.svelte':
+                '<script lang="ts">\n    let count = $state(0);\n</script>\n<p>{count}</p>\n',
+            'src/UntypedProps.svelte':
+                '<script lang="ts">\n    let { a = "hi", b = 1, c } = $props();\n</script>\n<p>{a}{b}{c}</p>\n',
+            'src/TopLevelAwait.svelte':
+                '<script lang="ts">\n    let { name }: { name: string } = $props();\n    const ready = await Promise.resolve(true);\n</script>\n<p>{name}{ready}</p>\n',
+            'src/EmptySlot.svelte':
+                '<script lang="ts">\n    let { name }: { name: string } = $props();\n</script>\n<p>{name}</p><slot />\n',
+            'src/LegacyTyped.svelte':
+                '<script lang="ts">\n    export let name: string;\n    export let count: number = 1;\n    export let flag = false;\n</script>\n<p>{name}{count}{flag}</p>\n',
+            'src/LegacyEvents.svelte': `<script lang="ts">
+    import { createEventDispatcher } from "svelte";
+    interface Detail { id: number }
+    const dispatch = createEventDispatcher<{ select: Detail }>();
+    export let id: number;
+</script>
+<button onclick={() => dispatch("select", { id })}>{id}</button>
+`,
+            'src/ModuleScript.svelte': `<script module lang="ts">
+    export const FOO: string = "bar";
+</script>
+<script lang="ts">
+    let { name }: { name: string } = $props();
+</script>
+<p>{name}{FOO}</p>
+`,
+            'src/NoScript.svelte': '<p>Hello</p>\n',
+            'src/index.ts': `export { default as Greeting } from "./Greeting.svelte";
+export { default as InterfaceProps } from "./InterfaceProps.svelte";
+export { default as Bindable } from "./Bindable.svelte";
+export { default as Exports } from "./Exports.svelte";
+export { default as Generic } from "./Generic.svelte";
+export { default as NoScript } from "./NoScript.svelte";
+`
+        });
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, true, res.output);
+    });
+
+    it('emits valid declarations under emitDeclarationOnly + isolatedDeclarations', () => {
+        const dir = createIsolatedProject(
+            {
+                'src/Greeting.svelte':
+                    '<script lang="ts">\n    let { name }: { name: string } = $props();\n    export function greet(): string { return name; }\n</script>\n<p>Hello {name}</p>\n',
+                'src/Generic.svelte':
+                    '<script lang="ts" generics="T extends string">\n    let { item }: { item: T } = $props();\n</script>\n<p>{item}</p>\n'
+            },
+            { noEmit: false, emitDeclarationOnly: true, rootDir: 'src', outDir: 'dist' }
+        );
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, true, res.output);
+        const greetingDts = fs.readFileSync(
+            path.join(dir, 'dist', 'Greeting.d.svelte.ts'),
+            'utf-8'
+        );
+        assert.match(
+            greetingDts,
+            /declare const Greeting__SvelteComponent_: import\("svelte"\)\.Component<\$\$ComponentProps, \{/
+        );
+        const genericDts = fs.readFileSync(path.join(dir, 'dist', 'Generic.d.svelte.ts'), 'utf-8');
+        assert.match(genericDts, /type \$\$ComponentProps<T extends string>/);
+    });
+
+    it('does not report a duplicate TS2344 error for mistyped $bindable()', () => {
+        const dir = createIsolatedProject({
+            'src/BadBindable.svelte':
+                '<script lang="ts">\n    let { bad = $bindable() }: { good: string } = $props();\n</script>\n<p>{bad}</p>\n'
+        });
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, false);
+        assert.match(res.output, /error TS2339/);
+        assert.doesNotMatch(res.output, /error TS2344/);
+    });
+
+    it('still reports isolatedDeclarations errors when component types genuinely require inference', () => {
+        const dir = createIsolatedProject({
+            'src/UntypedExport.svelte':
+                '<script lang="ts">\n    let { name }: { name: string } = $props();\n    export function greet() { return name; }\n</script>\n<p>{name}</p>\n'
+        });
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, false);
+        assert.match(res.output, /error TS9010/);
+    });
+
+    it('falls back safely without broken hoisting or invalid static types (non-isolatedDeclarations)', () => {
+        const dir = createIsolatedProject(
+            {
+                'src/UntypedGeneric.svelte':
+                    '<script lang="ts" generics="T extends string">\n    let { item = "" as T } = $props();\n</script>\n{item}\n',
+                'src/UntypedGenericConsumer.svelte':
+                    '<script lang="ts">\n    import UntypedGeneric from "./UntypedGeneric.svelte";\n</script>\n<UntypedGeneric item={123} />\n',
+                'src/ConstrainedLocal.svelte': `<script lang="ts">
+    class Local {}
+    interface Result<T extends Local = Local> { value: T }
+    export function result(): Result { return { value: new Local() }; }
+</script>
+`,
+                'src/ComputedMember.svelte': `<script lang="ts">
+    const key = Symbol();
+    interface Result { [key]: string }
+    export function result(): Result { return { [key]: "ok" }; }
+</script>
+`,
+                'src/MergedInterface.svelte': `<script lang="ts">
+    interface Result { a: string }
+    interface Result { b: number }
+    export function result(): Result { return { a: "hi", b: 1 }; }
+</script>
+`,
+                'src/DestructuredTypeof.svelte': `<script lang="ts">
+    export function f({ x }: { x: string }): typeof x { return x; }
+    export const g = function self(): typeof self { return self; };
+</script>
+`
+            },
+            { declaration: false, isolatedDeclarations: false, noUnusedLocals: false }
+        );
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, false);
+        // UntypedGenericConsumer must still reject `item={123}` against `T extends string`
+        assert.match(res.output, /UntypedGenericConsumer\.svelte.*error TS2322/);
+        // None of the safe-fallback components should have any errors
+        assert.doesNotMatch(res.output, /ConstrainedLocal\.svelte/);
+        assert.doesNotMatch(res.output, /ComputedMember\.svelte/);
+        assert.doesNotMatch(res.output, /MergedInterface\.svelte/);
+        assert.doesNotMatch(res.output, /DestructuredTypeof\.svelte/);
     });
 });

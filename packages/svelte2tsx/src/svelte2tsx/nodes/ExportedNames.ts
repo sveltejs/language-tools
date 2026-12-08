@@ -13,6 +13,7 @@ import {
 import { HoistableInterfaces } from './HoistableInterfaces';
 import { isKitErrorFile } from '../../helpers/sveltekit';
 import { mapCopy, mapGenerated, SpanMapGenerator } from '../../utils/spanMap';
+import type { Generics } from './Generics';
 
 export function is$$PropsDeclaration(
     ts: TsFacade,
@@ -24,6 +25,7 @@ export function is$$PropsDeclaration(
 interface ExportedName {
     isLet: boolean;
     type?: string;
+    typeNode?: ts.TypeNode;
     identifierText?: string;
     required?: boolean;
     doc?: string;
@@ -43,6 +45,11 @@ interface ExportedName {
      * the props and exports types map there
      */
     docStart?: number;
+}
+
+interface SynthesizedStaticType {
+    type: string;
+    typeScopes: Array<{ typeNodes: ts.Node[]; localTypeParams: string[] }>;
 }
 
 export class ExportedNames {
@@ -67,6 +74,22 @@ export class ExportedNames {
         comment: '',
         /** The TS type */
         type: '',
+        /** The AST type node of the `$props()` annotation, if user-annotated */
+        typeNode: undefined as ts.TypeNode | undefined,
+        /** Deferred inline `$props()` declaration for generic hoisting in content-mapper mode */
+        inlineVarDecl: undefined as ts.VariableDeclaration | undefined,
+        /** Deferred untyped `$props()` alias for hoisting in content-mapper mode */
+        untypedProps: undefined as
+            | {
+                  node: ts.VariableDeclaration;
+                  propsStr: string;
+                  annotate: boolean;
+                  valueDeps: string[];
+                  typeNodes: ts.TypeNode[];
+              }
+            | undefined,
+        /** Generic references appended to `$$ComponentProps` when hoisted with component generics */
+        genericRefs: '',
         /** Original start of `type` or `comment`, if it's the user's */
         start: undefined as number | undefined,
         bindings: [] as string[]
@@ -79,6 +102,12 @@ export class ExportedNames {
             declaration: ts.VariableDeclarationList;
         }
     >();
+    private functionDeclarations = new Map<string, ts.FunctionDeclaration[]>();
+    private variableDeclarations = new Map<
+        string,
+        { decl: ts.VariableDeclaration; isConst: boolean; kitSnapshot?: boolean }
+    >();
+    private synthesizedStaticTypes = new Map<string, SynthesizedStaticType | null>();
     private doneDeclarationTransformation = new Set<ts.VariableDeclarationList>();
     /** Name → original start of the name */
     private getters = new Map<string, number>();
@@ -94,7 +123,7 @@ export class ExportedNames {
         private emitJsDoc: boolean,
         private spanMapGenerator?: SpanMapGenerator
     ) {
-        this.hoistableInterfaces = new HoistableInterfaces(ts);
+        this.hoistableInterfaces = new HoistableInterfaces(ts, !!spanMapGenerator);
     }
 
     /**
@@ -114,9 +143,16 @@ export class ExportedNames {
 
     handleVariableStatement(node: ts.VariableStatement, parent: ts.Node): void {
         const exportModifier = findExportKeyword(this.ts, node);
+        const isConst = node.declarationList.flags === this.ts.NodeFlags.Const;
+        if (this.spanMapGenerator && this.ts.isSourceFile(parent)) {
+            for (const decl of node.declarationList.declarations) {
+                if (this.ts.isIdentifier(decl.name)) {
+                    this.variableDeclarations.set(decl.name.text, { decl, isConst });
+                }
+            }
+        }
         if (exportModifier) {
             const isLet = node.declarationList.flags === this.ts.NodeFlags.Let;
-            const isConst = node.declarationList.flags === this.ts.NodeFlags.Const;
 
             this.handleExportedVariableDeclarationList(node.declarationList, (_, ...args) =>
                 this.addExportForBindingPattern(...args)
@@ -132,6 +168,13 @@ export class ExportedNames {
                         const isKitExport =
                             internalHelpers.isKitRouteFile(this.basename) &&
                             n.name.getText() === 'snapshot';
+                        if (isKitExport && !type && this.spanMapGenerator) {
+                            this.variableDeclarations.set(n.name.text, {
+                                decl: n,
+                                isConst: true,
+                                kitSnapshot: true
+                            });
+                        }
                         // TS types are not allowed in JS files, but TS will still pick it up and the ignore comment will filter out the error
                         const kitType =
                             isKitExport && !type ? `: import('./$types.js').Snapshot` : '';
@@ -163,6 +206,18 @@ export class ExportedNames {
         }
     }
 
+    handleFunctionDeclaration(node: ts.FunctionDeclaration, parent: ts.Node): void {
+        if (this.spanMapGenerator && this.ts.isSourceFile(parent) && node.name) {
+            const existing = this.functionDeclarations.get(node.name.text);
+            if (existing) {
+                existing.push(node);
+            } else {
+                this.functionDeclarations.set(node.name.text, [node]);
+            }
+        }
+        this.handleExportFunctionOrClass(node);
+    }
+
     handleExportFunctionOrClass(node: ts.ClassDeclaration | ts.FunctionDeclaration): void {
         const exportModifier = findExportKeyword(this.ts, node);
         if (!exportModifier) {
@@ -173,7 +228,7 @@ export class ExportedNames {
         this.addGetter(node.name);
 
         // Can't export default here
-        if (node.name) {
+        if (node.name && !this.exports.has(node.name.text)) {
             this.addExport(node.name, false);
         }
     }
@@ -246,6 +301,7 @@ export class ExportedNames {
             this.hoistableInterfaces.analyze$propsRune(node);
 
             const props_type = node.type;
+            this.$props.typeNode = props_type;
             const type_name = props_type.getText();
             if (this.ts.isTypeReferenceNode(props_type)) {
                 this.$props.type = type_name;
@@ -254,22 +310,11 @@ export class ExportedNames {
                 // Create a virtual type alias for the unnamed generic and reuse it for the props return type
                 // so that rename, find references etc works seamlessly across components
                 this.$props.type = '$$ComponentProps';
-                preprendStr(
-                    this.str,
-                    props_type.pos + this.astOffset,
-                    `;type ${this.$props.type} = `
-                );
-                this.str.appendLeft(props_type.end + this.astOffset, ';');
-                this.str.move(
-                    props_type.pos + this.astOffset,
-                    props_type.end + this.astOffset,
-                    this.getInsertPosForComponentProps(node)
-                );
-                this.str.appendRight(
-                    props_type.end + this.astOffset,
-                    // so that semantic tokens ignore it, preventing an overlap of tokens
-                    surroundWithIgnoreComments(this.$props.type)
-                );
+                if (this.spanMapGenerator) {
+                    this.$props.inlineVarDecl = node;
+                } else {
+                    this.emitInlinePropsAlias(node, props_type, '', '');
+                }
             }
 
             return;
@@ -329,6 +374,8 @@ export class ExportedNames {
         let propsStr = '';
         let withUnknown = false;
         let props = [];
+        const untypedValueDeps: string[] = [];
+        const untypedTypeNodes: ts.TypeNode[] = [];
 
         const isKitRouteFile = internalHelpers.isKitRouteFile(this.basename);
         const isKitLayoutFile = isKitRouteFile && this.basename.includes('layout');
@@ -380,7 +427,8 @@ export class ExportedNames {
                         const type = !initializer
                             ? 'any'
                             : this.ts.isAsExpression(initializer)
-                              ? initializer.type.getText()
+                              ? (untypedTypeNodes.push(initializer.type),
+                                initializer.type.getText())
                               : this.ts.isStringLiteral(initializer)
                                 ? 'string'
                                 : this.ts.isNumericLiteral(initializer)
@@ -390,7 +438,8 @@ export class ExportedNames {
                                     ? 'boolean'
                                     : this.ts.isIdentifier(initializer) &&
                                         initializer.text !== 'undefined'
-                                      ? `typeof ${initializer.text}`
+                                      ? (untypedValueDeps.push(initializer.text),
+                                        `typeof ${initializer.text}`)
                                       : this.ts.isArrowFunction(initializer)
                                         ? 'Function'
                                         : this.ts.isObjectLiteralExpression(initializer)
@@ -430,13 +479,23 @@ export class ExportedNames {
         const annotate = props.length > 0 || withUnknown;
         if (this.isTsFile) {
             this.$props.type = '$$ComponentProps';
-            preprendStr(
-                this.str,
-                this.getInsertPosForComponentProps(node),
-                surroundWithIgnoreComments(`;type $$ComponentProps = ${propsStr};`)
-            );
-            if (annotate) {
-                preprendStr(this.str, node.name.end + this.astOffset, `: ${this.$props.type}`);
+            if (this.spanMapGenerator) {
+                this.$props.untypedProps = {
+                    node,
+                    propsStr,
+                    annotate,
+                    valueDeps: untypedValueDeps,
+                    typeNodes: untypedTypeNodes
+                };
+            } else {
+                preprendStr(
+                    this.str,
+                    this.getInsertPosForComponentProps(node),
+                    surroundWithIgnoreComments(`;type $$ComponentProps = ${propsStr};`)
+                );
+                if (annotate) {
+                    preprendStr(this.str, node.name.end + this.astOffset, `: ${this.$props.type}`);
+                }
             }
         } else {
             this.$props.comment = '/** @type {$$ComponentProps} */';
@@ -674,6 +733,7 @@ export class ExportedNames {
                 declaration,
                 isLet,
                 type: type?.getText(),
+                typeNode: type ?? undefined,
                 identifierText: target.text,
                 required,
                 doc: doc?.text,
@@ -707,6 +767,7 @@ export class ExportedNames {
             this.exports.set(name.text, {
                 isLet: isLet || existingDeclaration?.isLet,
                 type: typeText || existingDeclaration?.type,
+                typeNode: type || existingDeclaration?.typeNode,
                 identifierText: target.text,
                 required: required || existingDeclaration?.required,
                 doc: doc?.text || existingDeclaration?.doc,
@@ -719,6 +780,7 @@ export class ExportedNames {
             this.exports.set(name.text, {
                 isLet: isLet || existingDeclaration?.isLet,
                 type: existingDeclaration?.type,
+                typeNode: existingDeclaration?.typeNode,
                 required: existingDeclaration?.required,
                 doc: existingDeclaration?.doc,
                 isNamedExport,
@@ -793,7 +855,11 @@ export class ExportedNames {
 
         if (this.isRunesMode()) {
             if (this.$props.type) {
-                return '{} as any as ' + this.copy(this.$props.type, this.$props.start);
+                return (
+                    '{} as any as ' +
+                    this.copy(this.$props.type, this.$props.start) +
+                    this.$props.genericRefs
+                );
             }
 
             if (this.$props.comment) {
@@ -986,6 +1052,547 @@ export class ExportedNames {
 
     enterRunesMode() {
         this.isRunes = true;
+    }
+
+    hasBindings(): boolean {
+        return this.isRunesMode() && this.$props.bindings.length > 0;
+    }
+
+    createBindingsTypeStr(): string {
+        if (this.isRunesMode()) {
+            if (this.$props.bindings.length === 0) {
+                return '""';
+            }
+            return this.$props.bindings.map((b) => JSON.stringify(b)).join(' | ');
+        }
+        return 'string';
+    }
+
+    /**
+     * Registers all public export type dependencies with `hoistableInterfaces`
+     * before hoisting is computed (content-mapper mode only).
+     */
+    registerPublicTypes(allowedGenerics: string[]): void {
+        if (!this.spanMapGenerator) {
+            return;
+        }
+        if (this.$props.untypedProps?.typeNodes.length) {
+            this.hoistableInterfaces.addPublicTypeNodes(
+                this.$props.untypedProps.typeNodes,
+                allowedGenerics
+            );
+        }
+        if (!this.isTsFile) {
+            return;
+        }
+        for (const [key, value] of this.exports.entries()) {
+            if (value.typeNode) {
+                this.hoistableInterfaces.addPublicTypeNodes([value.typeNode], allowedGenerics);
+            } else if (!value.type) {
+                const synthesized = this.getSynthesizedStaticType(key, value);
+                if (synthesized) {
+                    for (const scope of synthesized.typeScopes) {
+                        if (scope.typeNodes.length) {
+                            this.hoistableInterfaces.addPublicTypeNodes(scope.typeNodes, [
+                                ...allowedGenerics,
+                                ...scope.localTypeParams
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Emits the deferred inline `type $$ComponentProps<...> = ...` alias before hoisting moves it
+     * (content-mapper mode only).
+     */
+    finalizeInlinePropsType(generics: Generics, hoistWithGenerics: boolean): void {
+        const node = this.$props.inlineVarDecl;
+        const props_type = this.$props.typeNode;
+        if (!node || !props_type) {
+            return;
+        }
+        const defGenerics = hoistWithGenerics ? generics.toTypeAliasDefinitionString() : '';
+        const refGenerics = hoistWithGenerics ? generics.toReferencesString() : '';
+        this.$props.genericRefs = refGenerics;
+        this.emitInlinePropsAlias(node, props_type, defGenerics, refGenerics);
+    }
+
+    private emitInlinePropsAlias(
+        node: ts.VariableDeclaration,
+        props_type: ts.TypeNode,
+        defGenerics: string,
+        refGenerics: string
+    ): void {
+        preprendStr(
+            this.str,
+            props_type.pos + this.astOffset,
+            `;type ${this.$props.type}${defGenerics} = `
+        );
+        this.str.appendLeft(props_type.end + this.astOffset, ';');
+        this.str.move(
+            props_type.pos + this.astOffset,
+            props_type.end + this.astOffset,
+            this.getInsertPosForComponentProps(node)
+        );
+        this.str.appendRight(
+            props_type.end + this.astOffset,
+            // so that semantic tokens ignore it, preventing an overlap of tokens
+            surroundWithIgnoreComments(`${this.$props.type}${refGenerics}`)
+        );
+    }
+
+    /**
+     * Emits the deferred untyped `type $$ComponentProps = ...` alias, hoisting it to `scriptStart`
+     * when all its dependencies are allowed at module level (content-mapper mode only).
+     */
+    finalizeUntypedPropsType(scriptStart: number): void {
+        const untyped = this.$props.untypedProps;
+        if (!untyped) {
+            return;
+        }
+        const { node, propsStr, annotate, valueDeps, typeNodes } = untyped;
+        // Untyped `$props()` emits a non-generic `type $$ComponentProps = ...`, so any
+        // reference to a component generic cannot be hoisted without losing its type parameter.
+        const canHoist =
+            valueDeps.every((dep) => this.hoistableInterfaces.isAllowedReference(dep)) &&
+            typeNodes.every((t) =>
+                this.hoistableInterfaces.canReferenceTypeNodeAtModuleLevel(t, [])
+            );
+        if (canHoist) {
+            this.str.prependLeft(
+                scriptStart,
+                surroundWithIgnoreComments(`\n;type $$ComponentProps = ${propsStr};`)
+            );
+            this.hoistableInterfaces.markHoisted('$$ComponentProps');
+        } else {
+            preprendStr(
+                this.str,
+                this.getInsertPosForComponentProps(node),
+                surroundWithIgnoreComments(`;type $$ComponentProps = ${propsStr};`)
+            );
+        }
+        if (annotate) {
+            preprendStr(this.str, node.name.end + this.astOffset, `: ${this.$props.type}`);
+        }
+    }
+
+    /**
+     * Returns a module-level TypeScript type expression for the component's props if statically
+     * knowable without inspecting `$$render()`, or `undefined` to fall back to inference.
+     */
+    getStaticPropsType(canHaveAnyProp: boolean, generics: Generics): string | undefined {
+        const allowedGenerics = generics.getReferences();
+
+        if (this.isRunesMode()) {
+            if (this.$props.type) {
+                if (this.$props.type === '$$ComponentProps') {
+                    if (!this.hoistableInterfaces.isHoisted('$$ComponentProps')) {
+                        return undefined;
+                    }
+                    return `$$ComponentProps${this.$props.genericRefs}`;
+                }
+                if (
+                    this.$props.typeNode &&
+                    this.hoistableInterfaces.canReferenceTypeNodeAtModuleLevel(
+                        this.$props.typeNode,
+                        allowedGenerics
+                    )
+                ) {
+                    return this.copy(this.$props.type, this.$props.start);
+                }
+                return undefined;
+            }
+            if (this.$props.comment) {
+                return undefined;
+            }
+            return 'Record<string, never>';
+        }
+
+        const names = Array.from(this.exports.entries());
+
+        if (this.uses$$Props) {
+            return undefined;
+        }
+
+        if (names.length === 0) {
+            return canHaveAnyProp ? 'Record<string, any>' : 'Record<string, never>';
+        }
+
+        if (!this.isTsFile) {
+            return undefined;
+        }
+
+        const propsObj = this.createStaticObjectType(names, allowedGenerics, false);
+        if (!propsObj) {
+            return undefined;
+        }
+        return canHaveAnyProp ? `${propsObj} & Record<string, any>` : propsObj;
+    }
+
+    /**
+     * Returns a module-level TypeScript type expression for the component's instance exports if
+     * statically knowable without inspecting `$$render()`, or `undefined` to fall back.
+     */
+    getStaticExportsType(generics: Generics): string | undefined {
+        const names = Array.from(this.exports.entries());
+        const others = names.filter(
+            ([, { isLet, isNamedExport }]) => !isLet || (this.isRunesMode() && isNamedExport)
+        );
+        const needsAccessors = this.usesAccessors && names.length > 0 && !this.isRunesMode();
+        const targetExports = needsAccessors ? names : others;
+
+        if (targetExports.length === 0) {
+            return '{}';
+        }
+        if (!this.isTsFile) {
+            return undefined;
+        }
+        return this.createStaticObjectType(targetExports, generics.getReferences(), true);
+    }
+
+    private createStaticObjectType(
+        entries: Array<[string, ExportedName]>,
+        allowedGenerics: string[],
+        forceRequired: boolean
+    ): string | undefined {
+        const parts: string[] = [];
+        for (const [key, value] of entries) {
+            const identifier = `${value.doc ? `\n${this.copy(value.doc, value.docStart)}` : ''}${this.copy(
+                value.identifierText || key,
+                value.nameStart
+            )}${value.required || forceRequired ? '' : '?'}`;
+
+            if (value.type) {
+                if (
+                    value.typeNode &&
+                    !this.hoistableInterfaces.canReferenceTypeNodeAtModuleLevel(
+                        value.typeNode,
+                        allowedGenerics
+                    )
+                ) {
+                    return undefined;
+                }
+                parts.push(`${identifier}: ${this.copy(value.type, value.typeStart)}`);
+                continue;
+            }
+
+            const synthesized = this.getSynthesizedStaticType(key, value);
+            if (!synthesized) {
+                return undefined;
+            }
+            for (const scope of synthesized.typeScopes) {
+                const scopedGenerics = scope.localTypeParams.length
+                    ? [...allowedGenerics, ...scope.localTypeParams]
+                    : allowedGenerics;
+                if (
+                    !scope.typeNodes.every((n) =>
+                        this.hoistableInterfaces.canReferenceTypeNodeAtModuleLevel(
+                            n,
+                            scopedGenerics
+                        )
+                    )
+                ) {
+                    return undefined;
+                }
+            }
+            parts.push(`${identifier}: ${synthesized.type}`);
+        }
+        return `{ ${parts.join(', ')} }`;
+    }
+
+    private getSynthesizedStaticType(
+        key: string,
+        value: ExportedName
+    ): SynthesizedStaticType | null {
+        if (this.synthesizedStaticTypes.has(key)) {
+            return this.synthesizedStaticTypes.get(key)!;
+        }
+        const computed = this.computeSynthesizedStaticType(key, value) ?? null;
+        this.synthesizedStaticTypes.set(key, computed);
+        return computed;
+    }
+
+    private computeSynthesizedStaticType(
+        key: string,
+        value: ExportedName
+    ): SynthesizedStaticType | undefined {
+        const fnDecls = this.functionDeclarations.get(key);
+        if (fnDecls?.length) {
+            return this.synthesizeFunctionOverloadsType(fnDecls);
+        }
+
+        const varInfo = this.variableDeclarations.get(key);
+        if (!varInfo) {
+            return undefined;
+        }
+        if (varInfo.kitSnapshot) {
+            return {
+                type: `import('./$types.js').Snapshot`,
+                typeScopes: []
+            };
+        }
+        const initializer = varInfo.decl.initializer;
+        if (!initializer) {
+            return undefined;
+        }
+        if (varInfo.isConst) {
+            if (this.ts.isArrowFunction(initializer) || this.ts.isFunctionExpression(initializer)) {
+                return this.synthesizeSingleCallableType(initializer);
+            }
+            const constLiteral = this.synthesizeConstLiteralType(initializer);
+            if (constLiteral) {
+                return {
+                    type: constLiteral,
+                    typeScopes: []
+                };
+            }
+        } else if (value.isLet) {
+            const widened = this.synthesizeWidenedLiteralType(initializer);
+            if (widened) {
+                return {
+                    type: widened,
+                    typeScopes: []
+                };
+            }
+        }
+        return undefined;
+    }
+
+    private synthesizeFunctionOverloadsType(
+        decls: ts.FunctionDeclaration[]
+    ): SynthesizedStaticType | undefined {
+        const overloads = decls.filter((d) => !d.body);
+        const signatures = overloads.length > 0 ? overloads : decls;
+        if (signatures.length === 1) {
+            return this.synthesizeSingleCallableType(signatures[0]);
+        }
+        const sigStrings: string[] = [];
+        const typeScopes: Array<{ typeNodes: ts.Node[]; localTypeParams: string[] }> = [];
+        for (const sig of signatures) {
+            const built = this.buildCallableSignatureParts(sig);
+            if (!built) {
+                return undefined;
+            }
+            sigStrings.push(`${built.typeParams}(${built.params.join(', ')}): ${built.retType}`);
+            typeScopes.push({
+                typeNodes: built.typeNodes,
+                localTypeParams: built.localTypeParams
+            });
+        }
+        return {
+            type: `{ ${sigStrings.join('; ')} }`,
+            typeScopes
+        };
+    }
+
+    private synthesizeSingleCallableType(
+        sig: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression
+    ): SynthesizedStaticType | undefined {
+        const built = this.buildCallableSignatureParts(sig);
+        if (!built) {
+            return undefined;
+        }
+        return {
+            type: `${built.typeParams}(${built.params.join(', ')}) => ${built.retType}`,
+            typeScopes: [
+                {
+                    typeNodes: built.typeNodes,
+                    localTypeParams: built.localTypeParams
+                }
+            ]
+        };
+    }
+
+    private buildCallableSignatureParts(
+        sig: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression
+    ):
+        | {
+              typeParams: string;
+              params: string[];
+              retType: string;
+              typeNodes: ts.Node[];
+              localTypeParams: string[];
+          }
+        | undefined {
+        if (!sig.type) {
+            return undefined;
+        }
+        const typeNodes: ts.Node[] = [sig.type];
+        const localTypeParams: string[] = [];
+        let typeParams = '';
+        if (sig.typeParameters?.length) {
+            const tpParts: string[] = [];
+            for (const tp of sig.typeParameters) {
+                localTypeParams.push(tp.name.text);
+                if (tp.constraint) {
+                    typeNodes.push(tp.constraint);
+                }
+                if (tp.default) {
+                    typeNodes.push(tp.default);
+                }
+                tpParts.push(this.copy(tp.getText(), this.startOf(tp)));
+            }
+            typeParams = `<${tpParts.join(', ')}>`;
+        }
+
+        const parameters = sig.parameters;
+        const hasLaterRequired: boolean[] = new Array(parameters.length).fill(false);
+        let seenRequired = false;
+        for (let i = parameters.length - 1; i >= 0; i--) {
+            hasLaterRequired[i] = seenRequired;
+            const p = parameters[i];
+            if (!p.questionToken && !p.initializer && !p.dotDotDotToken) {
+                seenRequired = true;
+            }
+        }
+
+        const params: string[] = [];
+        const droppedScopeNames = new Set<string>();
+        if (this.ts.isFunctionExpression(sig) && sig.name) {
+            droppedScopeNames.add(sig.name.text);
+        }
+        for (let i = 0; i < parameters.length; i++) {
+            const param = parameters[i];
+            let paramTypeStr: string | undefined;
+            if (param.type) {
+                typeNodes.push(param.type);
+                paramTypeStr = this.copy(param.type.getText(), this.startOf(param.type));
+            } else if (param.initializer) {
+                paramTypeStr = this.synthesizeWidenedLiteralType(param.initializer);
+            }
+            if (!paramTypeStr) {
+                return undefined;
+            }
+            let paramName: string;
+            if (this.ts.isIdentifier(param.name)) {
+                paramName = this.copy(param.name.text, this.startOf(param.name));
+            } else {
+                paramName = `arg${i}`;
+                this.collectBindingIdentifiers(param.name, droppedScopeNames);
+            }
+            const rest = param.dotDotDotToken ? '...' : '';
+            const isOptional =
+                !!param.questionToken || (!!param.initializer && !hasLaterRequired[i]);
+            const needsUndefined =
+                !!param.initializer && hasLaterRequired[i] && !param.questionToken;
+            params.push(
+                `${rest}${paramName}${isOptional ? '?' : ''}: ${
+                    needsUndefined ? `(${paramTypeStr}) | undefined` : paramTypeStr
+                }`
+            );
+        }
+
+        if (
+            droppedScopeNames.size > 0 &&
+            this.referencesAnyTypeQuery(typeNodes, droppedScopeNames)
+        ) {
+            return undefined;
+        }
+
+        const retType = this.copy(sig.type.getText(), this.startOf(sig.type));
+        return { typeParams, params, retType, typeNodes, localTypeParams };
+    }
+
+    private collectBindingIdentifiers(node: ts.Node, out: Set<string>): void {
+        if (this.ts.isBindingElement(node)) {
+            this.collectBindingIdentifiers(node.name, out);
+            return;
+        }
+        if (this.ts.isIdentifier(node)) {
+            out.add(node.text);
+            return;
+        }
+        this.ts.forEachChild(node, (child) => this.collectBindingIdentifiers(child, out));
+    }
+
+    private referencesAnyTypeQuery(nodes: ts.Node[], names: Set<string>): boolean {
+        let found = false;
+        const walk = (node: ts.Node) => {
+            if (found) return;
+            if (this.ts.isTypeQueryNode(node)) {
+                let expr: ts.EntityName = node.exprName;
+                while (!this.ts.isIdentifier(expr)) {
+                    expr = expr.left;
+                }
+                if (names.has(expr.text)) {
+                    found = true;
+                    return;
+                }
+            }
+            this.ts.forEachChild(node, walk);
+        };
+        for (const node of nodes) {
+            walk(node);
+            if (found) return true;
+        }
+        return false;
+    }
+
+    private synthesizeConstLiteralType(expr: ts.Expression): string | undefined {
+        if (this.ts.isStringLiteralLike(expr)) {
+            return JSON.stringify(expr.text);
+        }
+        if (this.ts.isNumericLiteral(expr)) {
+            return expr.getText();
+        }
+        if (expr.kind === this.ts.SyntaxKind.BigIntLiteral) {
+            return expr.getText();
+        }
+        if (expr.kind === this.ts.SyntaxKind.TrueKeyword) {
+            return 'true';
+        }
+        if (expr.kind === this.ts.SyntaxKind.FalseKeyword) {
+            return 'false';
+        }
+        if (expr.kind === this.ts.SyntaxKind.PrefixUnaryExpression) {
+            const unary = expr as ts.PrefixUnaryExpression;
+            if (
+                (unary.operator === this.ts.SyntaxKind.MinusToken ||
+                    unary.operator === this.ts.SyntaxKind.PlusToken) &&
+                (this.ts.isNumericLiteral(unary.operand) ||
+                    unary.operand.kind === this.ts.SyntaxKind.BigIntLiteral)
+            ) {
+                const sign = unary.operator === this.ts.SyntaxKind.MinusToken ? '-' : '';
+                return `${sign}${unary.operand.getText()}`;
+            }
+        }
+        return undefined;
+    }
+
+    private synthesizeWidenedLiteralType(expr: ts.Expression): string | undefined {
+        if (this.ts.isStringLiteralLike(expr)) {
+            return 'string';
+        }
+        if (this.ts.isNumericLiteral(expr)) {
+            return 'number';
+        }
+        if (expr.kind === this.ts.SyntaxKind.BigIntLiteral) {
+            return 'bigint';
+        }
+        if (
+            expr.kind === this.ts.SyntaxKind.TrueKeyword ||
+            expr.kind === this.ts.SyntaxKind.FalseKeyword
+        ) {
+            return 'boolean';
+        }
+        if (expr.kind === this.ts.SyntaxKind.PrefixUnaryExpression) {
+            const unary = expr as ts.PrefixUnaryExpression;
+            if (
+                unary.operator === this.ts.SyntaxKind.MinusToken ||
+                unary.operator === this.ts.SyntaxKind.PlusToken
+            ) {
+                if (this.ts.isNumericLiteral(unary.operand)) {
+                    return 'number';
+                }
+                if (unary.operand.kind === this.ts.SyntaxKind.BigIntLiteral) {
+                    return 'bigint';
+                }
+            }
+        }
+        return undefined;
     }
 
     /**

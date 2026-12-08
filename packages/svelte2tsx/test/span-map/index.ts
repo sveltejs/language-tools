@@ -104,3 +104,213 @@ describe('span maps: attribute names', () => {
         assert.strictEqual(result.code.slice(mapping[0] - 1, mapping[0] + 2), '"v"');
     });
 });
+
+describe('content mapper hoisting and explicit component types', () => {
+    const itSvelte5 = isSvelte5Plus ? it : it.skip;
+
+    function transformMapped(input: string, mode: 'ts' | 'dts' = 'ts') {
+        return svelte2tsx(input, {
+            filename: 'Input.svelte',
+            isTsFile: true,
+            mode,
+            version: VERSION,
+            noSvelteComponentTyped: isSvelte5Plus,
+            generateSpanMapping: true
+        });
+    }
+
+    itSvelte5(
+        'hoists interfaces referenced by exported functions, imported generic props, and typed dispatchers',
+        () => {
+            const exportedFn = transformMapped(
+                `<script lang="ts">
+    interface Result { ok: boolean }
+    export function check(): Result { return { ok: true }; }
+</script>`
+            );
+            assert.ok(
+                exportedFn.code.indexOf('interface Result') <
+                    exportedFn.code.indexOf('function $$render'),
+                exportedFn.code
+            );
+            assert.ok(
+                exportedFn.code.includes(
+                    'const Input__SvelteComponent_: __sveltets_2_IsomorphicComponent<'
+                ),
+                exportedFn.code
+            );
+
+            const importedGenericProps = transformMapped(
+                `<script lang="ts">
+    import type { Box } from './types';
+    interface Item { id: number }
+    let { value }: Box<Item> = $props();
+</script>
+{value.id}`
+            );
+            assert.ok(
+                importedGenericProps.code.indexOf('interface Item') <
+                    importedGenericProps.code.indexOf('function $$render'),
+                importedGenericProps.code
+            );
+            assert.ok(
+                importedGenericProps.code.includes(
+                    'const Input__SvelteComponent_: import("svelte").Component<Box<Item>, {}, "">'
+                ),
+                importedGenericProps.code
+            );
+
+            const typedDispatcher = transformMapped(
+                `<script lang="ts">
+    import { createEventDispatcher } from 'svelte';
+    interface Detail { id: number }
+    const dispatch = createEventDispatcher<{ select: Detail }>();
+</script>
+<button on:click={() => dispatch('select', { id: 1 })}></button>`
+            );
+            assert.ok(
+                typedDispatcher.code.indexOf('interface Detail') <
+                    typedDispatcher.code.indexOf('function $$render'),
+                typedDispatcher.code
+            );
+            assert.ok(
+                typedDispatcher.code.includes(
+                    '{ [Key in keyof ({ select: Detail })]: CustomEvent<({ select: Detail })[Key]> }'
+                ),
+                typedDispatcher.code
+            );
+        }
+    );
+
+    itSvelte5('hoists generic inline $props() as parameterized $$ComponentProps<...>', () => {
+        const res = transformMapped(
+            `<script lang="ts" generics="T extends { id: string }, K extends keyof T = keyof T">
+    let { items, key }: { items: T[]; key: K } = $props();
+</script>
+{#each items as item}{item[key]}{/each}`
+        );
+        assert.ok(
+            res.code.indexOf(
+                'type $$ComponentProps<T extends { id: string },K extends keyof T = keyof T> ='
+            ) < res.code.indexOf('function $$render'),
+            res.code
+        );
+        assert.ok(!res.code.includes('class __sveltets_Render'), res.code);
+        assert.ok(res.code.includes('$$ComponentProps<T,K>'), res.code);
+    });
+
+    itSvelte5(
+        'hoists untyped $props() when module-safe, and keeps it inside $$render when referencing locals or component generics',
+        () => {
+            const hoistable = transformMapped(
+                `<script lang="ts">
+    let { a = 'hi', b } = $props();
+</script>
+{a}{b}`
+            );
+            assert.ok(
+                hoistable.code.indexOf('type $$ComponentProps =') <
+                    hoistable.code.indexOf('function $$render'),
+                hoistable.code
+            );
+            assert.ok(
+                hoistable.code.includes(
+                    'const Input__SvelteComponent_: import("svelte").Component<$$ComponentProps, {}, "">'
+                ),
+                hoistable.code
+            );
+
+            const localRef = transformMapped(
+                `<script lang="ts">
+    const fallback = 'hi';
+    let { a = fallback } = $props();
+</script>
+{a}`
+            );
+            assert.ok(
+                localRef.code.indexOf('type $$ComponentProps =') >
+                    localRef.code.indexOf('function $$render'),
+                localRef.code
+            );
+            assert.ok(
+                localRef.code.includes(
+                    'const Input__SvelteComponent_ = __sveltets_2_fn_component('
+                ),
+                localRef.code
+            );
+
+            const genericRef = transformMapped(
+                `<script lang="ts" generics="T extends string">
+    let { item = '' as T } = $props();
+</script>
+{item}`
+            );
+            assert.ok(
+                genericRef.code.indexOf('type $$ComponentProps =') >
+                    genericRef.code.indexOf('function $$render'),
+                genericRef.code
+            );
+            assert.ok(genericRef.code.includes('class __sveltets_Render'), genericRef.code);
+        }
+    );
+
+    itSvelte5(
+        'does not hoist interfaces with local class/enum/computed-key/constraint/merged-declaration dependencies',
+        () => {
+            const cases = [
+                `<script lang="ts">
+    class Local {}
+    interface Result<T extends Local = Local> { value: T }
+    export function result(): Result { return { value: new Local() }; }
+</script>`,
+                `<script lang="ts">
+    enum Kind { A }
+    interface Result { kind: Kind }
+    export function result(): Result { return { kind: Kind.A }; }
+</script>`,
+                `<script lang="ts">
+    const key = Symbol();
+    interface Result { [key]: string }
+    export function result(): Result { return { [key]: 'ok' }; }
+</script>`,
+                `<script lang="ts">
+    interface Result { a: string }
+    interface Result { b: number }
+    export function result(): Result { return { a: 'x', b: 1 }; }
+</script>`,
+                `<script lang="ts">
+    const local = 1;
+    interface Result { get(): typeof local }
+    export function result(): Result { return { get: () => local }; }
+</script>`
+            ];
+
+            for (const input of cases) {
+                const res = transformMapped(input);
+                assert.ok(
+                    res.code.indexOf('interface Result') > res.code.indexOf('function $$render'),
+                    `should not hoist:\n${res.code}`
+                );
+                assert.ok(
+                    res.code.includes('const Input__SvelteComponent_ ='),
+                    `should fall back to inferred export:\n${res.code}`
+                );
+            }
+        }
+    );
+
+    itSvelte5('falls back to inferred export for legacy $$Props, $$Events, and $$Slots', () => {
+        const cases = [
+            `<script lang="ts">interface $$Props { name: string } export let name: string;</script>{name}`,
+            `<script lang="ts">interface $$Events { select: CustomEvent<number> }</script>`,
+            `<script lang="ts">interface $$Slots { default: { name: string } } let { name }: { name: string } = $props();</script><slot />`
+        ];
+        for (const input of cases) {
+            const res = transformMapped(input);
+            assert.ok(
+                res.code.includes('const Input__SvelteComponent_ ='),
+                `should fall back for legacy $$ interface:\n${res.code}`
+            );
+        }
+    });
+});

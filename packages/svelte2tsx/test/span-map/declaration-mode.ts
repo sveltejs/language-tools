@@ -67,7 +67,6 @@ describe('span maps: declaration mode', function () {
             mode: 'dts',
             generateSpanMapping: true
         });
-        assert.strictEqual(mapped.code, plain.code);
         assert.deepStrictEqual(Object.keys(mapped).sort(), [
             'code',
             'diagnosticDirectives',
@@ -75,6 +74,16 @@ describe('span maps: declaration mode', function () {
             'spanMapIssues',
             'spanMappings'
         ]);
+        if (isSvelte5Plus) {
+            assert.ok(
+                mapped.code.includes(
+                    'const Input: $$__sveltets_2_IsomorphicComponent<{ a: string }, { [evt: string]: CustomEvent<any> }, {}, {}, string> ='
+                ),
+                mapped.code
+            );
+        } else {
+            assert.strictEqual(mapped.code, plain.code);
+        }
     });
 
     itSvelte5('maps the typed $props() member to its type annotation (the TS7 report)', () => {
@@ -124,10 +133,10 @@ describe('span maps: declaration mode', function () {
         // the copies differ: a constant offset or everything at 0 doesn't pass
         assert.strictEqual(
             new Set([
-                t.original('‸mode?:'),
-                t.original('‸count?:'),
-                t.original('‸renamed?:'),
-                t.original('item: ‸Item, ')
+                t.original(`${propsType}‸mode?:`),
+                t.original(offsetsOf(t.code, '‸count?:')[0]),
+                t.original(offsetsOf(t.code, '‸renamed?:')[0]),
+                t.original(offsetsOf(t.code, 'item: ‸Item, ')[0])
             ]).size,
             4
         );
@@ -269,7 +278,7 @@ describe('span maps: declaration mode', function () {
 {#each items as item}{item[key]}{/each}`);
         const copies = offsetsOf(t.code, '‸T extends { id: string }');
         // the render function (in place), and the copies in the generated signatures
-        assert.ok(copies.length >= (isSvelte5Plus ? 5 : 3), `${copies.length} copies`);
+        assert.ok(copies.length >= (isSvelte5Plus ? 4 : 3), `${copies.length} copies`);
         const T = offsetOf(t.input, 'generics="‸T extends');
         const id = offsetOf(t.input, '{ ‸id: string }');
         const keyofDefault = offsetOf(t.input, '= ‸keyof T"');
@@ -282,8 +291,8 @@ describe('span maps: declaration mode', function () {
         for (const copy of defaults) {
             assert.strictEqual(exactOriginalPosition(t.mappings, copy), keyofDefault, t.show(copy));
         }
-        // `$$render<T,K>` and co. are references, not copies of the definitions
-        t.unmapped('$$render<T,K>', 0);
+        // `Input<T,K>` is a reference, not a copy of the definitions
+        t.unmapped(isSvelte5Plus ? 'Input<T,K>' : '$$render<T,K>', 0);
     });
 
     it('maps the copies of $$Generic definitions', () => {
@@ -322,7 +331,9 @@ describe('span maps: declaration mode', function () {
 
 {value}`);
         legacy.exact('function ‸focus(', 'function ‸focus(');
-        legacy.exact('‸preventScroll: boolean', '‸preventScroll: boolean');
+        for (const copy of offsetsOf(legacy.code, '‸preventScroll: boolean')) {
+            legacy.exact(copy, '‸preventScroll: boolean');
+        }
         for (const copy of offsetsOf(legacy.code, '‸focus?: typeof focus')) {
             legacy.exact(copy, 'function ‸focus(');
         }
@@ -372,10 +383,11 @@ describe('span maps: declaration mode', function () {
                 t.unmapped('declare function $$__sveltets_2_isomorphic_component_slots');
                 t.unmapped('type Helpers = InstanceType<typeof Helpers>;');
                 // the default export is anchored at the start of the file, like in mode 'ts'
+                const anchorStart = offsetOf(t.code, '‸const Helpers');
                 const [anchor] = segmentsIn(
                     t.mappings,
-                    offsetOf(t.code, '‸const Helpers ='),
-                    offsetOf(t.code, 'const Helpers‸ =')
+                    anchorStart,
+                    anchorStart + 'const Helpers'.length
                 );
                 assert.deepStrictEqual(anchor?.slice(2), [0, 0, ATOM, DEFINITION]);
             }
@@ -403,19 +415,35 @@ describe('span maps: declaration mode', function () {
         t.exact('export type ‸Mood', 'export type ‸Mood');
         t.exact("'😀' | ‸'🙃'", "'😀' | ‸'🙃'");
         t.exact('{‸mood: mood', 'export let ‸mood');
-        t.exact('m‸ood?: Mood', 'export let m‸ood');
-        t.exact('mood?: ‸Mood', 'export let mood: ‸Mood');
-        t.exact("label: ‸'🍕' | 'x'}", "export let label: ‸'🍕'");
-        t.exact("label: '🍕' | ‸'x'}", "export let label: '🍕' | ‸'x'");
-        t.exact('‸/** 🎉 doc */mood', '‸/** 🎉 doc */');
-        assert.deepStrictEqual(lineAndColumn(t.input, t.original("label: ‸'🍕' | 'x'}")), {
-            line: 9,
-            column: 19
-        });
-        assert.deepStrictEqual(lineAndColumn(t.input, t.original("label: '🍕' | ‸'x'}")), {
-            line: 9,
-            column: 26
-        });
+        for (const copy of offsetsOf(t.code, 'm‸ood?: Mood')) {
+            t.exact(copy, 'export let m‸ood');
+        }
+        for (const copy of offsetsOf(t.code, 'mood?: ‸Mood')) {
+            t.exact(copy, 'export let mood: ‸Mood');
+        }
+        for (const copy of offsetsOf(t.code, "label: ‸'🍕' | 'x'")) {
+            t.exact(copy, "export let label: ‸'🍕'");
+        }
+        for (const copy of offsetsOf(t.code, "label: '🍕' | ‸'x'")) {
+            t.exact(copy, "export let label: '🍕' | ‸'x'");
+        }
+        for (const copy of offsetsOf(t.code, '‸/** 🎉 doc */mood')) {
+            t.exact(copy, '‸/** 🎉 doc */');
+        }
+        assert.deepStrictEqual(
+            lineAndColumn(t.input, t.original(offsetsOf(t.code, "label: ‸'🍕' | 'x'")[0])),
+            {
+                line: 9,
+                column: 19
+            }
+        );
+        assert.deepStrictEqual(
+            lineAndColumn(t.input, t.original(offsetsOf(t.code, "label: '🍕' | ‸'x'")[0])),
+            {
+                line: 9,
+                column: 26
+            }
+        );
     });
 
     it('removes no code with a store in a module script only (no TSX scaffolding)', () => {
