@@ -16,7 +16,7 @@ import type { tsApiAsync } from '../plugins/typescript-go/types';
 import type { SvelteCheckDiagnosticSource } from '../svelte-check';
 import { normalizePath, pathToUrl } from '../utils';
 import { ApiDiagnostic, getSvelteFileSource, toFileDiagnostic } from './convert';
-import { postProcessCliSvelteDiagnostics } from './cli';
+import { addCliProjectReferenceHint, postProcessCliSvelteDiagnostics } from './cli';
 import type { SvelteCheckTs7CliBackend, SvelteCheckTs7CliDiagnostic } from './cli';
 import { isSvelteFile, shouldCheckFile } from './files';
 import {
@@ -374,7 +374,12 @@ export class SvelteCheckTs7 {
         const projectDiagnostics = new Map<string, Diagnostic[]>();
         const configPaths = new Set(this.cliTsconfigPaths.map(normalizePath));
         for (const project of projects) {
-            for (const entry of project.diagnostics) {
+            for (const rawEntry of project.diagnostics) {
+                const hintedDiagnostic = addCliProjectReferenceHint(rawEntry.diagnostic);
+                const entry =
+                    hintedDiagnostic === rawEntry.diagnostic
+                        ? rawEntry
+                        : { ...rawEntry, diagnostic: hintedDiagnostic };
                 const filePath = entry.filePath ?? project.tsconfig;
                 const key = normalizePath(filePath);
                 if (entry.filePath && files.has(key)) {

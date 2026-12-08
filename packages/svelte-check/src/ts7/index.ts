@@ -12,7 +12,7 @@ import {
 } from '../output';
 import { createTypeScript7CliBackend } from './projects';
 import { resolveTypeScript7, TypeScript7Package } from './typescript';
-import { watch } from './watch';
+import { createTypeScript7WatchBackend, TypeScript7WatchBackend, watch } from './watch';
 
 /**
  * svelte-check on TypeScript 7.1+: automatic with a primary TypeScript 7.1 installation, or
@@ -26,6 +26,7 @@ export async function run(opts: SvelteCheckCliOptions) {
     const tsconfig = opts.tsconfig!;
 
     let svelteCheck: SvelteCheckTs7;
+    let watchBackend: TypeScript7WatchBackend | undefined;
     try {
         assertSvelte5(tsconfig);
         const typescriptPackage = resolveTypeScript7(tsconfig);
@@ -42,16 +43,21 @@ export async function run(opts: SvelteCheckCliOptions) {
         } else {
             delete process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
         }
-        const backend = {
-            cli: createTypeScript7CliBackend(typescriptPackage, tsconfig, {
-                incremental: opts.incremental,
-                workspacePath: opts.workspaceUri.fsPath
-            })
+        const backendOptions = {
+            incremental: opts.incremental,
+            workspacePath: opts.workspaceUri.fsPath
         };
+        const cli = opts.watch
+            ? (watchBackend = createTypeScript7WatchBackend(
+                  typescriptPackage,
+                  tsconfig,
+                  backendOptions
+              ))
+            : createTypeScript7CliBackend(typescriptPackage, tsconfig, backendOptions);
 
         svelteCheck = new SvelteCheckTs7(opts.workspaceUri.fsPath, {
             tsconfig,
-            ...backend,
+            cli,
             configPath: opts.config,
             compilerWarnings: opts.compilerWarnings,
             diagnosticSources: opts.diagnosticSources,
@@ -67,8 +73,8 @@ export async function run(opts: SvelteCheckCliOptions) {
         process.exit(1);
     }
 
-    if (opts.watch) {
-        await watch(opts, writer, svelteCheck);
+    if (opts.watch && watchBackend) {
+        await watch(opts, writer, svelteCheck, watchBackend);
         return;
     }
 
