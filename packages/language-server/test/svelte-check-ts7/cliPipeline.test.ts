@@ -386,4 +386,48 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         });
         assert.deepStrictEqual(await check.getDiagnostics(), []);
     });
+
+    it('appends project-reference hints for TS6305 and TS6310 across source and config files without mutating backend diagnostics', async () => {
+        const script = file('app/src/main.ts', 'export {};');
+        const component = file('app/src/App.svelte', '<script lang="ts"></script>');
+        const ts6305Script = {
+            filePath: script,
+            diagnostic: diagnostic(
+                6305,
+                "Output file '/lib/dist/index.d.ts' has not been built from source file '/lib/src/index.ts'."
+            )
+        };
+        const ts6305Svelte = {
+            filePath: component,
+            diagnostic: diagnostic(
+                6305,
+                "Output file '/lib/dist/Button.d.svelte.ts' has not been built from source file '/lib/src/Button.svelte'."
+            )
+        };
+        const ts6310Config = {
+            filePath: tsconfig,
+            diagnostic: diagnostic(6310, "Referenced project '/lib' may not disable emit.")
+        };
+        const cached = [project([script, component], [ts6305Script, ts6305Svelte, ts6310Config])];
+        check = new SvelteCheckTs7(dirname(tsconfig), {
+            tsconfig,
+            cli: {
+                async getDiagnostics() {
+                    return cached;
+                }
+            },
+            diagnosticSources: ['js']
+        });
+
+        const first = await check.getDiagnostics();
+        const second = await check.getDiagnostics();
+        for (const run of [first, second]) {
+            const byFile = new Map(run.map((entry) => [entry.filePath, entry.diagnostics]));
+            assert.match(byFile.get(script)![0].message, /Hint:.*tsc -b --emitDeclarationOnly/);
+            assert.match(byFile.get(component)![0].message, /Hint:.*tsc -b --emitDeclarationOnly/);
+            assert.match(byFile.get(tsconfig)![0].message, /Hint:.*emitDeclarationOnly/);
+        }
+        assert.ok(!ts6305Script.diagnostic.message.includes('Hint:'));
+        assert.ok(!ts6310Config.diagnostic.message.includes('Hint:'));
+    });
 });

@@ -11,6 +11,7 @@ import {
     positionAt,
     getLineOffsets
 } from 'svelte-language-server';
+import { addCliProjectReferenceHint } from 'svelte-language-server/svelte-check-ts7';
 import { loadConfig } from '@sveltejs/load-config';
 import { findFiles } from './utils';
 import { formatTsGoNotFoundError, tryParseTs7Version, TS7_BINS } from './tsgo';
@@ -700,6 +701,10 @@ export function mapCliDiagnosticsToLsp(
                 diagnostics: mappedDiagnostics
             });
         }
+    }
+
+    for (const entry of results.values()) {
+        entry.diagnostics = entry.diagnostics.map(addCliProjectReferenceHint);
     }
 
     return Array.from(results.values());

@@ -13,6 +13,7 @@ export type {
     FileChange
 } from './SvelteCheckTs7';
 export type { TypeScript7Modules } from './project';
+export { addCliProjectReferenceHint } from './cli';
 export type {
     SvelteCheckTs7CliBackend,
     SvelteCheckTs7CliDiagnostic,
