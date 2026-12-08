@@ -38,6 +38,7 @@
             "runtimeArgs": ["-r", "ts-node/register"],
             "args": ["${workspaceFolder}/packages/svelte2tsx/repl/debug.ts"],
             "env": {
+                "TS_NODE_PROJECT": "${workspaceFolder}/packages/svelte2tsx/repl/tsconfig.json",
                 "TS_NODE_COMPILER_OPTIONS": "{\"esModuleInterop\":true, \"target\": \"es2018\"}",
                 "TS_NODE_TRANSPILE_ONLY": "true"
             },
