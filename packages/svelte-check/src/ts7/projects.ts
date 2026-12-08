@@ -13,40 +13,34 @@ import { removeSvelteAmbientDeclarations } from './svelteTypes';
 import { getCacheDir } from '../incrementalManifest';
 import type { TypeScript7Package } from './typescript';
 
-interface Config {
+export interface Config {
     compilerOptions?: { incremental?: boolean; composite?: boolean };
     references?: { path?: string }[];
     contentMappers?: unknown;
+    extends?: string | string[];
     [key: string]: unknown;
 }
 
-interface Project {
+export interface Project {
     tsconfig: string;
     rawConfig: Config;
     referencedBy?: string;
 }
 
-interface CompilerResult {
+export interface CompilerResult {
     output: string;
     stdout: string;
     code: number;
 }
 
-/**
- * The compiler CLI is the authority for config parsing, file discovery and diagnostics. In
- * particular, --showConfig's roots aren't a program's file list: only --listFiles follows imports
- * (including mapped Svelte imports outside include). Each reference is loaded with its own config.
- *
- * We deliberately don't use --build: it can emit users' JS/declarations, and --build --noEmit
- * cannot supply declarations to dependent projects. Consequently native reference diagnostics
- * such as TS6305/TS6310 are retained; this backend does not emulate the API's source redirects.
- */
-export function createTypeScript7CliBackend(
-    pkg: TypeScript7Package,
-    tsconfig: string,
-    options: { incremental?: boolean; workspacePath?: string }
-): SvelteCheckTs7CliBackend {
-    const root = toConfigPath(path.resolve(tsconfig));
+export interface ResolvedCompiler {
+    bin: string;
+    nodeScript: boolean;
+    packageDirectory: string;
+    pkg: TypeScript7Package;
+}
+
+export function resolveCompiler(pkg: TypeScript7Package): ResolvedCompiler {
     const packageDirectory = path.dirname(pkg.packageJsonPath);
     const packageJson = JSON.parse(fs.readFileSync(pkg.packageJsonPath, 'utf8'));
     const binName =
@@ -77,29 +71,177 @@ export function createTypeScript7CliBackend(
         throw new SvelteCheckTs7Error(`Cannot read TypeScript CLI ${bin}: ${String(error)}`);
     }
     const nodeScript = /\.[cm]?js$/i.test(bin) || /^#![^\r\n]*\bnode\b/.test(header);
+    return { bin, nodeScript, packageDirectory, pkg };
+}
+
+export function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
+    return {
+        // The pipeline sets its Svelte config override just before getDiagnostics.
+        ...process.env,
+        PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH ?? ''),
+        SVELTE_CONTENT_MAPPER_TYPESCRIPT:
+            process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ?? compiler.packageDirectory
+    };
+}
+
+export function buildInfoPath(
+    compiler: ResolvedCompiler,
+    root: string,
+    tsconfig: string,
+    workspacePath?: string
+): string {
+    // Stable across processes, but never collide with another config or compiler install.
+    // TypeScript only creates this file/directory when incremental checking is enabled.
+    return path.join(
+        getCacheDir(workspacePath ?? path.dirname(root)),
+        'ts7',
+        createHash('sha256')
+            .update(JSON.stringify([tsconfig, compiler.pkg.packageJsonPath, compiler.pkg.version]))
+            .digest('hex') + '.tsbuildinfo'
+    );
+}
+
+export function hasCompilerCrash(output: string): boolean {
+    return /(?:^|\n)(?:panic:|fatal error:|(?:[\w.]*Error):|thread ['"].* panicked|\s*at .+\(.+:\d+:\d+\))/m.test(
+        stripAnsi(output)
+    );
+}
+
+export function isIncrementalProject(project: Project, incrementalOption?: boolean): boolean {
+    return !!(
+        incrementalOption ||
+        project.rawConfig.compilerOptions?.incremental ||
+        project.rawConfig.compilerOptions?.composite
+    );
+}
+
+export async function runShowConfig(compiler: ResolvedCompiler, project: Project): Promise<Config> {
+    assertConfigExists(project);
+    const args = [
+        '--project',
+        project.tsconfig,
+        '--runExternalCode',
+        '--noEmit',
+        '--pretty',
+        'true',
+        '--noErrorTruncation',
+        '--locale',
+        'en',
+        '--showConfig'
+    ];
+    const shown = await runCompiler(
+        compiler.nodeScript ? process.execPath : compiler.bin,
+        compiler.nodeScript ? [compiler.bin, ...args] : args,
+        path.dirname(project.tsconfig),
+        compilerEnv(compiler)
+    );
+    const configDiagnostics = parseDiagnosticsOrThrow(shown, project);
+    let rawConfig: Config;
+    try {
+        rawConfig = JSON.parse(shown.stdout);
+        if (shown.code !== 0) {
+            throw new Error('Nonzero --showConfig exit');
+        }
+    } catch {
+        // Config errors are reported by the final checking pass, not replaced by JSON
+        // parse errors. Direct references still let us discover the rest of a solution.
+        if (configDiagnostics.length === 0) {
+            throw new SvelteCheckTs7Error(
+                `TypeScript CLI --showConfig returned no configuration for ${project.tsconfig}:\n${shown.output.trim()}`
+            );
+        }
+        rawConfig = readConfig(project.tsconfig) ?? {};
+    }
+    if (!Object.prototype.hasOwnProperty.call(rawConfig, 'contentMappers')) {
+        const mappers = inheritedMappers(project.tsconfig, new Set());
+        if (mappers !== undefined) {
+            rawConfig.contentMappers = mappers;
+        }
+    }
+    return rawConfig;
+}
+
+export async function discoverProjectGraph(
+    compiler: ResolvedCompiler,
+    root: string,
+    onReference?: (referenced: string) => void
+): Promise<Project[]> {
+    const graph: Project[] = [{ tsconfig: root, rawConfig: {} }];
+    const seen = new Set([configKey(root)]);
+    for (const project of graph) {
+        project.rawConfig = await runShowConfig(compiler, project);
+        const references = project.rawConfig.references;
+        for (const reference of Array.isArray(references) ? references : []) {
+            if (typeof reference?.path !== 'string') {
+                continue; // Native config diagnostics explain malformed references.
+            }
+            const referenced = toConfigPath(
+                path.resolve(path.dirname(project.tsconfig), reference.path)
+            );
+            onReference?.(referenced);
+            const key = configKey(referenced);
+            if (!seen.has(key)) {
+                seen.add(key);
+                graph.push({
+                    tsconfig: referenced,
+                    rawConfig: {},
+                    referencedBy: project.tsconfig
+                });
+            }
+        }
+    }
+    return graph;
+}
+
+function parseDiagnosticsOrThrow(
+    result: CompilerResult,
+    project: Project
+): SvelteCheckTs7CliDiagnostic[] {
+    const cwd = path.dirname(project.tsconfig);
+    const parsed = parseTypeScriptDiagnostics(result.output, cwd);
+    // Normal tsc exit codes are 0 (success), 1 (diagnostics, no emit) and 2 (emit skipped).
+    // A crash with a diagnostic printed before it must not be mistaken for a normal check.
+    if (
+        result.code > 2 ||
+        result.code < 0 ||
+        (result.code !== 0 && parsed.length === 0) ||
+        hasCompilerCrash(result.output) ||
+        (parsed.length === 0 &&
+            /(?:^|\n)[^\n]*\b(?:error|warning)\s+(?:TS|svelte-)\S*:/i.test(
+                stripAnsi(result.output)
+            ))
+    ) {
+        throw new SvelteCheckTs7Error(
+            `TypeScript CLI failed for ${project.tsconfig} (exit ${result.code}):\n${result.output.trim()}`
+        );
+    }
+    return parsed;
+}
+
+/**
+ * The compiler CLI is the authority for config parsing, file discovery and diagnostics. In
+ * particular, --showConfig's roots aren't a program's file list: only --listFiles follows imports
+ * (including mapped Svelte imports outside include). Each reference is loaded with its own config.
+ *
+ * We deliberately don't use --build: it can emit users' JS/declarations, and --build --noEmit
+ * cannot supply declarations to dependent projects. Consequently native reference diagnostics
+ * such as TS6305/TS6310 are retained; this backend does not emulate the API's source redirects.
+ */
+export function createTypeScript7CliBackend(
+    pkg: TypeScript7Package,
+    tsconfig: string,
+    options: { incremental?: boolean; workspacePath?: string }
+): SvelteCheckTs7CliBackend {
+    const root = toConfigPath(path.resolve(tsconfig));
+    const compiler = resolveCompiler(pkg);
     let disposed = false;
     let watchDirectories = new Set([path.dirname(root)]);
     // Also serialize overlapping watch requests so ambient edits and buildinfo don't race.
     let pending = Promise.resolve<readonly SvelteCheckTs7CliProject[]>([]);
 
-    function buildInfo(tsconfig: string): string {
-        // Stable across processes, but never collide with another config or compiler install.
-        // TypeScript only creates this file/directory when incremental checking is enabled.
-        return path.join(
-            getCacheDir(options.workspacePath ?? path.dirname(root)),
-            'ts7',
-            createHash('sha256')
-                .update(JSON.stringify([tsconfig, pkg.packageJsonPath, pkg.version]))
-                .digest('hex') + '.tsbuildinfo'
-        );
-    }
-
-    async function compile(project: Project, mode: '--showConfig' | '--listFiles') {
+    async function compile(project: Project) {
         assertConfigExists(project);
-        const incremental =
-            options.incremental ||
-            project.rawConfig.compilerOptions?.incremental ||
-            project.rawConfig.compilerOptions?.composite;
+        const incremental = isIncrementalProject(project, options.incremental);
         const args = [
             '--project',
             project.tsconfig,
@@ -110,55 +252,25 @@ export function createTypeScript7CliBackend(
             '--noErrorTruncation',
             '--locale',
             'en',
-            mode
-        ];
-        // Even an inherited incremental/composite setting on an invalid config must never
-        // write buildinfo into the project. The CLI accepts this path without enabling caching.
-        if (mode === '--listFiles') {
+            '--listFiles',
             // explainFiles wins over listFiles and replaces its absolute paths with prose.
             // Membership is internal metadata, regardless of the user's presentation options.
-            args.push('--explainFiles', 'false', '--tsBuildInfoFile', buildInfo(project.tsconfig));
-            if (incremental) {
-                args.push('--incremental', 'true');
-            }
+            '--explainFiles',
+            'false',
+            // Even an inherited incremental/composite setting on an invalid config must never
+            // write buildinfo into the project. The CLI accepts this path without enabling caching.
+            '--tsBuildInfoFile',
+            buildInfoPath(compiler, root, project.tsconfig, options.workspacePath)
+        ];
+        if (incremental) {
+            args.push('--incremental', 'true');
         }
-        const result = await runCompiler(
-            nodeScript ? process.execPath : bin,
-            nodeScript ? [bin, ...args] : args,
+        return runCompiler(
+            compiler.nodeScript ? process.execPath : compiler.bin,
+            compiler.nodeScript ? [compiler.bin, ...args] : args,
             path.dirname(project.tsconfig),
-            {
-                // The pipeline sets its Svelte config override just before getDiagnostics.
-                ...process.env,
-                PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH ?? ''),
-                SVELTE_CONTENT_MAPPER_TYPESCRIPT:
-                    process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ?? packageDirectory
-            }
+            compilerEnv(compiler)
         );
-        return result;
-    }
-
-    function diagnostics(result: CompilerResult, project: Project): SvelteCheckTs7CliDiagnostic[] {
-        const cwd = path.dirname(project.tsconfig);
-        const parsed = parseTypeScriptDiagnostics(result.output, cwd);
-        // Normal tsc exit codes are 0 (success), 1 (diagnostics, no emit) and 2 (emit skipped).
-        // A crash with a diagnostic printed before it must not be mistaken for a normal check.
-        if (
-            result.code > 2 ||
-            result.code < 0 ||
-            (result.code !== 0 && parsed.length === 0) ||
-            /(?:^|\n)(?:panic:|fatal error:|(?:[\w.]*Error):|thread ['"].* panicked|\s*at .+\(.+:\d+:\d+\))/m.test(
-                stripAnsi(result.output)
-            ) ||
-            (parsed.length === 0 &&
-                /(?:^|\n)[^\n]*\b(?:error|warning)\s+(?:TS|svelte-)\S*:/i.test(
-                    stripAnsi(result.output)
-                ))
-        ) {
-            throw new SvelteCheckTs7Error(
-                `TypeScript CLI failed for ${project.tsconfig} (exit ${result.code}):\n${result.output.trim()}`
-            );
-        }
-        return parsed;
     }
 
     async function collect(): Promise<readonly SvelteCheckTs7CliProject[]> {
@@ -168,52 +280,9 @@ export function createTypeScript7CliBackend(
         // Publish each discovered directory before its config is checked. On failure watch mode
         // still needs to observe repairs to missing references outside the root directory.
         watchDirectories = new Set([path.dirname(root)]);
-        const graph: Project[] = [{ tsconfig: root, rawConfig: {} }];
-        const seen = new Set([configKey(root)]);
-        for (const project of graph) {
-            const shown = await compile(project, '--showConfig');
-            const configDiagnostics = diagnostics(shown, project);
-            try {
-                project.rawConfig = JSON.parse(shown.stdout);
-                if (shown.code !== 0) {
-                    throw new Error('Nonzero --showConfig exit');
-                }
-            } catch {
-                // Config errors are reported by the final checking pass, not replaced by JSON
-                // parse errors. Direct references still let us discover the rest of a solution.
-                if (configDiagnostics.length === 0) {
-                    throw new SvelteCheckTs7Error(
-                        `TypeScript CLI --showConfig returned no configuration for ${project.tsconfig}:\n${shown.output.trim()}`
-                    );
-                }
-                project.rawConfig = readConfig(project.tsconfig) ?? {};
-            }
-            if (!Object.prototype.hasOwnProperty.call(project.rawConfig, 'contentMappers')) {
-                const mappers = inheritedMappers(project.tsconfig, new Set());
-                if (mappers !== undefined) {
-                    project.rawConfig.contentMappers = mappers;
-                }
-            }
-            const references = project.rawConfig.references;
-            for (const reference of Array.isArray(references) ? references : []) {
-                if (typeof reference?.path !== 'string') {
-                    continue; // Native config diagnostics explain malformed references.
-                }
-                const referenced = toConfigPath(
-                    path.resolve(path.dirname(project.tsconfig), reference.path)
-                );
-                watchDirectories.add(path.dirname(referenced));
-                const key = configKey(referenced);
-                if (!seen.has(key)) {
-                    seen.add(key);
-                    graph.push({
-                        tsconfig: referenced,
-                        rawConfig: {},
-                        referencedBy: project.tsconfig
-                    });
-                }
-            }
-        }
+        const graph = await discoverProjectGraph(compiler, root, (referenced) => {
+            watchDirectories.add(path.dirname(referenced));
+        });
 
         const configs = graph.map((project) => project.tsconfig);
         // Patch each configured project's own Svelte before the compiler runs. A complete native
@@ -222,8 +291,8 @@ export function createTypeScript7CliBackend(
         for (;;) {
             const results: SvelteCheckTs7CliProject[] = [];
             for (const project of graph) {
-                const checked = await compile(project, '--listFiles');
-                const parsed = diagnostics(checked, project);
+                const checked = await compile(project);
+                const parsed = parseDiagnosticsOrThrow(checked, project);
                 const files = programFiles(checked.stdout, path.dirname(project.tsconfig));
                 results.push({
                     tsconfig: project.tsconfig,
@@ -257,7 +326,7 @@ export function createTypeScript7CliBackend(
     };
 }
 
-async function patchSvelteAmbientDeclarations(
+export async function patchSvelteAmbientDeclarations(
     configs: readonly string[],
     files?: readonly string[]
 ): Promise<string[]> {
@@ -304,11 +373,11 @@ function runCompiler(
     });
 }
 
-function stripAnsi(text: string): string {
+export function stripAnsi(text: string): string {
     return text.replace(/\u001b\[[0-9;]*m/g, '');
 }
 
-function programFiles(output: string, cwd: string): string[] {
+export function programFiles(output: string, cwd: string): string[] {
     // Native --listFiles prints one absolute path per line, even with --pretty. Don't confuse
     // source excerpts, error messages or summary lines with file names (paths may contain spaces).
     return [
@@ -325,17 +394,22 @@ function programFiles(output: string, cwd: string): string[] {
     ];
 }
 
-function toConfigPath(file: string): string {
+export function toConfigPath(file: string): string {
     return path.extname(file).toLowerCase() === '.json' ? file : path.join(file, 'tsconfig.json');
 }
 
-function assertConfigExists(project: Project): void {
+export function isConfigFile(tsconfig: string): boolean {
     try {
-        if (fs.statSync(project.tsconfig).isFile()) return;
+        return fs.statSync(tsconfig).isFile();
     } catch {
-        // A deleted or inaccessible config must never turn into a partially checked solution.
+        return false;
     }
-    throw new SvelteCheckTs7Error(
+}
+
+export function missingConfigError(
+    project: Pick<Project, 'tsconfig' | 'referencedBy'>
+): SvelteCheckTs7Error {
+    return new SvelteCheckTs7Error(
         `TypeScript could not load ${project.tsconfig}` +
             (project.referencedBy
                 ? `, which ${project.referencedBy} references. Its files would not be checked.`
@@ -343,13 +417,43 @@ function assertConfigExists(project: Project): void {
     );
 }
 
-function configKey(file: string): string {
+function assertConfigExists(project: Project): void {
+    if (isConfigFile(project.tsconfig)) return;
+    // A deleted or inaccessible config must never turn into a partially checked solution.
+    throw missingConfigError(project);
+}
+
+export function configKey(file: string): string {
     try {
         file = fs.realpathSync(file);
     } catch {
         // Missing configs still participate in discovery so their diagnostics aren't lost.
     }
     return process.platform === 'win32' ? file.toLowerCase() : file;
+}
+
+export function collectExtendedConfigs(file: string, seen = new Set<string>()): string[] {
+    const key = configKey(file);
+    if (seen.has(key)) {
+        return [];
+    }
+    seen.add(key);
+    const config = readConfig(file);
+    if (!config) {
+        return [];
+    }
+    const bases = Array.isArray(config.extends) ? config.extends : [config.extends];
+    const extended: string[] = [];
+    for (const base of bases) {
+        if (typeof base !== 'string') {
+            continue;
+        }
+        const resolved = resolveExtends(base, path.dirname(file));
+        if (resolved) {
+            extended.push(resolved, ...collectExtendedConfigs(resolved, seen));
+        }
+    }
+    return extended;
 }
 
 /** Only a fallback for metadata omitted by --showConfig; never a compiler config parser. */

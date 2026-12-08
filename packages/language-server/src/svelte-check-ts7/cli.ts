@@ -33,6 +33,38 @@ export interface SvelteCheckTs7CliBackend {
     dispose?(): Promise<void>;
 }
 
+const TS_PROJECT_REFERENCE_NOT_BUILT = 6305;
+const TS_REFERENCED_PROJECT_NO_EMIT = 6310;
+
+const PROJECT_REFERENCE_NOT_BUILT_HINT =
+    "Hint: svelte-check matches `tsc` and requires referenced projects' declaration files (`.d.ts`) to be built first (e.g. via your workspace build). If you do not want a build step, point package exports directly to source files and remove the `references` entry from tsconfig.json.";
+
+const REFERENCED_PROJECT_NO_EMIT_HINT =
+    'Hint: TypeScript requires referenced projects to allow emit (e.g. `composite: true` and `emitDeclarationOnly: true` instead of `noEmit: true`), and their `.d.ts` files must be built before running svelte-check.';
+
+/**
+ * Appends an actionable hint to CLI project-reference diagnostics (`TS6305`/`TS6310`) explaining
+ * why `svelte-check` requires built `.d.ts` outputs even when editors do not.
+ */
+export function addCliProjectReferenceHint(diagnostic: Diagnostic): Diagnostic {
+    if (diagnostic.source && diagnostic.source !== 'ts' && diagnostic.source !== 'js') {
+        return diagnostic;
+    }
+    const hint =
+        diagnostic.code === TS_PROJECT_REFERENCE_NOT_BUILT
+            ? PROJECT_REFERENCE_NOT_BUILT_HINT
+            : diagnostic.code === TS_REFERENCED_PROJECT_NO_EMIT
+              ? REFERENCED_PROJECT_NO_EMIT_HINT
+              : undefined;
+    if (!hint || diagnostic.message.includes(hint)) {
+        return diagnostic;
+    }
+    return {
+        ...diagnostic,
+        message: `${diagnostic.message}\n${hint}`
+    };
+}
+
 /**
  * The native compiler already maps ordinary diagnostics to authored Svelte coordinates. Reuse
  * the editor's text-only rewrites, without asking a checker or an AST service for anything.

@@ -120,7 +120,7 @@ Requires a `tsconfig.json`/`jsconfig.json` (cannot be combined with `--no-tsconf
 
 -   **Svelte 5 only.**
 -   **SvelteKit route files are not typed implicitly.** Because content mappers only transform `.svelte` files, exports in files like `+page.ts`, `+layout.ts`, `+server.ts`, and `hooks.server.ts` need explicit annotations (e.g. `export const load: PageLoad = ...` from `./$types`).
--   **Referenced projects must be built first.** Like `tsc --noEmit`, `svelte-check` does not emit declaration outputs for referenced projects.
+-   **Referenced projects must be built first.** Like `tsc --noEmit`, `svelte-check` does not emit declaration outputs for referenced projects. See the [project references FAQ](#why-do-i-get-ts6305--ts6310-errors-for-tsconfig-references-when-vs-code-shows-none) for details.
 -   **Minor diagnostic differences.** Some diagnostics originating in generated code may differ slightly in wording or position compared to TypeScript 5/6 mode. If something looks wrong, please [open an issue](https://github.com/sveltejs/language-tools/issues).
 
 ### Args:
@@ -144,6 +144,16 @@ Requires a `tsconfig.json`/`jsconfig.json` (cannot be combined with `--no-tsconf
 | `--tsgo-experimental-api`                                       | Legacy generated-source TypeScript 7 API mode (requires TypeScript 5/6 as `typescript` and a TypeScript 7 alias; incompatible with `--tsgo` and `--incremental`).                                                                                                                                                                                                                           |
 
 ### FAQ
+
+#### Why do I get TS6305 / TS6310 errors for tsconfig `"references"` when VS Code shows none?
+
+VS Code (and legacy TypeScript 5/6 `svelte-check`) enables TypeScript's _project reference source redirection_, which resolves imports from referenced projects straight to their `.ts`/`.svelte` source files even when their declaration outputs have not been built (or are stale).
+
+TypeScript 7.1 `svelte-check` (as well as `--incremental` and `--tsgo` modes) runs `tsc --noEmit` directly to match `tsc` without emitting files into your workspace. Because `tsc --noEmit` reads built `.d.ts` files across composite project boundaries:
+
+-   **Solution-style tsconfigs work out of the box.** A root `tsconfig.json` with `"files": []` referencing independent configs (such as `tsconfig.app.json` and `tsconfig.node.json`) does not need a build step.
+-   **Composite library references need built `.d.ts` files.** If one project imports from another referenced project, build upstream declarations first (for example via `tsc -b --emitDeclarationOnly` or your monorepo task runner's dependency build step) before running `svelte-check`. Keep in mind that stale `.d.ts` files on disk are not rebuilt automatically by `svelte-check`.
+-   **Alternative for monorepos without a build step:** If you want unbuilt "live types" across workspace packages, point each workspace package's `package.json` `exports` (or custom condition) directly to its source files and remove the `"references"` entry from `tsconfig.json`.
 
 #### Why is there no option to only check specific files (for example only staged files)?
 

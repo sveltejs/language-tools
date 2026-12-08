@@ -2,6 +2,7 @@ import assert from 'assert';
 import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver';
 import { Document } from '../../src/lib/documents';
 import {
+    addCliProjectReferenceHint,
     postProcessCliSvelteDiagnostics,
     SvelteCheckTs7CliDiagnostic
 } from '../../src/svelte-check-ts7/cli';
