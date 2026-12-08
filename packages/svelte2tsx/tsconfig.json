@@ -23,7 +23,10 @@
         "noImplicitThis": true,
         "noUnusedLocals": true,
         "noUnusedParameters": true,
-        "types": ["node"]
+        "types": ["node"],
+        "paths": {
+            "estree": ["./node_modules/@types/estree"]
+        }
     },
     "include": ["src/*"],
     "paths": {
