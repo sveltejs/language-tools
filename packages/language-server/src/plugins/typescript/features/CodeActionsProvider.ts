@@ -702,15 +702,18 @@ export class CodeActionsProviderImpl implements CodeActionsProvider {
             errorCodes.includes(DiagnosticCode.CANNOT_FIND_NAME_X_DID_YOU_MEAN_Y)
         ) {
             codeFixes ??= [];
+            const existingDescriptions = new Set(codeFixes.map((fix) => fix.description));
             codeFixes = codeFixes.concat(
-                ...lang.getCodeFixesAtPosition(
-                    tsDoc.filePath,
-                    start,
-                    end,
-                    errorCodes,
-                    formatCodeSettings,
-                    userPreferences
-                ),
+                ...lang
+                    .getCodeFixesAtPosition(
+                        tsDoc.filePath,
+                        start,
+                        end,
+                        errorCodes,
+                        formatCodeSettings,
+                        userPreferences
+                    )
+                    .filter((fix) => !existingDescriptions.has(fix.description)),
                 ...this.getSvelteQuickFixes(
                     lang,
                     cannotFindNameDiagnostic,

@@ -188,12 +188,34 @@ export function isTopLevelExport(ts: _ts, node: ts.Node, source: ts.SourceFile) 
 
 const COMPONENT_SUFFIX = '__SvelteComponent_';
 
-export function isGeneratedSvelteComponentName(className: string) {
-    return className.endsWith(COMPONENT_SUFFIX);
+export function isGeneratedSvelteComponentName(className: string, snapshot?: SvelteSnapshot) {
+    if (className.endsWith(COMPONENT_SUFFIX)) {
+        return true;
+    }
+    if (!snapshot) {
+        return false;
+    }
+    const offset = offsetOfGeneratedComponentExport(snapshot);
+    if (offset === -1) {
+        return false;
+    }
+    const match = snapshot
+        .getText()
+        .slice(offset)
+        .match(/^[A-Za-z_$][\w$]*/);
+    return match?.[0] === className;
 }
 
 export function offsetOfGeneratedComponentExport(snapshot: SvelteSnapshot) {
-    return snapshot.getText().lastIndexOf(COMPONENT_SUFFIX);
+    const text = snapshot.getText();
+    const exportDefaultIdx = text.lastIndexOf('export default ');
+    if (exportDefaultIdx === -1) {
+        return text.lastIndexOf(COMPONENT_SUFFIX);
+    }
+    const afterExportDefault = exportDefaultIdx + 'export default '.length;
+    return text.startsWith('class ', afterExportDefault)
+        ? afterExportDefault + 'class '.length
+        : afterExportDefault;
 }
 
 export function gatherDescendants<T extends ts.Node>(

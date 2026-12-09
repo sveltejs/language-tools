@@ -301,7 +301,7 @@ export class CallHierarchyProviderImpl implements CallHierarchyProvider {
             return null;
         }
 
-        if (isGeneratedSvelteComponentName(item.name)) {
+        if (isGeneratedSvelteComponentName(item.name, snapshot)) {
             return this.toComponentCallHierarchyItem(snapshot, item);
         }
 

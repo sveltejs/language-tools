@@ -120,7 +120,12 @@ export class WorkspaceSymbolsProviderImpl implements WorkspaceSymbolsProvider {
     ): WorkspaceSymbol | undefined {
         let location = mapLocationToOriginal(snapshot, convertRange(snapshot, item.textSpan));
         if (location.range.start.line < 0) {
-            if (isGeneratedSvelteComponentName(item.name)) {
+            if (
+                isGeneratedSvelteComponentName(
+                    item.name,
+                    snapshot instanceof SvelteDocumentSnapshot ? snapshot : undefined
+                )
+            ) {
                 location = {
                     uri: snapshot.getURL(),
                     range: {

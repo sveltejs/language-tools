@@ -33,6 +33,6 @@ class __sveltets_Render<A,B extends keyof A,C extends boolean> {
 
 
 import { SvelteComponentTyped as __SvelteComponentTyped__ } from "svelte" 
-export default class Input__SvelteComponent_<A,B extends keyof A,C extends boolean> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<A,B,C>['props']>, ReturnType<__sveltets_Render<A,B,C>['events']>, ReturnType<__sveltets_Render<A,B,C>['slots']>> {
+export default class Input<A,B extends keyof A,C extends boolean> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<A,B,C>['props']>, ReturnType<__sveltets_Render<A,B,C>['events']>, ReturnType<__sveltets_Render<A,B,C>['slots']>> {
     get getA() { return __sveltets_2_nonNullable(this.$$prop_def.getA) }
 }

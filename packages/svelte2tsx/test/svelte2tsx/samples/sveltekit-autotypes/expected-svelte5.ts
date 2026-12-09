@@ -11,6 +11,6 @@
 ;
 async () => {};
 return { props: {data: data , form: form , snapshot: snapshot , nope: nope}, exports: /** @type {{snapshot: typeof snapshot}} */ ({}), bindings: "", slots: {}, events: {} }}
-const Page__SvelteComponent_ = __sveltets_2_isomorphic_component(__sveltets_2_partial(['form','snapshot'], __sveltets_2_with_any_event($$render())));
-/*Ωignore_startΩ*/type Page__SvelteComponent_ = InstanceType<typeof Page__SvelteComponent_>;
-/*Ωignore_endΩ*/export default Page__SvelteComponent_;
+const Page = __sveltets_2_isomorphic_component(__sveltets_2_partial(['form','snapshot'], __sveltets_2_with_any_event($$render())));
+/*Ωignore_startΩ*/type Page = InstanceType<typeof Page>;
+/*Ωignore_endΩ*/export default Page;

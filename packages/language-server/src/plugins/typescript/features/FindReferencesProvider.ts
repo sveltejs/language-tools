@@ -8,7 +8,8 @@ import { LSAndTSDocResolver } from '../LSAndTSDocResolver';
 import {
     convertToLocationForReferenceOrDefinition,
     hasNonZeroRange,
-    isGeneratedSvelteComponentName
+    isGeneratedSvelteComponentName,
+    isSvelteFilePath
 } from '../utils';
 import {
     get$storeOffsetOf$storeDeclaration,
@@ -183,9 +184,22 @@ export class FindReferencesProviderImpl implements FindReferencesProvider {
             return null;
         }
 
-        const nonAliasDefinitions = definitions.filter((definition) =>
-            isGeneratedSvelteComponentName(definition.name)
-        );
+        const nonAliasDefinitions: ts.DefinitionInfo[] = [];
+        for (const definition of definitions) {
+            if (isGeneratedSvelteComponentName(definition.name)) {
+                nonAliasDefinitions.push(definition);
+            } else if (isSvelteFilePath(definition.fileName)) {
+                const defSnapshot = await this.lsAndTsDocResolver.getOrCreateSnapshot(
+                    definition.fileName
+                );
+                if (
+                    defSnapshot instanceof SvelteDocumentSnapshot &&
+                    isGeneratedSvelteComponentName(definition.name, defSnapshot)
+                ) {
+                    nonAliasDefinitions.push(definition);
+                }
+            }
+        }
         const references = await Promise.all(
             nonAliasDefinitions.map((definition) =>
                 this.componentReferencesProvider.findComponentReferences(

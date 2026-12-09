@@ -8,6 +8,6 @@
 ;
 async () => {};
 return { props: /** @type {$$ComponentProps} */({}), exports: /** @type {{snapshot: typeof snapshot}} */ ({}), bindings: __sveltets_$$bindings(''), slots: {}, events: {} }}
-const Page__SvelteComponent_ = __sveltets_2_fn_component($$render());
-/*Ωignore_startΩ*/type Page__SvelteComponent_ = ReturnType<typeof Page__SvelteComponent_>;
-/*Ωignore_endΩ*/export default Page__SvelteComponent_;
+const Page = __sveltets_2_fn_component($$render());
+/*Ωignore_startΩ*/type Page = ReturnType<typeof Page>;
+/*Ωignore_endΩ*/export default Page;

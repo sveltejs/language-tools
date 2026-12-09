@@ -23,6 +23,6 @@ interface $$IsomorphicComponent {
     <T extends boolean>(internal: unknown, props: ReturnType<__sveltets_Render<T>['props']> & {}): ReturnType<__sveltets_Render<T>['exports']>;
     z_$$bindings?: ReturnType<__sveltets_Render<any>['bindings']>;
 }
-const Input__SvelteComponent_: $$IsomorphicComponent = null as any;
-/*Ωignore_startΩ*/type Input__SvelteComponent_<T extends boolean> = InstanceType<typeof Input__SvelteComponent_<T>>;
-/*Ωignore_endΩ*/export default Input__SvelteComponent_;
+const Input: $$IsomorphicComponent = null as any;
+/*Ωignore_startΩ*/type Input<T extends boolean> = InstanceType<typeof Input<T>>;
+/*Ωignore_endΩ*/export default Input;

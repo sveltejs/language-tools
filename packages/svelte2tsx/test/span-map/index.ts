@@ -134,9 +134,7 @@ describe('content mapper hoisting and explicit component types', () => {
                 exportedFn.code
             );
             assert.ok(
-                exportedFn.code.includes(
-                    'const Input__SvelteComponent_: __sveltets_2_IsomorphicComponent<'
-                ),
+                exportedFn.code.includes('const Input: __sveltets_2_IsomorphicComponent<'),
                 exportedFn.code
             );
 
@@ -155,7 +153,7 @@ describe('content mapper hoisting and explicit component types', () => {
             );
             assert.ok(
                 importedGenericProps.code.includes(
-                    'const Input__SvelteComponent_: import("svelte").Component<Box<Item>, {}, "">'
+                    'const Input: import("svelte").Component<Box<Item>, {}, "">'
                 ),
                 importedGenericProps.code
             );
@@ -215,7 +213,7 @@ describe('content mapper hoisting and explicit component types', () => {
             );
             assert.ok(
                 hoistable.code.includes(
-                    'const Input__SvelteComponent_: import("svelte").Component<$$ComponentProps, {}, "">'
+                    'const Input: import("svelte").Component<$$ComponentProps, {}, "">'
                 ),
                 hoistable.code
             );
@@ -233,9 +231,7 @@ describe('content mapper hoisting and explicit component types', () => {
                 localRef.code
             );
             assert.ok(
-                localRef.code.includes(
-                    'const Input__SvelteComponent_ = __sveltets_2_fn_component('
-                ),
+                localRef.code.includes('const Input = __sveltets_2_fn_component('),
                 localRef.code
             );
 
@@ -292,7 +288,7 @@ describe('content mapper hoisting and explicit component types', () => {
                     `should not hoist:\n${res.code}`
                 );
                 assert.ok(
-                    res.code.includes('const Input__SvelteComponent_ ='),
+                    res.code.includes('const Input ='),
                     `should fall back to inferred export:\n${res.code}`
                 );
             }
@@ -308,7 +304,7 @@ describe('content mapper hoisting and explicit component types', () => {
         for (const input of cases) {
             const res = transformMapped(input);
             assert.ok(
-                res.code.includes('const Input__SvelteComponent_ ='),
+                res.code.includes('const Input ='),
                 `should fall back for legacy $$ interface:\n${res.code}`
             );
         }

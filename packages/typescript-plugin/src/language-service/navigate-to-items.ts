@@ -37,7 +37,7 @@ export function decorateNavigateToItems(
 
                 let textSpan = snapshot.getOriginalTextSpan(item.textSpan);
                 if (!textSpan) {
-                    if (isGeneratedSvelteComponentName(item.name)) {
+                    if (isGeneratedSvelteComponentName(item.name, snapshot)) {
                         textSpan = { start: 0, length: 1 };
                     } else {
                         return;

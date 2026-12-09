@@ -24,6 +24,6 @@ interface $$IsomorphicComponent {
     <const T extends readonly string[]>(internal: unknown, props: ReturnType<__sveltets_Render<T>['props']> & {$$events?: ReturnType<__sveltets_Render<T>['events']>}): ReturnType<__sveltets_Render<T>['exports']>;
     z_$$bindings?: ReturnType<__sveltets_Render<any>['bindings']>;
 }
-const Input__SvelteComponent_: $$IsomorphicComponent = null as any;
-/*Ωignore_startΩ*/type Input__SvelteComponent_<T extends readonly string[]> = InstanceType<typeof Input__SvelteComponent_<T>>;
-/*Ωignore_endΩ*/export default Input__SvelteComponent_;
+const Input: $$IsomorphicComponent = null as any;
+/*Ωignore_startΩ*/type Input<T extends readonly string[]> = InstanceType<typeof Input<T>>;
+/*Ωignore_endΩ*/export default Input;
