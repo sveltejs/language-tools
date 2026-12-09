@@ -2,6 +2,7 @@ import { pascalCase } from 'scule';
 import path from 'path';
 import MagicString from 'magic-string';
 import { ExportedNames } from './nodes/ExportedNames';
+import type { HoistableInterfaces } from './nodes/HoistableInterfaces';
 import { ComponentDocumentation } from './nodes/ComponentDocumentation';
 import { Generics } from './nodes/Generics';
 import { surroundWithIgnoreComments } from '../utils/ignore';
@@ -119,7 +120,9 @@ function addGenericsComponentExport({
         : '';
 
     const doc = componentDocumentation.getFormatted();
-    const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+    const className =
+        fileName &&
+        classNameFromFilename(fileName, mode !== 'dts', exportedNames.hoistableInterfaces);
 
     if (spanMapGenerator && isSvelte5 && useTSSyntax && (mode !== 'dts' || isTsFile)) {
         const genericRefs = generics.getReferences();
@@ -347,7 +350,9 @@ function addSimpleComponentExport({
     );
 
     const doc = componentDocumentation.getFormatted();
-    const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+    const className =
+        fileName &&
+        classNameFromFilename(fileName, mode !== 'dts', exportedNames.hoistableInterfaces);
     const componentName = className || '$$Component';
 
     const isFnComponent =
@@ -566,7 +571,11 @@ function props(
  *
  * https://svelte.dev/docs#Tags
  */
-function classNameFromFilename(filename: string, appendSuffix: boolean): string | undefined {
+function classNameFromFilename(
+    filename: string,
+    appendSuffix: boolean,
+    hoistableInterfaces: HoistableInterfaces
+): string | undefined {
     try {
         const withoutExtensions = path.parse(filename).name?.split('.')[0];
         const withoutInvalidCharacters = withoutExtensions
@@ -582,7 +591,13 @@ function classNameFromFilename(filename: string, appendSuffix: boolean): string 
         const withoutLeadingInvalidCharacters = withoutInvalidCharacters.substr(firstValidCharIdx);
         const inPascalCase = pascalCase(withoutLeadingInvalidCharacters);
         const finalName = firstValidCharIdx === -1 ? `A${inPascalCase}` : inPascalCase;
-        return `${finalName}${appendSuffix ? COMPONENT_SUFFIX : ''}`;
+        if (appendSuffix) return `${finalName}${COMPONENT_SUFFIX}`;
+
+        let name = finalName;
+        for (let suffix = 1; hoistableInterfaces.hasModuleBinding(name); suffix++) {
+            name = `${finalName}_${suffix}`;
+        }
+        return name;
     } catch (error) {
         console.warn(`Failed to create a name for the component class from filename ${filename}`);
         return undefined;
