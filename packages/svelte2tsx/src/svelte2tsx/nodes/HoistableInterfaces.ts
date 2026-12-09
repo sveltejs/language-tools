@@ -1,6 +1,7 @@
 import type ts from 'typescript';
 import type { TsFacade } from '../../facade';
 import MagicString from 'magic-string';
+import type { RootSnippet } from '../../htmlxtojsx_v2/nodes/SnippetBlock';
 
 /**
  * Collects all imports and module-level declarations to then find out which interfaces/types are hoistable.
@@ -27,9 +28,7 @@ export class HoistableInterfaces {
         private readonly hoistAllPublicTypes = false
     ) {}
 
-    analyzeSnippets(
-        rootSnippets: [start: number, end: number, globals: Map<string, any>, string][]
-    ) {
+    analyzeSnippets(rootSnippets: RootSnippet[], generics: string[]) {
         let prev_disallowed_values_size;
         // we need to recalculate the disallowed values until they are stable because
         // one snippet might depend on another snippet which was previously hoistable
@@ -38,9 +37,9 @@ export class HoistableInterfaces {
             this.disallowed_values.size !== prev_disallowed_values_size
         ) {
             prev_disallowed_values_size = this.disallowed_values.size;
-            for (const [, , globals, name] of rootSnippets) {
+            for (const [, , globals, name, typeReferences] of rootSnippets) {
                 const hoist_to_module =
-                    globals.size === 0 ||
+                    !generics.some((generic) => typeReferences.has(generic)) &&
                     [...globals.keys()].every((id) => this.isAllowedReference(id));
                 if (!hoist_to_module) {
                     this.disallowed_values.add(name);
