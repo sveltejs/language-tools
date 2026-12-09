@@ -107,8 +107,8 @@ importers:
         specifier: workspace:^
         version: link:../typescript-content-mapper
       '@types/estree':
-        specifier: ^0.0.42
-        version: 0.0.42
+        specifier: ^1.0.10
+        version: 1.0.10
       '@types/globrex':
         specifier: ^0.1.4
         version: 0.1.4
@@ -918,9 +918,6 @@ packages:
 
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
-
-  '@types/estree@0.0.42':
-    resolution: {integrity: sha512-K1DPVvnBCPxzD+G51/cxVIoc2X8uUVl1zpJeE6iKcgHMj4+tbat5Xu4TjV7v2QSDbIeAfLi2hIk+u2+s0MlpUQ==}
 
   '@types/estree@1.0.10':
     resolution: {integrity: sha512-lTyOMnOcmRBzdCv6/4zUZCrEhV0xrqQiUZBZtVcbmLHBXKLnN8q89v/wKRF/Q0HbwVsqbIG3o5HDoFl9sduM+g==}
@@ -2824,8 +2821,6 @@ snapshots:
       '@types/deep-eql': 4.0.2
 
   '@types/deep-eql@4.0.2': {}
-
-  '@types/estree@0.0.42': {}
 
   '@types/estree@1.0.10': {}
 

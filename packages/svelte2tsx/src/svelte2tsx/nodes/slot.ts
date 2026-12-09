@@ -204,8 +204,8 @@ export class SlotHandler {
 
         const identifiers: Node[] = [];
         const objectShortHands: Node[] = [];
-        walk(expression as any, {
-            enter(node: any, parent: any, prop) {
+        walk(expression, {
+            enter(node, parent, prop) {
                 if (node.type === 'Identifier') {
                     if (parent) {
                         if (isMember(parent, prop)) {
