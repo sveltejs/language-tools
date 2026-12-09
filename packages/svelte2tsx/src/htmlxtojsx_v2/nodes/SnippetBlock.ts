@@ -1,3 +1,5 @@
+import type ts from 'typescript';
+import type { TsFacade } from '../../facade';
 import { walk } from 'estree-walker';
 import MagicString from 'magic-string';
 import { BaseNode } from '../../interfaces';
@@ -247,4 +249,74 @@ export function collectSnippetComponentGlobals(body: BaseNode[] | undefined): st
     }
 
     return [...names];
+}
+
+export type RootSnippet = [
+    start: number,
+    end: number,
+    globals: Map<string, unknown>,
+    name: string,
+    typeReferences: Set<string>
+];
+
+export function collectSnippetTypeReferences(
+    ts: TsFacade,
+    snippet: BaseNode,
+    source: string
+): Set<string> {
+    const references = new Set<string>();
+    const localTypes = new Set<string>();
+    const visit = (node: ts.Node) => {
+        if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+            references.add(node.typeName.text);
+        }
+        ts.forEachChild(node, visit);
+    };
+
+    if (snippet.typeParams) {
+        const declaration = ts.createSourceFile(
+            'snippet.ts',
+            `type Snippet<${snippet.typeParams}> = never;`,
+            ts.ScriptTarget.Latest,
+            true
+        ).statements[0];
+        if (declaration && ts.isTypeAliasDeclaration(declaration)) {
+            for (const parameter of declaration.typeParameters ?? []) {
+                localTypes.add(parameter.name.text);
+            }
+
+            for (const parameter of declaration.typeParameters ?? []) {
+                visit(parameter);
+            }
+        }
+    }
+
+    // Periscopic skips some Svelte-specific template nodes, such as {@const}.
+    walk(snippet as any, {
+        enter(node: BaseNode) {
+            if (node.type === 'TSTypeReference' && node.typeName.type === 'Identifier') {
+                references.add(node.typeName.name);
+            } else if (node.type === 'ConstTag') {
+                // The legacy Svelte AST omits annotations on {@const} bindings.
+                const expression = node.expression;
+                if (
+                    expression?.left &&
+                    expression.right &&
+                    source.slice(expression.left.end, expression.right.start).includes(':')
+                ) {
+                    visit(
+                        ts.createSourceFile(
+                            'snippet.ts',
+                            `const ${source.slice(expression.start, expression.end)};`,
+                            ts.ScriptTarget.Latest,
+                            true
+                        )
+                    );
+                }
+            }
+        }
+    });
+
+    for (const name of localTypes) references.delete(name);
+    return references;
 }
