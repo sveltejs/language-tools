@@ -1,12 +1,14 @@
 import type ts from 'typescript';
 import type { TsFacade } from '../../facade';
 import MagicString from 'magic-string';
+import { extractIdentifiers } from '../utils/tsAst';
 
 /**
  * Collects all imports and module-level declarations to then find out which interfaces/types are hoistable.
  */
 export class HoistableInterfaces {
     private module_types: Set<string> = new Set();
+    private module_bindings = new Set<string>();
     private disallowed_types = new Set<string>();
     private disallowed_values = new Set<string>();
     private interface_map: Map<
@@ -49,42 +51,49 @@ export class HoistableInterfaces {
         }
     }
 
+    private analyzeImport({ name, namedBindings, isTypeOnly }: ts.ImportClause) {
+        if (name) {
+            this.module_bindings.add(name.text);
+            if (isTypeOnly) this.module_types.add(name.text);
+        }
+        if (namedBindings && this.ts.isNamedImports(namedBindings)) {
+            for (const element of namedBindings.elements) {
+                this.module_bindings.add(element.name.text);
+                if (isTypeOnly || element.isTypeOnly) this.module_types.add(element.name.text);
+            }
+        } else if (namedBindings) {
+            this.module_bindings.add(namedBindings.name.text);
+            if (isTypeOnly) this.module_types.add(namedBindings.name.text);
+        }
+    }
+
+    hasModuleBinding(name: string) {
+        return (
+            this.module_bindings.has(name) ||
+            this.module_types.has(name) ||
+            this.hoisted_names.has(name)
+        );
+    }
+
     /** should be called before analyzeInstanceScriptNode */
     analyzeModuleScriptNode(node: ts.Node) {
-        // Handle Import Declarations
         if (this.ts.isImportDeclaration(node) && node.importClause) {
-            const is_type_only = node.importClause.isTypeOnly;
+            this.analyzeImport(node.importClause);
+        }
 
-            if (
-                node.importClause.namedBindings &&
-                this.ts.isNamedImports(node.importClause.namedBindings)
-            ) {
-                node.importClause.namedBindings.elements.forEach((element) => {
-                    const import_name = element.name.text;
-                    if (is_type_only || element.isTypeOnly) {
-                        this.module_types.add(import_name);
-                    }
-                });
-            }
-
-            // Handle default imports
-            if (node.importClause.name) {
-                const default_import = node.importClause.name.text;
-                if (is_type_only) {
-                    this.module_types.add(default_import);
+        if (this.ts.isVariableStatement(node)) {
+            for (const declaration of node.declarationList.declarations) {
+                for (const identifier of extractIdentifiers(this.ts, declaration.name)) {
+                    this.module_bindings.add(identifier.text);
                 }
             }
-
-            // Handle namespace imports
-            if (
-                node.importClause.namedBindings &&
-                this.ts.isNamespaceImport(node.importClause.namedBindings)
-            ) {
-                const namespace_import = node.importClause.namedBindings.name.text;
-                if (is_type_only) {
-                    this.module_types.add(namespace_import);
-                }
-            }
+        } else if (
+            (this.ts.isClassDeclaration(node) ||
+                this.ts.isFunctionDeclaration(node) ||
+                this.ts.isImportEqualsDeclaration(node)) &&
+            node.name
+        ) {
+            this.module_bindings.add(node.name.text);
         }
 
         if (this.ts.isTypeAliasDeclaration(node)) {
@@ -105,40 +114,8 @@ export class HoistableInterfaces {
     }
 
     analyzeInstanceScriptNode(node: ts.Node) {
-        // Handle Import Declarations
         if (this.ts.isImportDeclaration(node) && node.importClause) {
-            const is_type_only = node.importClause.isTypeOnly;
-
-            if (
-                node.importClause.namedBindings &&
-                this.ts.isNamedImports(node.importClause.namedBindings)
-            ) {
-                node.importClause.namedBindings.elements.forEach((element) => {
-                    const import_name = element.name.text;
-                    if (is_type_only) {
-                        this.module_types.add(import_name);
-                    }
-                });
-            }
-
-            // Handle default imports
-            if (node.importClause.name) {
-                const default_import = node.importClause.name.text;
-                if (is_type_only) {
-                    this.module_types.add(default_import);
-                }
-            }
-
-            // Handle namespace imports
-            if (
-                node.importClause.namedBindings &&
-                this.ts.isNamespaceImport(node.importClause.namedBindings)
-            ) {
-                const namespace_import = node.importClause.namedBindings.name.text;
-                if (is_type_only) {
-                    this.module_types.add(namespace_import);
-                }
-            }
+            this.analyzeImport(node.importClause);
         }
 
         // Handle Interface Declarations
