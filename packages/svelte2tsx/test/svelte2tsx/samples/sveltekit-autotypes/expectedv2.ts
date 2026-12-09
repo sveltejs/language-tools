@@ -12,6 +12,6 @@
 async () => {};
 return { props: {data: data , form: form , snapshot: snapshot , nope: nope}, slots: {}, events: {} }}
 
-export default class Page extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['form','snapshot'], __sveltets_2_with_any_event($$render()))) {
+export default class Page__SvelteComponent_ extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['form','snapshot'], __sveltets_2_with_any_event($$render()))) {
     get snapshot() { return __sveltets_2_nonNullable(this.$$prop_def.snapshot) }
 }

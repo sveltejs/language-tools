@@ -19,5 +19,5 @@ class __sveltets_Render<T extends Record<string, any>> {
 
 
 import { SvelteComponentTyped as __SvelteComponentTyped__ } from "svelte" 
-export default class Input<T extends Record<string, any>> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> {
+export default class Input__SvelteComponent_<T extends Record<string, any>> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> {
 }

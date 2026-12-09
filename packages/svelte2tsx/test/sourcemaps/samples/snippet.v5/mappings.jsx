@@ -182,6 +182,6 @@ async•()•=>•{•const•foo/*Ωignore_positionΩ*/•=•(x)/*Ωignore_sta
 </Component>      [original] line 26                                                                                                                  
 ------------------------------------------------------------------------------------------------------------------------------------------------------ */}
 return { props: /** @type {Record<string, never>} */ ({}), exports: {}, bindings: "", slots: {}, events: {} }}
-const Input = __sveltets_2_isomorphic_component(__sveltets_2_partial(__sveltets_2_with_any_event($$render())));
-/*Ωignore_startΩ*/type Input = InstanceType<typeof Input>;
-/*Ωignore_endΩ*/export default Input;
+const Input__SvelteComponent_ = __sveltets_2_isomorphic_component(__sveltets_2_partial(__sveltets_2_with_any_event($$render())));
+/*Ωignore_startΩ*/type Input__SvelteComponent_ = InstanceType<typeof Input__SvelteComponent_>;
+/*Ωignore_endΩ*/export default Input__SvelteComponent_;

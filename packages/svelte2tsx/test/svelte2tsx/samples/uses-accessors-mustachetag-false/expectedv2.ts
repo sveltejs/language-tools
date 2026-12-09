@@ -8,6 +8,6 @@ async () => { { svelteHTML.createElement("svelte:options", {  "accessors":false,
 };
 return { props: {foo: foo , bar: bar}, slots: {}, events: {} }}
 
-export default class Input extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['foo','bar'], __sveltets_2_with_any_event($$render()))) {
+export default class Input__SvelteComponent_ extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['foo','bar'], __sveltets_2_with_any_event($$render()))) {
     get bar() { return __sveltets_2_nonNullable(this.$$prop_def.bar) }
 }

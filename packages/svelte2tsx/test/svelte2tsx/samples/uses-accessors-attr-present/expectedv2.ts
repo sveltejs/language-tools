@@ -11,7 +11,7 @@ async () => {  { svelteHTML.createElement("svelte:options", {"accessors":true,})
 };
 return { props: {foo: foo , foo2: foo2 , class: clazz , bar: bar}, slots: {}, events: {} }}
 
-export default class Input extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['foo','foo2','bar'], __sveltets_2_with_any_event($$render()))) {
+export default class Input__SvelteComponent_ extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['foo','foo2','bar'], __sveltets_2_with_any_event($$render()))) {
     get bar() { return __sveltets_2_nonNullable(this.$$prop_def.bar) }
     get foo() { return this.$$prop_def.foo }
     /**accessor*/

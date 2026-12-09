@@ -23,7 +23,7 @@ class __sveltets_Render<A> {
 
 
 import { SvelteComponentTyped as __SvelteComponentTyped__ } from "svelte" 
-export default class Input<A> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<A>['props']>, ReturnType<__sveltets_Render<A>['events']>, ReturnType<__sveltets_Render<A>['slots']>> {
+export default class Input__SvelteComponent_<A> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<A>['props']>, ReturnType<__sveltets_Render<A>['events']>, ReturnType<__sveltets_Render<A>['slots']>> {
     get a() { return this.$$prop_def.a }
     /**accessor*/
     set a(_) {}

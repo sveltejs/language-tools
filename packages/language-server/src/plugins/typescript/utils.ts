@@ -349,42 +349,17 @@ export function getDiagnosticTag(diagnostic: ts.Diagnostic): DiagnosticTag[] {
 }
 
 export function changeSvelteComponentName(name: string) {
-    return name.replace(/(\w+)__SvelteComponent_/g, '$1');
+    return name.replace(/(\w+)__SvelteComponent_/, '$1');
 }
 
 const COMPONENT_SUFFIX = '__SvelteComponent_';
 
-export function isGeneratedSvelteComponentName(
-    className: string,
-    snapshot?: SvelteDocumentSnapshot
-) {
-    if (className.endsWith(COMPONENT_SUFFIX)) {
-        return true;
-    }
-    if (!snapshot) {
-        return false;
-    }
-    const offset = offsetOfGeneratedComponentExport(snapshot);
-    if (offset === -1) {
-        return false;
-    }
-    const match = snapshot
-        .getFullText()
-        .slice(offset)
-        .match(/^[A-Za-z_$][\w$]*/);
-    return match?.[0] === className;
+export function isGeneratedSvelteComponentName(className: string) {
+    return className.endsWith(COMPONENT_SUFFIX);
 }
 
 export function offsetOfGeneratedComponentExport(snapshot: SvelteDocumentSnapshot) {
-    const text = snapshot.getFullText();
-    const exportDefaultIdx = text.lastIndexOf('export default ');
-    if (exportDefaultIdx === -1) {
-        return text.lastIndexOf(COMPONENT_SUFFIX);
-    }
-    const afterExportDefault = exportDefaultIdx + 'export default '.length;
-    return text.startsWith('class ', afterExportDefault)
-        ? afterExportDefault + 'class '.length
-        : afterExportDefault;
+    return snapshot.getFullText().lastIndexOf(COMPONENT_SUFFIX);
 }
 
 export function toGeneratedSvelteComponentName(className: string) {

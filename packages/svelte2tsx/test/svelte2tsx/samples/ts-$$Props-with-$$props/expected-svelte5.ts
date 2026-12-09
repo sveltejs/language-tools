@@ -14,6 +14,6 @@ async () => {
 
 $$props;};
 return { props: { ...__sveltets_2_ensureRightProps<{}>(__sveltets_2_any("") as $$Props)} as {c?: typeof c} & $$Props, exports: {} as any as { c: typeof c }, bindings: "", slots: {}, events: {} }}
-const Input = __sveltets_2_isomorphic_component(__sveltets_2_with_any_event($$render()));
-/*Ωignore_startΩ*/type Input = InstanceType<typeof Input>;
-/*Ωignore_endΩ*/export default Input;
+const Input__SvelteComponent_ = __sveltets_2_isomorphic_component(__sveltets_2_with_any_event($$render()));
+/*Ωignore_startΩ*/type Input__SvelteComponent_ = InstanceType<typeof Input__SvelteComponent_>;
+/*Ωignore_endΩ*/export default Input__SvelteComponent_;

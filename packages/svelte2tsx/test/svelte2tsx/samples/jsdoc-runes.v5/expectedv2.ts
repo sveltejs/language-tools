@@ -7,6 +7,6 @@
 ;
 async () => {};
 return { props: /** @type {$$ComponentProps} */({}), exports: {}, bindings: __sveltets_$$bindings(''), slots: {}, events: {} }}
-export const Input = __sveltets_2_fn_component($$render());
-/*Ωignore_startΩ*//** @typedef {ReturnType<typeof Input>} Input */
-/*Ωignore_endΩ*/export default Input;
+export const Input__SvelteComponent_ = __sveltets_2_fn_component($$render());
+/*Ωignore_startΩ*//** @typedef {ReturnType<typeof Input__SvelteComponent_>} Input__SvelteComponent_ */
+/*Ωignore_endΩ*/export default Input__SvelteComponent_;

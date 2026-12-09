@@ -6,6 +6,6 @@
 ;
 async () => {};
 return { props: /** @type {$$ComponentProps} */({}), exports: /** @type {{snapshot: typeof snapshot}} */ ({}), bindings: __sveltets_$$bindings(''), slots: {}, events: {} }}
-export const Page = __sveltets_2_fn_component($$render());
-/*Ωignore_startΩ*//** @typedef {ReturnType<typeof Page>} Page */
-/*Ωignore_endΩ*/export default Page;
+export const Page__SvelteComponent_ = __sveltets_2_fn_component($$render());
+/*Ωignore_startΩ*//** @typedef {ReturnType<typeof Page__SvelteComponent_>} Page__SvelteComponent_ */
+/*Ωignore_endΩ*/export default Page__SvelteComponent_;

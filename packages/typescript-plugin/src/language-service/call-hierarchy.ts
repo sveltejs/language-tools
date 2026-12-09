@@ -178,7 +178,7 @@ export function decorateCallHierarchy(
             return null;
         }
 
-        if (isGeneratedSvelteComponentName(item.name, snapshot)) {
+        if (isGeneratedSvelteComponentName(item.name)) {
             return toComponentCallHierarchyItem(snapshot, item.file);
         }
 

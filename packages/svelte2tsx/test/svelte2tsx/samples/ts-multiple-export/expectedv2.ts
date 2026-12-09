@@ -8,5 +8,5 @@ async () => {
  { svelteHTML.createElement("h1", {});number1;  number2;  number1 + number2; }};
 return { props: {number1: number1 , number2: number2} as {number1: number, number2: number}, slots: {}, events: {} }}
 
-export default class Input extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_with_any_event($$render())) {
+export default class Input__SvelteComponent_ extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_with_any_event($$render())) {
 }

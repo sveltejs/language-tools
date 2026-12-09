@@ -10,5 +10,5 @@ return { props: {
 /**@type { string | number }*/name: name , 
 /**@type { string | number }*/world: world}, slots: {}, events: {} }}
 
-export default class Input extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['name','world'], __sveltets_2_with_any_event($$render()))) {
+export default class Input__SvelteComponent_ extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(['name','world'], __sveltets_2_with_any_event($$render()))) {
 }

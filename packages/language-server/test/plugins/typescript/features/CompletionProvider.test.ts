@@ -1440,7 +1440,7 @@ describe('CompletionProviderImpl', function () {
         );
 
         const items = completions?.items.filter((item) => item.label === 'ScndImport');
-        const item = items?.find((item) => item.labelDetails?.description === './to-import');
+        const item = items?.[0];
 
         const { additionalTextEdits } = await completionProvider.resolveCompletion(document, item!);
 

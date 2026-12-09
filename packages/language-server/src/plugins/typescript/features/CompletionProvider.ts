@@ -393,8 +393,7 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
                         entry.source &&
                         entry.name.startsWith(storeName) &&
                         !entry.name.startsWith('$') &&
-                        !isGeneratedSvelteComponentName(entry.name) &&
-                        !(entry.source?.endsWith('.svelte') && entry.data?.exportName === 'default')
+                        !isGeneratedSvelteComponentName(entry.name)
                     ) {
                         const aliasedSymbol =
                             entry.symbol.flags & ts.SymbolFlags.Alias
@@ -736,10 +735,7 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
         const hasModifier = Boolean(comp.kindModifiers);
         const isRunesCompletion =
             name === '$props' || name === '$state' || name === '$derived' || name === '$effect';
-        const isSvelteComp =
-            !isRunesCompletion &&
-            (isGeneratedSvelteComponentName(name) ||
-                (!!comp.source?.endsWith('.svelte') && comp.data?.exportName === 'default'));
+        const isSvelteComp = !isRunesCompletion && isGeneratedSvelteComponentName(name);
         if (isSvelteComp) {
             name = changeSvelteComponentName(name);
 
@@ -1045,10 +1041,7 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
         let text = changeSvelteComponentName(ts.displayPartsToString(displayParts));
         if (tsDoc.isSvelte5Plus && text.includes('(alias)')) {
             // The info contains both the const and type export along with a bunch of gibberish we want to hide
-            if (
-                text.includes('__SvelteComponent_') ||
-                (sourceDisplay && ts.displayPartsToString(sourceDisplay).endsWith('.svelte'))
-            ) {
+            if (text.includes('__SvelteComponent_')) {
                 // import - remove completely
                 text = '';
             } else if (text.includes('__sveltets_2_IsomorphicComponent')) {

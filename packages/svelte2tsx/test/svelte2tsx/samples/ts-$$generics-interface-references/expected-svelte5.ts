@@ -39,6 +39,6 @@ interface $$IsomorphicComponent {
     <A,B extends ReferencedByGeneric>(internal: unknown, props: ReturnType<__sveltets_Render<A,B>['props']> & {$$events?: ReturnType<__sveltets_Render<A,B>['events']>}): ReturnType<__sveltets_Render<A,B>['exports']>;
     z_$$bindings?: ReturnType<__sveltets_Render<any,any>['bindings']>;
 }
-const Input: $$IsomorphicComponent = null as any;
-/*Ωignore_startΩ*/type Input<A,B extends ReferencedByGeneric> = InstanceType<typeof Input<A,B>>;
-/*Ωignore_endΩ*/export default Input;
+const Input__SvelteComponent_: $$IsomorphicComponent = null as any;
+/*Ωignore_startΩ*/type Input__SvelteComponent_<A,B extends ReferencedByGeneric> = InstanceType<typeof Input__SvelteComponent_<A,B>>;
+/*Ωignore_endΩ*/export default Input__SvelteComponent_;

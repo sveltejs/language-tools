@@ -140,7 +140,13 @@ function addGenericsComponentExport({
         : '';
 
     const doc = componentDocumentation.getFormatted();
-    const { baseClassName, className } = resolveComponentClassName(ts, str, fileName);
+    const { baseClassName, className } = resolveComponentClassName(
+        ts,
+        str,
+        fileName,
+        mode,
+        spanMapGenerator
+    );
 
     if (spanMapGenerator && isSvelte5 && useTSSyntax && (mode !== 'dts' || isTsFile)) {
         const genericRefs = generics.getReferences();
@@ -369,7 +375,13 @@ function addSimpleComponentExport({
     );
 
     const doc = componentDocumentation.getFormatted();
-    const { baseClassName, className } = resolveComponentClassName(ts, str, fileName);
+    const { baseClassName, className } = resolveComponentClassName(
+        ts,
+        str,
+        fileName,
+        mode,
+        spanMapGenerator
+    );
     const componentName = className || '$$Component';
 
     const isFnComponent =
@@ -585,15 +597,18 @@ function props(
 function resolveComponentClassName(
     ts: TsFacade,
     str: MagicString,
-    fileName: string | undefined
+    fileName: string | undefined,
+    mode: AddComponentExportPara['mode'],
+    spanMapGenerator: SpanMapGenerator | undefined
 ): { baseClassName: string | undefined; className: string | undefined } {
     const baseClassName = fileName ? classNameFromFilename(fileName, false) : undefined;
     if (!baseClassName) {
         return { baseClassName: undefined, className: undefined };
     }
-    const needsSuffix =
-        RESERVED_COMPONENT_NAMES.has(baseClassName) ||
-        containsIdentifier(ts, str.toString(), baseClassName);
+    const needsSuffix = spanMapGenerator
+        ? RESERVED_COMPONENT_NAMES.has(baseClassName) ||
+          containsIdentifier(ts, str.toString(), baseClassName)
+        : mode !== 'dts';
     return {
         baseClassName,
         className: needsSuffix ? `${baseClassName}${COMPONENT_SUFFIX}` : baseClassName

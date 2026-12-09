@@ -19,5 +19,5 @@ class __sveltets_Render<const T extends readonly string[]> {
 
 
 import { SvelteComponentTyped as __SvelteComponentTyped__ } from "svelte" 
-export default class Input<const T extends readonly string[]> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> {
+export default class Input__SvelteComponent_<const T extends readonly string[]> extends __SvelteComponentTyped__<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> {
 }

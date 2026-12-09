@@ -53,6 +53,25 @@ describe('svelte2tsx', () => {
             assert.match(code, pattern, message);
         }
 
+        it('preserves legacy suffix behavior when generateSpanMapping is not enabled', () => {
+            const tsMode = svelte2tsx(`<script lang="ts">let x = 1;</script>{x}`, {
+                filename: 'MyInput.svelte',
+                isTsFile: true
+            });
+            assertDefaultExport(tsMode.code, 'MyInput__SvelteComponent_');
+
+            const dtsMode = svelte2tsx(
+                `<script lang="ts">import type Input from './types'; export let a: Input;</script>{a}`,
+                {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    mode: 'dts'
+                }
+            );
+            assertDefaultExport(dtsMode.code, 'Input');
+            assert.ok(!dtsMode.code.includes('__SvelteComponent_'), dtsMode.code);
+        });
+
         it('omits __SvelteComponent_ when no identifier matches the filename', () => {
             const { code } = svelte2tsx(
                 `<script lang="ts">
@@ -62,7 +81,7 @@ describe('svelte2tsx', () => {
 </script>
 <Other />
 {input}{el}`,
-                { filename: 'my-input.svelte', isTsFile: true }
+                { filename: 'my-input.svelte', isTsFile: true, generateSpanMapping: true }
             );
             assertDefaultExport(code, 'MyInput');
             assert.ok(!code.includes('__SvelteComponent_'), code);
@@ -78,7 +97,11 @@ describe('svelte2tsx', () => {
                 `<script lang="ts" generics="T extends Input">export let x: T;</script>`
             ];
             for (const source of cases) {
-                const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
+                const { code } = svelte2tsx(source, {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    generateSpanMapping: true
+                });
                 assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
@@ -91,7 +114,11 @@ describe('svelte2tsx', () => {
                 `<script ${moduleAttr}>/** @typedef {{ a: number }} Input */</script>`
             ];
             for (const source of cases) {
-                const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
+                const { code } = svelte2tsx(source, {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    generateSpanMapping: true
+                });
                 assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
@@ -116,7 +143,11 @@ describe('svelte2tsx', () => {
                     : [])
             ];
             for (const source of cases) {
-                const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
+                const { code } = svelte2tsx(source, {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    generateSpanMapping: true
+                });
                 assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
@@ -124,33 +155,38 @@ describe('svelte2tsx', () => {
         it('keeps __SvelteComponent_ when generated template helpers reference filename globals', () => {
             const styleNumber = svelte2tsx(`<div style:opacity={0.5}></div>`, {
                 filename: 'Number.svelte',
-                isTsFile: true
+                isTsFile: true,
+                generateSpanMapping: true
             });
             assertDefaultExport(styleNumber.code, 'Number__SvelteComponent_');
 
             const styleString = svelte2tsx(`<div style:color={'red'}></div>`, {
                 filename: 'String.svelte',
-                isTsFile: true
+                isTsFile: true,
+                generateSpanMapping: true
             });
             assertDefaultExport(styleString.code, 'String__SvelteComponent_');
 
             const plainNumber = svelte2tsx(`<div>123</div>`, {
                 filename: 'Number.svelte',
-                isTsFile: true
+                isTsFile: true,
+                generateSpanMapping: true
             });
             assertDefaultExport(plainNumber.code, 'Number');
 
             if (isSvelte5Plus) {
                 const attachSymbol = svelte2tsx(`<div {@attach () => {}}></div>`, {
                     filename: 'Symbol.svelte',
-                    isTsFile: true
+                    isTsFile: true,
+                    generateSpanMapping: true
                 });
                 assertDefaultExport(attachSymbol.code, 'Symbol__SvelteComponent_');
             }
 
             const plainSymbol = svelte2tsx(`<span>*</span>`, {
                 filename: 'Symbol.svelte',
-                isTsFile: true
+                isTsFile: true,
+                generateSpanMapping: true
             });
             assertDefaultExport(plainSymbol.code, 'Symbol');
         });
@@ -168,7 +204,7 @@ describe('svelte2tsx', () => {
 </script>
 <div aria-label="Input" title="Input">Input</div>
 {a}{b}{c}{re}{x}`,
-                { filename: 'Input.svelte', isTsFile: true }
+                { filename: 'Input.svelte', isTsFile: true, generateSpanMapping: true }
             );
             assertDefaultExport(ignored.code, 'Input');
             assert.ok(!ignored.code.includes('__SvelteComponent_'), ignored.code);
@@ -180,7 +216,11 @@ describe('svelte2tsx', () => {
                 `<script lang="ts">const re = /'/; const Input = 1;</script>{re}{Input}`
             ];
             for (const source of afterTemplateAndRegex) {
-                const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
+                const { code } = svelte2tsx(source, {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    generateSpanMapping: true
+                });
                 assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
@@ -195,7 +235,11 @@ describe('svelte2tsx', () => {
                 `<script lang="ts">let x = obj.Input; let y = obj?.Input; let z: Ns.Input;</script>{x}{y}{z}`
             ];
             for (const source of ignoredCases) {
-                const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
+                const { code } = svelte2tsx(source, {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    generateSpanMapping: true
+                });
                 assertDefaultExport(code, 'Input', `${source}\n${code}`);
                 assert.ok(!code.includes('__SvelteComponent_'), `${source}\n${code}`);
             }
@@ -210,7 +254,11 @@ describe('svelte2tsx', () => {
                 `<script lang="ts">let x = Input.foo;</script>{x}`
             ];
             for (const source of conflictingCases) {
-                const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
+                const { code } = svelte2tsx(source, {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    generateSpanMapping: true
+                });
                 assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
@@ -219,7 +267,8 @@ describe('svelte2tsx', () => {
             for (const filename of ['Record.svelte', 'ReturnType.svelte', 'InstanceType.svelte']) {
                 const { code } = svelte2tsx(`<script lang="ts">let x = 1;</script>{x}`, {
                     filename,
-                    isTsFile: true
+                    isTsFile: true,
+                    generateSpanMapping: true
                 });
                 assert.ok(code.includes('__SvelteComponent_'), `${filename}\n${code}`);
             }
@@ -229,7 +278,8 @@ describe('svelte2tsx', () => {
             const clean = svelte2tsx(`<script lang="ts">export let a: number;</script>{a}`, {
                 filename: 'Input.svelte',
                 isTsFile: true,
-                mode: 'dts'
+                mode: 'dts',
+                generateSpanMapping: true
             });
             assertDefaultExport(clean.code, 'Input');
 
@@ -238,7 +288,8 @@ describe('svelte2tsx', () => {
                 {
                     filename: 'Input.svelte',
                     isTsFile: true,
-                    mode: 'dts'
+                    mode: 'dts',
+                    generateSpanMapping: true
                 }
             );
             assertDefaultExport(conflicted.code, 'Input__SvelteComponent_');

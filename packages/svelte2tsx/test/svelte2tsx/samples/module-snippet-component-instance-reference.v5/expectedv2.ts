@@ -15,6 +15,6 @@ async () => {
 
 ;__sveltets_2_ensureSnippet(iconSnippet());};
 return { props: /** @type {$$ComponentProps} */({}), exports: {}, bindings: __sveltets_$$bindings(''), slots: {}, events: {} }}
-const Input = __sveltets_2_fn_component($$render());
-/*Ωignore_startΩ*/type Input = ReturnType<typeof Input>;
-/*Ωignore_endΩ*/export default Input;
+const Input__SvelteComponent_ = __sveltets_2_fn_component($$render());
+/*Ωignore_startΩ*/type Input__SvelteComponent_ = ReturnType<typeof Input__SvelteComponent_>;
+/*Ωignore_endΩ*/export default Input__SvelteComponent_;
