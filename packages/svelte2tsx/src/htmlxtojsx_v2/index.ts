@@ -40,6 +40,8 @@ import { handleText } from './nodes/Text';
 import { handleTransitionDirective } from './nodes/Transition';
 import {
     collectSnippetComponentGlobals,
+    collectSnippetTypeReferences,
+    type RootSnippet,
     handleImplicitChildren,
     handleSnippet,
     hoistSnippetBlock
@@ -78,7 +80,7 @@ export interface TemplateProcessResult {
     scriptTag: BaseNode;
     moduleScriptTag: BaseNode;
     /** Start/end positions of snippets that should be moved to the instance script or possibly even module script */
-    rootSnippets: Array<[start: number, end: number, globals: Map<string, any>, string]>;
+    rootSnippets: RootSnippet[];
     /** To be added later as a comment on the default class export */
     componentDocumentation: ComponentDocumentation;
     events: ComponentEvents;
@@ -114,7 +116,7 @@ export function convertHtmlxToJsx(
     const emitJsDoc = options.emitJsDoc ?? false;
     const isTsFile = options.isTsFile ?? false;
 
-    const rootSnippets: Array<[number, number, Map<string, any>, string]> = [];
+    const rootSnippets: RootSnippet[] = [];
     let element: Element | InlineComponent | undefined;
 
     const pendingSnippetHoistCheck = new Set<BaseNode>();
@@ -379,7 +381,8 @@ export function convertHtmlxToJsx(
                                 node.start,
                                 node.end,
                                 result.globals,
-                                node.expression.name
+                                node.expression.name,
+                                collectSnippetTypeReferences(ts, node, str.original)
                             ]);
                         } else {
                             pendingSnippetHoistCheck.add(parent);
