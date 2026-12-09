@@ -1,7 +1,10 @@
 import assert from 'assert';
+import { VERSION } from 'svelte/compiler';
 import './infer';
 import { svelte2tsx } from '../build';
 import { get_svelte2tsx_config, test_samples } from '../helpers';
+
+const isSvelte5Plus = Number(VERSION.split('.')[0]) >= 5;
 
 describe('svelte2tsx', () => {
     test_samples(
@@ -45,6 +48,11 @@ describe('svelte2tsx', () => {
     });
 
     describe('default export component suffix', () => {
+        function assertDefaultExport(code: string, name: string, message = code) {
+            const pattern = new RegExp(`export default (?:class )?${name}[;<\\s]`);
+            assert.match(code, pattern, message);
+        }
+
         it('omits __SvelteComponent_ when no identifier matches the filename', () => {
             const { code } = svelte2tsx(
                 `<script lang="ts">
@@ -56,7 +64,7 @@ describe('svelte2tsx', () => {
 {input}{el}`,
                 { filename: 'my-input.svelte', isTsFile: true }
             );
-            assert.ok(code.includes('export default MyInput;'), code);
+            assertDefaultExport(code, 'MyInput');
             assert.ok(!code.includes('__SvelteComponent_'), code);
         });
 
@@ -71,25 +79,20 @@ describe('svelte2tsx', () => {
             ];
             for (const source of cases) {
                 const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
-                assert.ok(
-                    code.includes('export default Input__SvelteComponent_;'),
-                    `${source}\n${code}`
-                );
+                assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
 
         it('keeps __SvelteComponent_ when module script has a matching identifier', () => {
+            const moduleAttr = isSvelte5Plus ? 'module' : 'context="module"';
             const cases = [
-                `<script module lang="ts">import Input from './Input';</script>`,
-                `<script module lang="ts">export const Input = 1;</script>`,
-                `<script module>/** @typedef {{ a: number }} Input */</script>`
+                `<script ${moduleAttr} lang="ts">import Input from './Input';</script>`,
+                `<script ${moduleAttr} lang="ts">export const Input = 1;</script>`,
+                `<script ${moduleAttr}>/** @typedef {{ a: number }} Input */</script>`
             ];
             for (const source of cases) {
                 const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
-                assert.ok(
-                    code.includes('export default Input__SvelteComponent_;'),
-                    `${source}\n${code}`
-                );
+                assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
 
@@ -103,17 +106,18 @@ describe('svelte2tsx', () => {
                 `<div animate:Input></div>`,
                 `<Child let:Input></Child>`,
                 `{#each items as Input}{Input}{/each}`,
-                `{#snippet Input()}{/snippet}`,
                 `<div style:Input></div>`,
-                `<script lang="ts"></script>{#snippet content<T extends Input>(value: T)}{value}{/snippet}`,
-                `<button onclick={(event) => (/** @type {Input} */ (event)).value}></button>`
+                `<button onclick={(event) => (/** @type {Input} */ (event)).value}></button>`,
+                ...(isSvelte5Plus
+                    ? [
+                          `{#snippet Input()}{/snippet}`,
+                          `<script lang="ts"></script>{#snippet content<T extends Input>(value: T)}{value}{/snippet}`
+                      ]
+                    : [])
             ];
             for (const source of cases) {
                 const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
-                assert.ok(
-                    code.includes('export default Input__SvelteComponent_;'),
-                    `${source}\n${code}`
-                );
+                assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
 
@@ -122,40 +126,33 @@ describe('svelte2tsx', () => {
                 filename: 'Number.svelte',
                 isTsFile: true
             });
-            assert.ok(
-                styleNumber.code.includes('export default Number__SvelteComponent_;'),
-                styleNumber.code
-            );
+            assertDefaultExport(styleNumber.code, 'Number__SvelteComponent_');
 
             const styleString = svelte2tsx(`<div style:color={'red'}></div>`, {
                 filename: 'String.svelte',
                 isTsFile: true
             });
-            assert.ok(
-                styleString.code.includes('export default String__SvelteComponent_;'),
-                styleString.code
-            );
+            assertDefaultExport(styleString.code, 'String__SvelteComponent_');
 
             const plainNumber = svelte2tsx(`<div>123</div>`, {
                 filename: 'Number.svelte',
                 isTsFile: true
             });
-            assert.ok(plainNumber.code.includes('export default Number;'), plainNumber.code);
+            assertDefaultExport(plainNumber.code, 'Number');
 
-            const attachSymbol = svelte2tsx(`<div {@attach () => {}}></div>`, {
-                filename: 'Symbol.svelte',
-                isTsFile: true
-            });
-            assert.ok(
-                attachSymbol.code.includes('export default Symbol__SvelteComponent_;'),
-                attachSymbol.code
-            );
+            if (isSvelte5Plus) {
+                const attachSymbol = svelte2tsx(`<div {@attach () => {}}></div>`, {
+                    filename: 'Symbol.svelte',
+                    isTsFile: true
+                });
+                assertDefaultExport(attachSymbol.code, 'Symbol__SvelteComponent_');
+            }
 
             const plainSymbol = svelte2tsx(`<span>*</span>`, {
                 filename: 'Symbol.svelte',
                 isTsFile: true
             });
-            assert.ok(plainSymbol.code.includes('export default Symbol;'), plainSymbol.code);
+            assertDefaultExport(plainSymbol.code, 'Symbol');
         });
 
         it('ignores strings, non-JSDoc comments, and regexes while handling template interpolations', () => {
@@ -173,7 +170,7 @@ describe('svelte2tsx', () => {
 {a}{b}{c}{re}{x}`,
                 { filename: 'Input.svelte', isTsFile: true }
             );
-            assert.ok(ignored.code.includes('export default Input;'), ignored.code);
+            assertDefaultExport(ignored.code, 'Input');
             assert.ok(!ignored.code.includes('__SvelteComponent_'), ignored.code);
 
             const afterTemplateAndRegex = [
@@ -184,10 +181,7 @@ describe('svelte2tsx', () => {
             ];
             for (const source of afterTemplateAndRegex) {
                 const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
-                assert.ok(
-                    code.includes('export default Input__SvelteComponent_;'),
-                    `${source}\n${code}`
-                );
+                assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
 
@@ -202,7 +196,7 @@ describe('svelte2tsx', () => {
             ];
             for (const source of ignoredCases) {
                 const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
-                assert.ok(code.includes('export default Input;'), `${source}\n${code}`);
+                assertDefaultExport(code, 'Input', `${source}\n${code}`);
                 assert.ok(!code.includes('__SvelteComponent_'), `${source}\n${code}`);
             }
 
@@ -217,10 +211,7 @@ describe('svelte2tsx', () => {
             ];
             for (const source of conflictingCases) {
                 const { code } = svelte2tsx(source, { filename: 'Input.svelte', isTsFile: true });
-                assert.ok(
-                    code.includes('export default Input__SvelteComponent_;'),
-                    `${source}\n${code}`
-                );
+                assertDefaultExport(code, 'Input__SvelteComponent_', `${source}\n${code}`);
             }
         });
 
@@ -235,28 +226,22 @@ describe('svelte2tsx', () => {
         });
 
         it('handles conflicts in dts mode without breaking non-conflicting files', () => {
-            const clean = svelte2tsx(
-                `<script lang="ts">let { a }: { a: number } = $props();</script>{a}`,
-                {
-                    filename: 'Input.svelte',
-                    isTsFile: true,
-                    mode: 'dts'
-                }
-            );
-            assert.ok(clean.code.includes('export default Input;'), clean.code);
+            const clean = svelte2tsx(`<script lang="ts">export let a: number;</script>{a}`, {
+                filename: 'Input.svelte',
+                isTsFile: true,
+                mode: 'dts'
+            });
+            assertDefaultExport(clean.code, 'Input');
 
             const conflicted = svelte2tsx(
-                `<script lang="ts">import type Input from './types'; let { a }: { a: Input } = $props();</script>{a}`,
+                `<script lang="ts">import type Input from './types'; export let a: Input;</script>{a}`,
                 {
                     filename: 'Input.svelte',
                     isTsFile: true,
                     mode: 'dts'
                 }
             );
-            assert.ok(
-                conflicted.code.includes('export default Input__SvelteComponent_;'),
-                conflicted.code
-            );
+            assertDefaultExport(conflicted.code, 'Input__SvelteComponent_');
         });
     });
 });
