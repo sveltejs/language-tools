@@ -291,6 +291,7 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
     }
 
     addComponentExport({
+        ts,
         str,
         canHaveAnyProp: !exportedNames.uses$$Props && (uses$$props || uses$$restProps),
         events,

@@ -942,7 +942,7 @@ export { default as NoScript } from "./NoScript.svelte";
         );
         assert.match(
             greetingDts,
-            /declare const Greeting__SvelteComponent_: import\("svelte"\)\.Component<\$\$ComponentProps, \{/
+            /declare const Greeting: import\("svelte"\)\.Component<\$\$ComponentProps, \{/
         );
         const genericDts = fs.readFileSync(path.join(dir, 'dist', 'Generic.d.svelte.ts'), 'utf-8');
         assert.match(genericDts, /type \$\$ComponentProps<T extends string>/);
