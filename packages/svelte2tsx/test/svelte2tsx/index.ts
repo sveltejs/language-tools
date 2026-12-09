@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { VERSION } from 'svelte/compiler';
 import './infer';
 import { svelte2tsx } from '../build';
 import { get_svelte2tsx_config, test_samples } from '../helpers';
@@ -12,7 +13,9 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
-    it('avoids imported names when naming a declaration-mode component', () => {
+    it('avoids imported names when naming a declaration-mode component', function () {
+        if (Number(VERSION.split('.')[0]) < 5) this.skip();
+
         const input = `
 <script module lang="ts">
     import type { Label as Axis_1 } from './types';
