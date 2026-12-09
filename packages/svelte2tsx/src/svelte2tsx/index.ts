@@ -256,7 +256,7 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
     }
 
     if (moduleScriptTag && rootSnippets.length > 0) {
-        exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets);
+        exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets, generics.getReferences());
     }
 
     if (moduleScriptTag || scriptTag) {
@@ -274,13 +274,9 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
             }
         }
 
-        for (const [start, end, globals] of rootSnippets) {
+        for (const [start, end, , name] of rootSnippets) {
             const hoist_to_module =
-                moduleScriptTag &&
-                (globals.size === 0 ||
-                    [...globals.keys()].every((id) =>
-                        exportedNames.hoistableInterfaces.isAllowedReference(id)
-                    ));
+                moduleScriptTag && exportedNames.hoistableInterfaces.isAllowedReference(name);
 
             if (hoist_to_module) {
                 str.move(start, end, snippetHoistTargetForModule);
