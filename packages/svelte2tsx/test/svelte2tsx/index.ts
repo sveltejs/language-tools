@@ -12,6 +12,24 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
+    it('avoids imported names when naming a declaration-mode component', () => {
+        const input = `
+<script module lang="ts">
+    import type { Label as Axis_1 } from './types';
+</script>
+<script lang="ts">
+    import { type Axis } from './types';
+    let { axis, label }: { axis: Axis; label: Axis_1 } = $props();
+</script>
+{axis}{label}
+`;
+
+        const { code } = svelte2tsx(input, { filename: 'Axis.svelte', mode: 'dts' });
+        assert.match(code, /const Axis_2\b/);
+        assert.match(code, /type Axis_2 = ReturnType<typeof Axis_2>/);
+        assert.match(code, /export default Axis_2;/);
+    });
+
     it('keeps the order of shimPaths and leaves the array as it is', () => {
         const shimPaths = ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts'];
         const references = () =>
