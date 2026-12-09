@@ -61,7 +61,7 @@ export class HoistableInterfaces {
                 this.module_bindings.add(element.name.text);
                 if (isTypeOnly || element.isTypeOnly) this.module_types.add(element.name.text);
             }
-        } else if (namedBindings) {
+        } else if (namedBindings && this.ts.isNamespaceImport(namedBindings)) {
             this.module_bindings.add(namedBindings.name.text);
             if (isTypeOnly) this.module_types.add(namedBindings.name.text);
         }
