@@ -8,8 +8,10 @@ import { surroundWithIgnoreComments } from '../utils/ignore';
 import { ComponentEvents } from './nodes/ComponentEvents';
 import { internalHelpers } from '../helpers';
 import { mapGenerated, SpanMapFeature, SpanMapGenerator } from '../utils/spanMap';
+import type { TsFacade } from '../facade';
 
 export interface AddComponentExportPara {
+    ts: TsFacade;
     str: MagicString;
     canHaveAnyProp: boolean;
     /**
@@ -42,6 +44,24 @@ export interface AddComponentExportPara {
  * like reported in https://github.com/sveltejs/language-tools/issues/294
  */
 export const COMPONENT_SUFFIX = '__SvelteComponent_';
+
+/**
+ * Global/ambient type names referenced directly by `addComponentExport`'s own generated code
+ * (which is appended after scanning `str`). If a component's filename maps to one of these,
+ * the suffix is kept so the generated `type <Name>` doesn't shadow them.
+ */
+const RESERVED_COMPONENT_NAMES = new Set([
+    'Record',
+    'ReturnType',
+    'InstanceType',
+    'Awaited',
+    'CustomEvent',
+    'HTMLElementEventMap',
+    'WindowEventMap',
+    'HTMLBodyElementEventMap',
+    'SvelteComponent',
+    'SvelteComponentTyped'
+]);
 
 /**
  * Marks the declaration of the default export, so that go to definition of a default import
@@ -90,6 +110,7 @@ function getStaticSlotsType(
 }
 
 function addGenericsComponentExport({
+    ts,
     events,
     canHaveAnyProp,
     exportedNames,
@@ -119,7 +140,13 @@ function addGenericsComponentExport({
         : '';
 
     const doc = componentDocumentation.getFormatted();
-    const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+    const { baseClassName, className } = resolveComponentClassName(
+        ts,
+        str,
+        fileName,
+        mode,
+        spanMapGenerator
+    );
 
     if (spanMapGenerator && isSvelte5 && useTSSyntax && (mode !== 'dts' || isTsFile)) {
         const genericRefs = generics.getReferences();
@@ -223,9 +250,9 @@ ${templateComment}class __sveltets_Render {
     const svelteComponentClass = noSvelteComponentTyped
         ? 'SvelteComponent'
         : 'SvelteComponentTyped';
-    const [PropsName] = addTypeExport(str, className, 'Props');
-    const [EventsName] = addTypeExport(str, className, 'Events');
-    const [SlotsName] = addTypeExport(str, className, 'Slots');
+    const [PropsName] = addTypeExport(str, baseClassName, 'Props');
+    const [EventsName] = addTypeExport(str, baseClassName, 'Events');
+    const [SlotsName] = addTypeExport(str, baseClassName, 'Slots');
 
     if (isSvelte5) {
         // Don't add props/events/slots type exports in dts mode for now, maybe someone asks for it to be back,
@@ -310,6 +337,7 @@ ${templateComment}class __sveltets_Render {
 }
 
 function addSimpleComponentExport({
+    ts,
     events,
     isTsFile,
     canHaveAnyProp,
@@ -347,7 +375,13 @@ function addSimpleComponentExport({
     );
 
     const doc = componentDocumentation.getFormatted();
-    const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+    const { baseClassName, className } = resolveComponentClassName(
+        ts,
+        str,
+        fileName,
+        mode,
+        spanMapGenerator
+    );
     const componentName = className || '$$Component';
 
     const isFnComponent =
@@ -431,9 +465,9 @@ declare function $$__sveltets_2_isomorphic_component<
             const svelteComponentClass = noSvelteComponentTyped
                 ? 'SvelteComponent'
                 : 'SvelteComponentTyped';
-            const [PropsName, PropsExport] = addTypeExport(str, className, 'Props');
-            const [EventsName, EventsExport] = addTypeExport(str, className, 'Events');
-            const [SlotsName, SlotsExport] = addTypeExport(str, className, 'Slots');
+            const [PropsName, PropsExport] = addTypeExport(str, baseClassName, 'Props');
+            const [EventsName, EventsExport] = addTypeExport(str, baseClassName, 'Events');
+            const [SlotsName, SlotsExport] = addTypeExport(str, baseClassName, 'Slots');
 
             statement =
                 `\nconst __propDef = ${propDef};\n` +
@@ -447,9 +481,9 @@ declare function $$__sveltets_2_isomorphic_component<
         } else {
             statement =
                 `\nconst __propDef = ${propDef};\n` +
-                `/** @typedef {typeof __propDef.props}  ${className}Props */\n` +
-                `/** @typedef {typeof __propDef.events}  ${className}Events */\n` +
-                `/** @typedef {typeof __propDef.slots}  ${className}Slots */\n` +
+                `/** @typedef {typeof __propDef.props}  ${baseClassName}Props */\n` +
+                `/** @typedef {typeof __propDef.events}  ${baseClassName}Events */\n` +
+                `/** @typedef {typeof __propDef.slots}  ${baseClassName}Slots */\n` +
                 `\n${doc}export default class${classNameOf(spanMapGenerator, className)} extends __sveltets_2_createSvelte2TsxComponent(${propDef}) {` +
                 exportedNames.createClassGetters() +
                 (usesAccessors ? exportedNames.createClassAccessors() : '') +
@@ -558,6 +592,167 @@ function props(
             ? `${partial}([${optionalProps.join(',')}], ${renderStr})`
             : `${partial}(${renderStr})`;
     }
+}
+
+function resolveComponentClassName(
+    ts: TsFacade,
+    str: MagicString,
+    fileName: string | undefined,
+    mode: AddComponentExportPara['mode'],
+    spanMapGenerator: SpanMapGenerator | undefined
+): { baseClassName: string | undefined; className: string | undefined } {
+    const baseClassName = fileName ? classNameFromFilename(fileName, false) : undefined;
+    if (!baseClassName) {
+        return { baseClassName: undefined, className: undefined };
+    }
+    const needsSuffix = spanMapGenerator
+        ? RESERVED_COMPONENT_NAMES.has(baseClassName) ||
+          containsIdentifier(ts, str.toString(), baseClassName)
+        : mode !== 'dts';
+    return {
+        baseClassName,
+        className: needsSuffix ? `${baseClassName}${COMPONENT_SUFFIX}` : baseClassName
+    };
+}
+
+/**
+ * Checks whether `name` appears as an identifier (or inside a JSDoc comment) in `code`,
+ * ignoring string literals, regex literals, non-JSDoc comments, aliased named imports
+ * (`import { Name as Alias }`), and property accesses (`.Name`, `?.Name`).
+ */
+function containsIdentifier(ts: TsFacade, code: string, name: string): boolean {
+    if (!code.includes(name)) {
+        return false;
+    }
+
+    const nameRegex = new RegExp(`\\b${name}\\b`);
+    if (!nameRegex.test(code)) {
+        return false;
+    }
+
+    const sk = ts.SyntaxKind;
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, /* skipTrivia */ false, 0, code);
+    const eofToken = sk.EndOfFileToken ?? (sk as any).EndOfFile;
+    const templateBraceDepths: number[] = [];
+    let prevToken = sk.Unknown;
+    let importState: 'none' | 'clause' | 'named' = 'none';
+    let pendingNamedImportMatch = false;
+
+    while (true) {
+        let token = scanner.scan();
+        if (token === eofToken) {
+            return pendingNamedImportMatch;
+        }
+
+        if (
+            (token === sk.SlashToken || token === sk.SlashEqualsToken) &&
+            !isExpressionEndToken(ts, prevToken)
+        ) {
+            token = scanner.reScanSlashToken();
+        }
+
+        const isTrivia =
+            token === sk.WhitespaceTrivia ||
+            token === sk.NewLineTrivia ||
+            token === sk.SingleLineCommentTrivia ||
+            token === sk.MultiLineCommentTrivia;
+
+        if (token === sk.MultiLineCommentTrivia) {
+            const text = scanner.getTokenText();
+            if (text.startsWith('/**') && nameRegex.test(text)) {
+                return true;
+            }
+        }
+
+        if (isTrivia) {
+            continue;
+        }
+
+        if (pendingNamedImportMatch) {
+            if (token === sk.AsKeyword) {
+                pendingNamedImportMatch = false;
+            } else {
+                return true;
+            }
+        }
+
+        if (token === sk.Identifier) {
+            if (
+                scanner.getTokenText() === name &&
+                prevToken !== sk.DotToken &&
+                prevToken !== sk.QuestionDotToken
+            ) {
+                if (importState === 'named' && prevToken !== sk.AsKeyword) {
+                    // Defer until we see whether the next token is `as` (`import { Name as Alias }`)
+                    pendingNamedImportMatch = true;
+                } else {
+                    return true;
+                }
+            }
+        } else if (token === sk.TemplateHead) {
+            templateBraceDepths.push(0);
+        } else if (token === sk.OpenBraceToken && templateBraceDepths.length > 0) {
+            templateBraceDepths[templateBraceDepths.length - 1]++;
+        } else if (token === sk.CloseBraceToken && templateBraceDepths.length > 0) {
+            if (templateBraceDepths[templateBraceDepths.length - 1] === 0) {
+                token = scanner.reScanTemplateToken(false);
+                if (token === sk.TemplateTail) {
+                    templateBraceDepths.pop();
+                }
+            } else {
+                templateBraceDepths[templateBraceDepths.length - 1]--;
+            }
+        } else if (token === sk.NoSubstitutionTemplateLiteral && scanner.isUnterminated()) {
+            // Unterminated backtick (e.g. incomplete code) — bail out conservatively
+            return true;
+        }
+
+        if (templateBraceDepths.length === 0) {
+            if (
+                token === sk.ImportKeyword &&
+                prevToken !== sk.DotToken &&
+                prevToken !== sk.QuestionDotToken
+            ) {
+                importState = 'clause';
+            } else if (importState === 'clause') {
+                if (token === sk.OpenBraceToken) {
+                    importState = 'named';
+                } else if (
+                    token !== sk.TypeKeyword &&
+                    token !== sk.Identifier &&
+                    token !== sk.CommaToken
+                ) {
+                    importState = 'none';
+                }
+            } else if (importState === 'named' && token === sk.CloseBraceToken) {
+                importState = 'none';
+            }
+        }
+
+        prevToken = token;
+    }
+}
+
+function isExpressionEndToken(ts: TsFacade, token: number): boolean {
+    const sk = ts.SyntaxKind;
+    return (
+        token === sk.Identifier ||
+        token === sk.NumericLiteral ||
+        token === sk.BigIntLiteral ||
+        token === sk.StringLiteral ||
+        token === sk.NoSubstitutionTemplateLiteral ||
+        token === sk.TemplateTail ||
+        token === sk.RegularExpressionLiteral ||
+        token === sk.CloseParenToken ||
+        token === sk.CloseBracketToken ||
+        token === sk.PlusPlusToken ||
+        token === sk.MinusMinusToken ||
+        token === sk.ThisKeyword ||
+        token === sk.SuperKeyword ||
+        token === sk.TrueKeyword ||
+        token === sk.FalseKeyword ||
+        token === sk.NullKeyword
+    );
 }
 
 /**
