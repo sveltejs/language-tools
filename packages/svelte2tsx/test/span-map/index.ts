@@ -182,6 +182,21 @@ describe('content mapper hoisting and explicit component types', () => {
         }
     );
 
+    itSvelte5('gives a typed $props() the type of its annotation', () => {
+        const named = transformMapped(
+            `<script lang="ts">
+    interface Props { a: string }
+    let { a = $bindable() }: Props = $props();
+</script>
+{a}`
+        );
+        assert.ok(named.code.includes('}: Props = __sveltets_2_typedProps($props())'), named.code);
+
+        const untyped = transformMapped(`<script lang="ts">let { a } = $props();</script>{a}`);
+        assert.ok(untyped.code.includes(' = $props();'), untyped.code);
+        assert.ok(!untyped.code.includes('__sveltets_2_typedProps('), untyped.code);
+    });
+
     itSvelte5('hoists generic inline $props() as parameterized $$ComponentProps<...>', () => {
         const res = transformMapped(
             `<script lang="ts" generics="T extends { id: string }, K extends keyof T = keyof T">

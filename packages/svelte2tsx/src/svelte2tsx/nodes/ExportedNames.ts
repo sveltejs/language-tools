@@ -299,6 +299,15 @@ export class ExportedNames {
         // Easy mode: User uses TypeScript and typed the $props() rune
         if (node.type) {
             this.hoistableInterfaces.analyze$propsRune(node);
+            // Svelte made $props() non-generic on purpose (sveltejs/svelte#10694): a type argument
+            // let prop defaults silently widen the declared types. Infer the annotation instead.
+            if (this.spanMapGenerator) {
+                this.str.prependRight(
+                    node.initializer.getStart() + this.astOffset,
+                    '__sveltets_2_typedProps('
+                );
+                this.str.prependLeft(node.initializer.end + this.astOffset, ')');
+            }
 
             const props_type = node.type;
             this.$props.typeNode = props_type;

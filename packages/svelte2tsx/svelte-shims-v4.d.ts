@@ -60,6 +60,7 @@ type KeysMatching<Obj, V> = {[K in keyof Obj]-?: Obj[K] extends V ? K : never}[k
 declare type __sveltets_2_CustomEvents<T> = {[K in KeysMatching<T, CustomEvent>]: T[K] extends CustomEvent ? T[K]['detail']: T[K]}
 
 declare function __sveltets_2_ensureRightProps<Props>(props: Props): {};
+declare function __sveltets_2_typedProps<Props>(props: any): Props;
 declare function __sveltets_2_instanceOf<T = any>(type: AConstructorTypeOf<T>): T;
 declare function __sveltets_2_allPropsType(): SvelteAllProps
 declare function __sveltets_2_restPropsType(): SvelteRestProps
