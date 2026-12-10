@@ -37,6 +37,7 @@ export interface AddComponentExportPara {
      */
     emitJsDoc?: boolean;
     spanMapGenerator?: SpanMapGenerator;
+    isolatedDeclarations?: boolean;
 }
 
 /**
@@ -128,7 +129,8 @@ function addGenericsComponentExport({
     noSvelteComponentTyped,
     hasTopLevelAwait,
     emitJsDoc,
-    spanMapGenerator
+    spanMapGenerator,
+    isolatedDeclarations
 }: AddComponentExportPara) {
     const genericsDef = generics.toDefinitionString();
     const typeAliasGenericsDef = generics.toTypeAliasDefinitionString();
@@ -148,7 +150,21 @@ function addGenericsComponentExport({
         spanMapGenerator
     );
 
-    if (spanMapGenerator && isSvelte5 && useTSSyntax && (mode !== 'dts' || isTsFile)) {
+    // Explicit component export annotations are gated on `isolatedDeclarations` because Svelte's
+    // `Component<Props, Exports, Bindings>` constrains `Bindings extends keyof Props | ''`.
+    // Checking that explicit type reference forces TypeScript to evaluate `keyof Props`, which
+    // triggers TS2590 whenever `Props` is a union of large HTML/SVG attribute types (whose
+    // `[key: `data-${string}`]` index signature disables TS's primitive-union intersection fast
+    // path and overflows the 100,000 cross-product cap). The inferred `__sveltets_2_fn_component`
+    // call avoids re-checking `Component`'s constraint. We can remove this `isolatedDeclarations`
+    // gate once Svelte fixes `Component`'s `Bindings` constraint and we know it's safe to rely on.
+    if (
+        spanMapGenerator &&
+        isolatedDeclarations &&
+        isSvelte5 &&
+        useTSSyntax &&
+        (mode !== 'dts' || isTsFile)
+    ) {
         const genericRefs = generics.getReferences();
         const staticPropsType = exportedNames.getStaticPropsType(canHaveAnyProp, generics);
         const staticEventsType = events.toTypeString(
@@ -355,7 +371,8 @@ function addSimpleComponentExport({
     isSvelte5,
     hasTopLevelAwait,
     emitJsDoc,
-    spanMapGenerator
+    spanMapGenerator,
+    isolatedDeclarations
 }: AddComponentExportPara) {
     const renderCall = hasTopLevelAwait
         ? `$${internalHelpers.renderName}`
@@ -386,7 +403,16 @@ function addSimpleComponentExport({
 
     const isFnComponent =
         isSvelte5 && exportedNames.isRunesMode() && !usesSlots && !events.hasEvents();
-    const canAnnotate = !!spanMapGenerator && isSvelte5 && (mode !== 'dts' || isTsFile);
+    // Explicit component export annotations are gated on `isolatedDeclarations` because Svelte's
+    // `Component<Props, Exports, Bindings>` constrains `Bindings extends keyof Props | ''`.
+    // Checking that explicit type reference forces TypeScript to evaluate `keyof Props`, which
+    // triggers TS2590 whenever `Props` is a union of large HTML/SVG attribute types (whose
+    // `[key: `data-${string}`]` index signature disables TS's primitive-union intersection fast
+    // path and overflows the 100,000 cross-product cap). The inferred `__sveltets_2_fn_component`
+    // call avoids re-checking `Component`'s constraint. We can remove this `isolatedDeclarations`
+    // gate once Svelte fixes `Component`'s `Bindings` constraint and we know it's safe to rely on.
+    const canAnnotate =
+        !!spanMapGenerator && !!isolatedDeclarations && isSvelte5 && (mode !== 'dts' || isTsFile);
     let staticComponentType: string | undefined;
     let staticJsDocComponentType: string | undefined;
     if (canAnnotate) {

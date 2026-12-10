@@ -32,19 +32,23 @@ function processSvelteTemplate(
         isTsFile?: boolean | 'infer';
         rewriteExternalImports?: RewriteExternalImportsOptions;
         spanMapGenerator?: SpanMapGenerator | undefined;
+        isolatedDeclarations?: boolean;
     }
 ): TemplateProcessResult & { isTsFile: boolean } {
     const { htmlxAst, tags } = parseHtmlx(str.original, parse, options);
+    const topLevelScripts = getTopLevelScriptTags(htmlxAst, tags);
     const isTsFile =
         options.isTsFile === 'infer'
-            ? getTopLevelScriptTags(htmlxAst, tags).some((tag) =>
-                  tag.attributes?.some(
-                      (attribute: Node) =>
-                          attribute.name === 'lang' &&
-                          (attribute.value?.[0]?.raw === 'ts' ||
-                              attribute.value?.[0]?.raw === 'typescript')
+            ? topLevelScripts.length === 0
+                ? Boolean(options.isolatedDeclarations)
+                : topLevelScripts.some((tag) =>
+                      tag.attributes?.some(
+                          (attribute: Node) =>
+                              attribute.name === 'lang' &&
+                              (attribute.value?.[0]?.raw === 'ts' ||
+                                  attribute.value?.[0]?.raw === 'typescript')
+                      )
                   )
-              )
             : (options.isTsFile ?? false);
     return {
         ...convertHtmlxToJsx(ts, str, htmlxAst, tags, { ...options, isTsFile }),
@@ -81,6 +85,7 @@ export interface Svelte2TsxOptions {
     };
     shimPaths?: string[];
     generateSpanMapping?: boolean;
+    isolatedDeclarations?: boolean;
 }
 
 export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
@@ -309,7 +314,8 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         hasTopLevelAwait,
         noSvelteComponentTyped: options.noSvelteComponentTyped,
         emitJsDoc,
-        spanMapGenerator
+        spanMapGenerator,
+        isolatedDeclarations: options.isolatedDeclarations
     });
 
     if (options.mode === 'dts') {

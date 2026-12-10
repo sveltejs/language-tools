@@ -67,6 +67,7 @@ describe('span maps: declaration mode', function () {
             mode: 'dts',
             generateSpanMapping: true
         });
+        assert.strictEqual(mapped.code, plain.code);
         assert.deepStrictEqual(Object.keys(mapped).sort(), [
             'code',
             'diagnosticDirectives',
@@ -75,14 +76,19 @@ describe('span maps: declaration mode', function () {
             'spanMappings'
         ]);
         if (isSvelte5Plus) {
+            const isolated = svelte2tsx(input, {
+                filename: 'Input.svelte',
+                isTsFile: true,
+                mode: 'dts',
+                generateSpanMapping: true,
+                isolatedDeclarations: true
+            });
             assert.ok(
-                mapped.code.includes(
+                isolated.code.includes(
                     'const Input: $$__sveltets_2_IsomorphicComponent<{ a: string }, { [evt: string]: CustomEvent<any> }, {}, {}, string> ='
                 ),
-                mapped.code
+                isolated.code
             );
-        } else {
-            assert.strictEqual(mapped.code, plain.code);
         }
     });
 
@@ -278,7 +284,7 @@ describe('span maps: declaration mode', function () {
 {#each items as item}{item[key]}{/each}`);
         const copies = offsetsOf(t.code, '‸T extends { id: string }');
         // the render function (in place), and the copies in the generated signatures
-        assert.ok(copies.length >= (isSvelte5Plus ? 4 : 3), `${copies.length} copies`);
+        assert.ok(copies.length >= (isSvelte5Plus ? 5 : 3), `${copies.length} copies`);
         const T = offsetOf(t.input, 'generics="‸T extends');
         const id = offsetOf(t.input, '{ ‸id: string }');
         const keyofDefault = offsetOf(t.input, '= ‸keyof T"');
@@ -291,8 +297,8 @@ describe('span maps: declaration mode', function () {
         for (const copy of defaults) {
             assert.strictEqual(exactOriginalPosition(t.mappings, copy), keyofDefault, t.show(copy));
         }
-        // `Input<T,K>` is a reference, not a copy of the definitions
-        t.unmapped(isSvelte5Plus ? 'Input<T,K>' : '$$render<T,K>', 0);
+        // `$$render<T,K>` and co. are references, not copies of the definitions
+        t.unmapped('$$render<T,K>', 0);
     });
 
     it('maps the copies of $$Generic definitions', () => {

@@ -157,6 +157,12 @@ export interface Svelte2TsxOptions {
      * emits for Svelte files through a content mapper (`@sveltejs/ts-content-mapper`).
      */
     generateSpanMapping?: boolean;
+
+    /**
+     * Emits explicit component export type annotations when needed for TypeScript's
+     * `--isolatedDeclarations`.
+     */
+    isolatedDeclarations?: boolean;
 }
 
 /**
