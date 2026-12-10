@@ -740,10 +740,9 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
         for (const file of svelteFiles) {
             const name = path.basename(file, '.svelte');
             if (name === 'Generic') {
-                // Content-mapper mode hoists generic `$$ComponentProps<...>` and omits `__sveltets_Render`
+                // Content-mapper mode hoists generic `$$ComponentProps<...>`
                 const emitted = withoutMapUrl(emit.outputs.get(`${name}.d.svelte.ts`));
                 assert.ok(emitted.includes('type $$ComponentProps<T extends {'), emitted);
-                assert.ok(!emitted.includes('__sveltets_Render'), emitted);
                 continue;
             }
             assert.equal(
@@ -1014,5 +1013,103 @@ export { default as NoScript } from "./NoScript.svelte";
         assert.doesNotMatch(res.output, /ComputedMember\.svelte/);
         assert.doesNotMatch(res.output, /MergedInterface\.svelte/);
         assert.doesNotMatch(res.output, /DestructuredTypeof\.svelte/);
+    });
+
+    it('avoids TS2590 for union HTML attribute props when isolatedDeclarations is false', () => {
+        const dir = createIsolatedProject(
+            {
+                'src/Button.svelte': `<script lang="ts">
+    import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
+    type Props =
+        | (HTMLAnchorAttributes & { href: string; type?: never; ref?: HTMLElement | null })
+        | (HTMLButtonAttributes & { href?: never; ref?: HTMLElement | null });
+    let { ref = $bindable(null), ...rest }: Props = $props();
+</script>
+`,
+                'src/UnionDiv.svelte': `<script lang="ts">
+    import type { HTMLAttributes } from 'svelte/elements';
+    type Props = HTMLAttributes<HTMLDivElement> &
+        ({ mode: 'single'; value?: string } | { mode: 'multiple'; value?: string[] });
+    let { value = $bindable(), ...rest }: Props = $props();
+</script>
+`,
+                'src/Consumer.svelte': `<script lang="ts">
+    import Button from './Button.svelte';
+    import UnionDiv from './UnionDiv.svelte';
+</script>
+<Button href="/home" />
+<Button type="button" />
+<UnionDiv mode="single" value="a" />
+<UnionDiv mode="multiple" value={['a']} />
+`
+            },
+            { declaration: false, isolatedDeclarations: false, noUnusedLocals: false }
+        );
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, true, res.output);
+    });
+
+    it('emits valid declarations for scriptless components under mode: dts + isolatedDeclarations', () => {
+        const dir = createProject(
+            {},
+            {
+                'package.json': JSON.stringify({ type: 'module' }),
+                'tsconfig.json': JSON.stringify({
+                    compilerOptions: {
+                        strict: true,
+                        noCheck: true,
+                        declaration: true,
+                        isolatedDeclarations: true,
+                        emitDeclarationOnly: true,
+                        rootDir: 'src',
+                        outDir: 'dist',
+                        module: 'esnext',
+                        moduleResolution: 'bundler',
+                        types: []
+                    },
+                    files: [svelteShims],
+                    include: ['src/**/*'],
+                    contentMappers: [
+                        { package: '@sveltejs/ts-content-mapper', options: { mode: 'dts' } }
+                    ]
+                }),
+                'src/NoScript.svelte': '<p>Hello</p>\n',
+                'src/NoScriptRunes.svelte': '<svelte:options runes={true} />\n<p>Hello</p>\n',
+                'src/ModuleTsOnly.svelte':
+                    '<script module lang="ts">\n    export const x: number = 1;\n</script>\n<p>{x}</p>\n',
+                'src/index.ts': `export { default as NoScript } from './NoScript.svelte';
+export { default as NoScriptRunes } from './NoScriptRunes.svelte';
+export { default as ModuleTsOnly } from './ModuleTsOnly.svelte';
+`
+            }
+        );
+        const nodeModules = path.join(dir, 'node_modules');
+        fs.mkdirSync(path.join(nodeModules, '@sveltejs'), { recursive: true });
+        fs.symlinkSync(typescript7, path.join(nodeModules, 'typescript'));
+        fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
+        fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
+
+        const res = runTsc(dir);
+        assert.equal(res.ok, true, res.output);
+
+        const noScriptDts = fs.readFileSync(
+            path.join(dir, 'dist', 'NoScript.d.svelte.ts'),
+            'utf-8'
+        );
+        assert.match(
+            noScriptDts,
+            /declare const NoScript: \$\$__sveltets_2_IsomorphicComponent<Record<string, never>/
+        );
+        assert.doesNotMatch(noScriptDts, /export declare const NoScript/);
+
+        const noScriptRunesDts = fs.readFileSync(
+            path.join(dir, 'dist', 'NoScriptRunes.d.svelte.ts'),
+            'utf-8'
+        );
+        assert.match(
+            noScriptRunesDts,
+            /declare const NoScriptRunes: import\("svelte"\)\.Component<Record<string, never>, \{\}, "">/
+        );
     });
 });

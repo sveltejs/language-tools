@@ -25,7 +25,9 @@
                 "node",
                 "dist/server.js"
             ],
-            "compilerOptions": [],
+            "compilerOptions": [
+                "isolatedDeclarations"
+            ],
             "extensions": [
                 ".svelte"
             ],

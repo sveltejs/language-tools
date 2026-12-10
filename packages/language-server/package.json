@@ -41,7 +41,7 @@
     },
     "devDependencies": {
         "@sveltejs/ts-content-mapper": "workspace:^",
-        "@types/estree": "^0.0.42",
+        "@types/estree": "^1.0.10",
         "@types/globrex": "^0.1.4",
         "@types/mocha": "^10.0.10",
         "@types/node": "^18.0.0",

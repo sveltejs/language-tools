@@ -272,7 +272,7 @@
 # ^^^^^^^^^ [Verbatim] => 373-382
 - Component
 >return { props: /** @type {Record<string, never>} */ ({}), exports: {}, bindings: "", slots: {}, events: {} }}
->const Input: __sveltets_2_IsomorphicComponent<Record<string, never>, { [evt: string]: CustomEvent<any> }, {}, {}, string> = __sveltets_2_isomorphic_component(__sveltets_2_partial(__sveltets_2_with_any_event($$render())));
+>const Input = __sveltets_2_isomorphic_component(__sveltets_2_partial(__sveltets_2_with_any_event($$render())));
 #^^^^^^^^^^^ [Atom],[Definition] => 0-0
 -
 >/*Ωignore_startΩ*/type Input = InstanceType<typeof Input>;

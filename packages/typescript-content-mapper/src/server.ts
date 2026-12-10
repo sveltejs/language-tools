@@ -103,6 +103,9 @@ function startServer() {
                 version: compiler.VERSION,
                 shimPaths: globalTypes,
                 generateSpanMapping: true,
+                isolatedDeclarations: Boolean(
+                    project?.params.compilerOptions?.isolatedDeclarations
+                ),
                 // @ts-expect-error internal
                 noSvelteComponentTyped: !isSvelte3
             });
@@ -480,7 +483,9 @@ interface OpenProjectParams {
     /** Object from the contentMappers entry, when specified. */
     options?: Record<string, unknown>;
     /** The project's effective compiler options. */
-    compilerOptions: unknown;
+    compilerOptions: {
+        isolatedDeclarations?: boolean;
+    };
 }
 
 interface OpenProjectResult {

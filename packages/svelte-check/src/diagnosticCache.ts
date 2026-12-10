@@ -186,6 +186,15 @@ export function createDiagnosticsCache(
         set(file, context, diagnostics) {
             const key = contextKey(file, context);
             if (!key) return;
+            // Preprocessing did not complete, so the filtered Svelte/CSS result is incomplete.
+            // Retry on the next run instead of turning a dropped error into a cached success.
+            if (diagnostics.some((diagnostic) => diagnostic.source?.startsWith('svelte('))) {
+                if (contexts[key]?.[relative(file)]) {
+                    delete contexts[key][relative(file)];
+                    dirty.add(key);
+                }
+                return;
+            }
             const value = fingerprint(file);
             // Diagnostics describe the source observed at lookup, not whatever happens to be
             // on disk after an asynchronous preprocessor completes. Missing lookups are unsafe.
