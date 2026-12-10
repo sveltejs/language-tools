@@ -78,6 +78,7 @@ const configRegexWithoutTs =
  */
 export class ConfigLoader {
     private configFiles = new FileMap<SvelteConfig>();
+    private configPaths = new WeakMap<SvelteConfig, string>();
     private configFilesAsync = new FileMap<Promise<SvelteConfig>>();
     private filePathToConfigPath = new FileMap<string>();
     private disabled = false;
@@ -164,7 +165,7 @@ export class ConfigLoader {
 
         const normalized = normalizePath(fileOrDirPath);
         const root = normalizePath(this.explicitConfigScope.rootDirectory);
-        return normalized === root || normalized.startsWith(root + '/');
+        return normalized === root || normalized.startsWith(root.endsWith('/') ? root : root + '/');
     }
 
     /**
@@ -251,6 +252,11 @@ export class ConfigLoader {
         const path = this.path.join(directory, 'svelte.config.js');
         this.configFilesAsync.set(path, Promise.resolve(fallback));
         this.configFiles.set(path, fallback);
+    }
+
+    /** The resolved file of a loaded config, if it came from disk. */
+    getConfigPath(config: SvelteConfig): string | undefined {
+        return this.configPaths.get(config);
     }
 
     /**
@@ -383,6 +389,7 @@ export class ConfigLoader {
                     ...NO_GENERATE
                 }
             };
+            this.configPaths.set(config, result.configFilePath);
             Logger.log('Loaded config at ', result.configFilePath);
             return {
                 config,

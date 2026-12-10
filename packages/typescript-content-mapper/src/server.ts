@@ -206,7 +206,7 @@ interface Project {
     contexts: Map<string, Promise<ProjectContext>>;
     /** The namespace of the element typings (`svelteOptions.namespace` of the tsconfig) */
     typingsNamespace: string;
-    /** The Svelte config of the project: loaded by `openProject`, or on the first transform */
+    /** The Svelte config of a configured project, loaded by `openProject` */
     svelteOptions?: Promise<SvelteCompilerOptions>;
 }
 
@@ -357,8 +357,8 @@ function stripJsonComments(text: string): string {
 }
 
 /**
- * The Svelte config of a TS project: the one next to its tsconfig, or above (loaded by `openProject`).
- * The inferred project has no tsconfig, it uses the directory of its first file.
+ * Configured projects use the Svelte config loaded by `openProject` from their tsconfig's directory.
+ * Inferred and unopened projects resolve the config from each file's directory instead.
  */
 function getSvelteCompilerOptions(
     project: Project | undefined,
@@ -366,10 +366,10 @@ function getSvelteCompilerOptions(
 ): Promise<SvelteCompilerOptions> {
     const load = (dir: string) =>
         loadProjectSvelteConfig(dir).then((config) => config.compilerOptions);
-    if (!project) {
+    if (!project?.params.configFileName) {
         return load(path.dirname(fileName));
     }
-    project.svelteOptions ??= load(path.dirname(project.params.configFileName || fileName));
+    project.svelteOptions ??= load(path.dirname(project.params.configFileName));
     return project.svelteOptions;
 }
 

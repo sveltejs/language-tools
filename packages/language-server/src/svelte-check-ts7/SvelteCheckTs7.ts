@@ -66,7 +66,7 @@ export interface SvelteCheckTs7Options {
     typescript?: TypeScript7Modules;
     /** Compiler CLI transport. When provided, no TypeScript API session is opened. */
     cli?: SvelteCheckTs7CliBackend;
-    /** Absolute path of a svelte.config or vite.config file: the Svelte config of all projects */
+    /** Absolute Svelte config path; disables config discovery within that config's directory tree. */
     configPath?: string;
     compilerWarnings?: Record<string, 'ignore' | 'error'>;
     diagnosticSources?: SvelteCheckDiagnosticSource[];
@@ -102,8 +102,8 @@ interface SvelteConfigGroup {
 }
 
 /**
- * Set for the API session, which passes it on to the content mapper: the Svelte config file it
- * uses for all projects (`--config`). Also in the content mapper's `svelte-config.ts`.
+ * Passed on to the content mapper: an explicit Svelte config for projects in its directory tree.
+ * Outside that tree config discovery is unchanged. Also in the mapper's `svelte-config.ts`.
  */
 const CONTENT_MAPPER_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
 
@@ -136,7 +136,7 @@ export class SvelteCheckTs7 {
     private readonly cssServices: ReturnType<typeof createLanguageServices> | undefined;
     /** Per Svelte config (the same object for all projects with the same config file) */
     private readonly configGroups = new Map<SvelteConfig, SvelteConfigGroup>();
-    /** Per directory whose Svelte config was looked up (normalized path) */
+    /** Per directory whose Svelte config was looked up (normalized path). */
     private readonly configGroupsByDirectory = new Map<string, Promise<SvelteConfigGroup>>();
     private api: tsApiAsync.API | undefined;
     private project: Ts7Project | undefined;
@@ -170,7 +170,10 @@ export class SvelteCheckTs7 {
         configLoader.setFallbackWithoutTypeScript(true);
         configLoader.setExplicitConfigScope(
             options.configPath
-                ? { configPath: options.configPath, rootDirectory: this.tsconfigDirectory }
+                ? {
+                      configPath: resolve(options.configPath),
+                      rootDirectory: dirname(resolve(options.configPath))
+                  }
                 : undefined
         );
         this.configManager.update({ svelte: { compilerWarnings: options.compilerWarnings } });
@@ -277,6 +280,14 @@ export class SvelteCheckTs7 {
         await this.options.cli?.dispose?.();
     }
 
+    private setContentMapperConfig(): void {
+        if (this.options.configPath) {
+            process.env[CONTENT_MAPPER_CONFIG_ENV] = this.options.configPath;
+        } else {
+            delete process.env[CONTENT_MAPPER_CONFIG_ENV];
+        }
+    }
+
     /** The project with the pending file changes applied */
     private async getProject(): Promise<Ts7Project> {
         const typescript = this.options.typescript!;
@@ -288,11 +299,7 @@ export class SvelteCheckTs7 {
                     // The API process and the content mapper it starts inherit the environment.
                     // The API spawns its process asynchronously: this assumes one instance per
                     // process (svelte-check), not several started at once with different configs.
-                    if (this.options.configPath) {
-                        process.env[CONTENT_MAPPER_CONFIG_ENV] = this.options.configPath;
-                    } else {
-                        delete process.env[CONTENT_MAPPER_CONFIG_ENV];
-                    }
+                    this.setContentMapperConfig();
                     this.api = new typescript.api.API({
                         cwd: this.tsconfigDirectory,
                         runExternalCode: true
@@ -328,11 +335,7 @@ export class SvelteCheckTs7 {
         run: CheckRun
     ): Promise<SvelteCheckFileDiagnostics[]> {
         // Like the API subprocess, the CLI and its content mapper inherit this environment.
-        if (this.options.configPath) {
-            process.env[CONTENT_MAPPER_CONFIG_ENV] = this.options.configPath;
-        } else {
-            delete process.env[CONTENT_MAPPER_CONFIG_ENV];
-        }
+        this.setContentMapperConfig();
         const projects = await cli.getDiagnostics();
         this.cliTsconfigPaths = projects.map((project) => project.tsconfig);
         const files = new Map<string, ProgramFile>();
@@ -688,7 +691,7 @@ export class SvelteCheckTs7 {
      * the content mapper uses for the project, or `--config`
      */
     private getConfigGroup(tsconfig: string): Promise<SvelteConfigGroup> {
-        const directory = this.options.configPath ? this.tsconfigDirectory : dirname(tsconfig);
+        const directory = dirname(resolve(tsconfig));
         const directoryKey = normalizePath(directory);
         let group = this.configGroupsByDirectory.get(directoryKey);
         if (!group) {
@@ -700,7 +703,7 @@ export class SvelteCheckTs7 {
                         existing.cacheContext = {
                             project: this.options.tsconfig,
                             configDirectory: directory,
-                            configPath: this.options.configPath,
+                            configPath: configLoader.getConfigPath(config),
                             diagnosticSources: [...this.sources],
                             compilerWarnings: this.options.compilerWarnings
                         };
