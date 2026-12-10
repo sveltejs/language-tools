@@ -35,6 +35,8 @@ The default mode is `"ts"`, for type checking and editors. `"dts"` is intended f
 
 Each TypeScript project has one Svelte config: the first `vite.config.*` with a Svelte (or SvelteKit) plugin, or `svelte.config.*`, in the directory of its tsconfig or above.
 
+With svelte-check's `--config`, TypeScript projects whose tsconfig is in the explicit config's directory or any subdirectory use only that config, ignoring normal discovery and any nearer configs. This includes every tsconfig in the subtree, not just the entry project. Projects outside that subtree discover configs normally, exactly as without `--config`.
+
 ## Which TypeScript parses the scripts
 
 The mapper has no TypeScript of its own. It uses the first of:

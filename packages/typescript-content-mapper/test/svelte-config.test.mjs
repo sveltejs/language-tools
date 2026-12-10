@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadProjectSvelteConfig } from '../dist/svelte-config.js';
+import { getWatchedFiles, loadProjectSvelteConfig } from '../dist/svelte-config.js';
 import { createProject, writeFile } from './utils.mjs';
 
 const pkg = JSON.stringify({ type: 'module' });
@@ -57,7 +57,7 @@ describe('loadProjectSvelteConfig', () => {
             path.join(dir, 'app', 'svelte.config.js'),
             "export default { compilerOptions: { namespace: 'foreign' } };"
         );
-        const explicit = path.join(dir, 'config', 'svelte.config.js');
+        const explicit = path.join(dir, 'custom.config.js');
         writeFile(explicit, 'export default { compilerOptions: { accessors: true } };');
         const config = await loadProjectSvelteConfig(path.join(dir, 'app'), {
             SVELTE_TS_CONTENT_MAPPER_CONFIG: explicit
@@ -65,6 +65,181 @@ describe('loadProjectSvelteConfig', () => {
         assert.deepEqual(config.compilerOptions, { accessors: true });
         assert.equal(config.configFilePath, explicit);
         assert.deepEqual(config.watchedFiles, [explicit]);
+    });
+});
+
+describe('loadProjectSvelteConfig: --config directory scope', () => {
+    function setup(files = {}) {
+        const dir = createProject(
+            {},
+            {
+                'package.json': pkg,
+                'scope/tsconfig.json': '{}',
+                ...files
+            }
+        );
+        const explicit = path.join(dir, 'scope/custom.config.js');
+        writeFile(explicit, 'export default { compilerOptions: { accessors: true } };');
+        return { dir, explicit, env: { SVELTE_TS_CONTENT_MAPPER_CONFIG: explicit } };
+    }
+
+    it('uses only the explicit config in its directory and descendants, ignoring nearer configs', async () => {
+        const { dir, explicit, env } = setup({
+            'svelte.config.js': 'export default { compilerOptions: { accessors: false } };',
+            'scope/svelte.config.js': 'export default { compilerOptions: { accessors: false } };',
+            'scope/app/svelte.config.js':
+                'export default { compilerOptions: { accessors: false } };',
+            'scope/app/vite.config.js': "throw new Error('discovery must not run');"
+        });
+        for (const subdir of ['scope', 'scope/app', 'scope/app/nested']) {
+            const project = path.join(dir, subdir);
+            fs.mkdirSync(project, { recursive: true });
+            const config = await loadProjectSvelteConfig(project, env);
+            assert.deepEqual(config.compilerOptions, { accessors: true }, subdir);
+            assert.equal(config.configFilePath, explicit, subdir);
+            assert.deepEqual(config.watchedFiles, [explicit], subdir);
+        }
+    });
+
+    it('outside the subtree discovers its own or ancestor config, or uses defaults without a fallback', async () => {
+        for (const [subdir, discovered] of [
+            ['outside/app', 'outside/app/svelte.config.js'],
+            ['outside/app', 'outside/svelte.config.js'],
+            ['outside/app', undefined],
+            ['.', 'svelte.config.js'],
+            ['.', undefined]
+        ]) {
+            const { dir, explicit, env } = setup(
+                discovered
+                    ? { [discovered]: 'export default { compilerOptions: { accessors: false } };' }
+                    : {}
+            );
+            const project = path.join(dir, subdir);
+            fs.mkdirSync(project, { recursive: true });
+            const config = await loadProjectSvelteConfig(project, env);
+            assert.deepEqual(config, await loadProjectSvelteConfig(project, {}));
+            assert.deepEqual(config.compilerOptions, discovered ? { accessors: false } : {});
+            assert.equal(
+                config.configFilePath,
+                discovered ? path.join(dir, discovered) : undefined
+            );
+            assert.ok(!config.watchedFiles.includes(explicit));
+            assert.ok(config.watchedFiles.includes(path.join(project, 'svelte.config.js')));
+            if (!discovered) {
+                assert.ok(
+                    config.watchedFiles.includes(
+                        path.join(path.parse(project).root, 'svelte.config.js')
+                    )
+                );
+            }
+        }
+    });
+
+    it('does not confuse a sibling directory sharing the scope prefix with a descendant', async () => {
+        const { dir, explicit, env } = setup({
+            'scope-sibling/svelte.config.js':
+                'export default { compilerOptions: { accessors: false } };'
+        });
+        const project = path.join(dir, 'scope-sibling');
+        const config = await loadProjectSvelteConfig(project, env);
+        assert.deepEqual(config.compilerOptions, { accessors: false });
+        assert.equal(config.configFilePath, path.join(project, 'svelte.config.js'));
+        assert.deepEqual(config, await loadProjectSvelteConfig(project, {}));
+        assert.ok(!config.watchedFiles.includes(explicit));
+    });
+
+    it('normalizes relative paths and dot segments before checking the subtree boundary', async () => {
+        const { dir, explicit } = setup({
+            'outside/svelte.config.js': 'export default { compilerOptions: { accessors: false } };'
+        });
+        const env = {
+            SVELTE_TS_CONTENT_MAPPER_CONFIG:
+                path.relative(process.cwd(), path.dirname(explicit)) +
+                '/unused/.././custom.config.js'
+        };
+        const config = await loadProjectSvelteConfig(
+            path.relative(process.cwd(), dir) + '/scope/../scope/./app/..',
+            env
+        );
+        assert.deepEqual(config.compilerOptions, { accessors: true });
+        assert.equal(config.configFilePath, explicit);
+        assert.deepEqual(config.watchedFiles, [explicit]);
+
+        const outside = await loadProjectSvelteConfig(dir + '/scope/../outside', env);
+        assert.deepEqual(outside, await loadProjectSvelteConfig(path.join(dir, 'outside'), {}));
+        assert.ok(!outside.watchedFiles.includes(explicit));
+    });
+
+    it('reloads edits to the explicit config and changes identity even when options stay the same', async () => {
+        const { dir, explicit, env } = setup();
+        const load = () => loadProjectSvelteConfig(path.join(dir, 'scope'), env);
+        const first = await load();
+        writeFile(explicit, 'export default { compilerOptions: { accessors: false } };');
+        const second = await load();
+        assert.deepEqual(second.compilerOptions, { accessors: false });
+        assert.notEqual(second.identity, first.identity);
+        assert.deepEqual(second.watchedFiles, [explicit]);
+
+        writeFile(
+            explicit,
+            '// changed comment\nexport default { compilerOptions: { accessors: false } };'
+        );
+        const third = await load();
+        assert.deepEqual(third.compilerOptions, second.compilerOptions);
+        assert.notEqual(third.identity, second.identity);
+        assert.equal((await load()).identity, third.identity);
+    });
+
+    it('ignores creation, edits and removal of nearer configs inside the scope', async () => {
+        const { dir, env } = setup({ 'scope/app/tsconfig.json': '{}' });
+        const project = path.join(dir, 'scope/app');
+        const nearer = path.join(project, 'svelte.config.js');
+        const first = await loadProjectSvelteConfig(project, env);
+        for (const contents of [
+            'export default { compilerOptions: { accessors: false } };',
+            'export default { compilerOptions: { namespace: "foreign" } };',
+            undefined
+        ]) {
+            if (contents) {
+                writeFile(nearer, contents);
+            } else {
+                fs.rmSync(nearer);
+            }
+            assert.deepEqual(await loadProjectSvelteConfig(project, env), first);
+        }
+    });
+
+    it('outside the scope tracks normal discovery overrides and removal', async () => {
+        const { dir, explicit, env } = setup({
+            'outside/app/tsconfig.json': '{}',
+            'outside/svelte.config.js': 'export default { compilerOptions: { accessors: false } };'
+        });
+        const project = path.join(dir, 'outside/app');
+        const nearer = path.join(project, 'svelte.config.js');
+        const load = () => loadProjectSvelteConfig(project, env);
+        const first = await load();
+        assert.equal(first.configFilePath, path.join(dir, 'outside/svelte.config.js'));
+        assert.ok(first.watchedFiles.includes(nearer));
+        assert.ok(!first.watchedFiles.includes(explicit));
+
+        writeFile(nearer, 'export default { compilerOptions: { namespace: "nearer" } };');
+        const second = await load();
+        assert.equal(second.configFilePath, nearer);
+        assert.deepEqual(second.compilerOptions, { namespace: 'nearer' });
+        assert.notEqual(second.identity, first.identity);
+        assert.ok(!second.watchedFiles.includes(first.configFilePath));
+        assert.ok(!second.watchedFiles.includes(explicit));
+
+        fs.rmSync(nearer);
+        assert.deepEqual(await load(), first);
+    });
+
+    it('includes a selected nonstandard config path in watched files exactly once', () => {
+        const { dir, explicit } = setup();
+        const watched = getWatchedFiles(path.join(dir, 'scope/app'), explicit);
+        assert.equal(watched.filter((file) => file === explicit).length, 1);
+        assert.ok(watched.includes(path.join(dir, 'scope/app/svelte.config.js')));
+        assert.ok(!watched.includes(path.join(dir, 'svelte.config.js')));
     });
 });
 

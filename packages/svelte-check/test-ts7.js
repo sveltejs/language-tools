@@ -391,8 +391,8 @@ function parseOutputLine(line) {
  * @typedef {{ entries: ReturnType<typeof runSvelteCheck>['entries'], failure?: string }} WatchRun
  */
 class WatchedSvelteCheck {
-    /** @param {string} workspace @param {string[]} [args] */
-    constructor(workspace, args = []) {
+    /** @param {string} workspace @param {string[]} [args] @param {NodeJS.ProcessEnv} [env] */
+    constructor(workspace, args = [], env = process.env) {
         this.child = spawn(
             process.execPath,
             [
@@ -406,7 +406,7 @@ class WatchedSvelteCheck {
                 '--watch',
                 ...args
             ],
-            { cwd: __dirname, stdio: ['ignore', 'pipe', 'pipe'] }
+            { cwd: __dirname, stdio: ['ignore', 'pipe', 'pipe'], env }
         );
         /** @type {WatchRun[]} */
         this.runs = [];
@@ -662,7 +662,7 @@ process.on('exit', () => {
  * with, and then runs it. Its manifest is the real one (`extensions`, `dynamicConfig`, ...), only
  * `exec` starts the recording wrapper.
  *
- * @returns {{ dir: string, recorded: () => { typescript: string | null } | undefined }}
+ * @returns {{ dir: string, recorded: () => { typescript: string | null, config: string | null } | undefined }}
  */
 function recordingContentMapper() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-check-ts7-mapper-'));
@@ -686,7 +686,10 @@ function recordingContentMapper() {
     fs.writeFileSync(
         path.join(dir, 'server.js'),
         `import fs from 'node:fs';
-fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ typescript: process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ?? null }));
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
+    typescript: process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ?? null,
+    config: process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG ?? null
+}));
 await import(${JSON.stringify(require('url').pathToFileURL(path.join(packages.contentMapper, 'dist', 'server.js')).href)});
 `
     );
@@ -1227,10 +1230,10 @@ async function main() {
             ]
         );
     });
-    test('--config: the Svelte config of all projects, also for TypeScript (the content mapper)', () => {
+    test('--config: overrides projects in its directory tree, also for TypeScript (the content mapper)', () => {
         const files = {
             'svelte.config.js': 'export default {};\n',
-            'config/svelte.config.js':
+            'custom.config.js':
                 "export default {\n\tcompilerOptions: {\n\t\taccessors: true,\n\t\twarningFilter: (warning) =>\n\t\t\t!['a11y_missing_attribute', 'options_deprecated_accessors'].includes(warning.code)\n\t}\n};\n",
             // with `accessors`, `foo` is a `number` property of the component instance, else `any`
             'Child.svelte':
@@ -1244,12 +1247,234 @@ async function main() {
             ]),
             ...expectEntries(
                 runSvelteCheck(createWorkspace({ tsconfig: simpleTsconfig, files }), {
-                    args: ['--config', './config/svelte.config.js']
+                    args: ['--config', './custom.config.js']
                 }),
                 ['read.ts 2322 ERROR']
             )
         ];
     });
+
+    // Accessor types exercise the content mapper; runes and warningFilter exercise Svelte diagnostics.
+    const accessorsConfig =
+        "export default { compilerOptions: { runes: false, accessors: true, warningFilter: (warning) => !['a11y_missing_attribute', 'options_deprecated_accessors'].includes(warning.code) } };\n";
+    const accessorFiles = {
+        'Child.svelte':
+            '<script lang="ts">\n\texport let foo: number = 1;\n</script>\n\n<img src="x.png" />\n<p>{foo}</p>\n',
+        'read.ts':
+            "import type Child from './Child.svelte';\nexport const read = (child: Child): string => child.foo;\n"
+    };
+    /** @param {string} directory */
+    const accessorProjectFiles = (directory) =>
+        Object.fromEntries(
+            Object.entries(accessorFiles).map(([name, content]) => [
+                `${directory}/${name}`,
+                content
+            ])
+        );
+    const referencedConfig = {
+        ...simpleTsconfig,
+        compilerOptions: { ...simpleTsconfig.compilerOptions, composite: true },
+        contentMappers: [{ package: CONTENT_MAPPER, extensions: ['.svelte'] }]
+    };
+    test('--config: all projects in scope use it for accessors, runes and warningFilter, ignoring local configs', () =>
+        expectEntries(
+            runSvelteCheck(
+                createWorkspace({
+                    tsconfig: {
+                        ...simpleTsconfig,
+                        include: ['entry/**/*'],
+                        references: [{ path: './lib' }]
+                    },
+                    files: {
+                        'svelte.config.js': runesConfig(true),
+                        'explicit.config.js': accessorsConfig,
+                        ...accessorProjectFiles('entry'),
+                        'lib/tsconfig.json': JSON.stringify(referencedConfig),
+                        'lib/svelte.config.js': runesConfig(true),
+                        ...accessorProjectFiles('lib')
+                    }
+                }),
+                { args: ['--config', './explicit.config.js'] }
+            ),
+            ['entry/read.ts 2322 ERROR', 'lib/read.ts 2322 ERROR']
+        ));
+    for (const nearer of ['own', 'ancestor', 'none']) {
+        test(`--config: scoped projects ignore ${nearer} nearer config and configs at or above the scope root`, () =>
+            expectEntries(
+                runSvelteCheck(
+                    createWorkspace({
+                        tsconfig: { files: [], references: [{ path: './config/group/lib' }] },
+                        contentMappers: false,
+                        files: {
+                            'svelte.config.js': runesConfig(true),
+                            'config/svelte.config.js': runesConfig(true),
+                            'config/explicit.config.js': accessorsConfig,
+                            ...(nearer === 'none'
+                                ? {}
+                                : {
+                                      [`config/group/${nearer === 'own' ? 'lib/' : ''}svelte.config.js`]:
+                                          runesConfig(true)
+                                  }),
+                            'config/group/lib/tsconfig.json': JSON.stringify(referencedConfig),
+                            ...accessorProjectFiles('config/group/lib')
+                        }
+                    }),
+                    { args: ['--config', './config/../config/explicit.config.js'] }
+                ),
+                ['config/group/lib/read.ts 2322 ERROR']
+            ));
+    }
+    for (const resolution of ['own', 'ancestor', 'none']) {
+        test(`--config: an outside referenced project uses its ${resolution} config normally`, () =>
+            expectEntries(
+                runSvelteCheck(
+                    createWorkspace({
+                        tsconfig: { files: [], references: [{ path: './external/lib' }] },
+                        contentMappers: false,
+                        files: {
+                            'config/explicit.config.js':
+                                resolution === 'none' ? accessorsConfig : runesConfig(true),
+                            ...(resolution === 'none'
+                                ? {}
+                                : {
+                                      [`external/${resolution === 'own' ? 'lib/' : ''}svelte.config.js`]:
+                                          accessorsConfig
+                                  }),
+                            'external/lib/tsconfig.json': JSON.stringify(referencedConfig),
+                            ...accessorProjectFiles('external/lib')
+                        }
+                    }),
+                    { args: ['--config', './config/explicit.config.js'] }
+                ),
+                resolution === 'none'
+                    ? ['external/lib/Child.svelte a11y_missing_attribute WARNING']
+                    : ['external/lib/read.ts 2322 ERROR']
+            ));
+    }
+    for (const ownConfig of [true, false]) {
+        test(`--config: the entry project outside scope is not forced to use it (${ownConfig ? 'own config' : 'no config'})`, () =>
+            expectEntries(
+                runSvelteCheck(
+                    createWorkspace({
+                        tsconfig: simpleTsconfig,
+                        files: {
+                            'config/explicit.config.js': ownConfig
+                                ? runesConfig(true)
+                                : accessorsConfig,
+                            ...(ownConfig ? { 'svelte.config.js': accessorsConfig } : {}),
+                            ...accessorFiles
+                        }
+                    }),
+                    { args: ['--config', './config/explicit.config.js'] }
+                ),
+                ownConfig ? ['read.ts 2322 ERROR'] : ['Child.svelte a11y_missing_attribute WARNING']
+            ));
+    }
+    for (const inScope of [true, false]) {
+        test(`--config: same-directory entry and referenced tsconfigs select the same ${inScope ? 'scoped' : 'own'} config`, () =>
+            expectEntries(
+                runSvelteCheck(
+                    createWorkspace({
+                        tsconfig: {
+                            ...simpleTsconfig,
+                            include: ['entry/**/*'],
+                            references: [{ path: './tsconfig.lib.json' }]
+                        },
+                        files: {
+                            'svelte.config.js': inScope ? runesConfig(true) : accessorsConfig,
+                            [inScope ? 'explicit.config.js' : 'config/explicit.config.js']: inScope
+                                ? accessorsConfig
+                                : runesConfig(true),
+                            ...accessorProjectFiles('entry'),
+                            'tsconfig.lib.json': JSON.stringify({
+                                ...referencedConfig,
+                                include: ['lib/**/*']
+                            }),
+                            ...accessorProjectFiles('lib')
+                        }
+                    }),
+                    {
+                        args: [
+                            '--config',
+                            inScope ? './explicit.config.js' : './config/explicit.config.js'
+                        ]
+                    }
+                ),
+                ['entry/read.ts 2322 ERROR', 'lib/read.ts 2322 ERROR']
+            ));
+    }
+    test('--config: a sibling sharing the scope directory prefix is outside the scope', () =>
+        expectEntries(
+            runSvelteCheck(
+                createWorkspace({
+                    tsconfig: {
+                        files: [],
+                        references: [{ path: './app' }, { path: './app-other' }]
+                    },
+                    contentMappers: false,
+                    files: {
+                        'app/explicit.config.js': accessorsConfig,
+                        'app/tsconfig.json': JSON.stringify(referencedConfig),
+                        'app-other/tsconfig.json': JSON.stringify(referencedConfig),
+                        ...accessorProjectFiles('app'),
+                        ...accessorProjectFiles('app-other')
+                    }
+                }),
+                { args: ['--config', './app/explicit.config.js'] }
+            ),
+            ['app-other/Child.svelte a11y_missing_attribute WARNING', 'app/read.ts 2322 ERROR']
+        ));
+
+    for (const explicit of [true, false]) {
+        await testAsync(
+            `--watch: ${explicit ? 'sets the explicit config' : 'clears the inherited config'} before starting the content mapper`,
+            async () => {
+                const mapper = recordingContentMapper();
+                const workspace = createWorkspace({
+                    tsconfig: {
+                        ...simpleTsconfig,
+                        contentMappers: [
+                            { package: 'recording-content-mapper', extensions: ['.svelte'] }
+                        ]
+                    },
+                    contentMappers: false,
+                    links: { 'recording-content-mapper': mapper.dir },
+                    files: {
+                        ...accessorFiles,
+                        'svelte.config.js': 'export default {};\n',
+                        'explicit.config.js': accessorsConfig
+                    }
+                });
+                const config = path.join(workspace, 'explicit.config.js');
+                const check = new WatchedSvelteCheck(
+                    workspace,
+                    explicit ? ['--config', './explicit.config.js'] : [],
+                    {
+                        ...process.env,
+                        SVELTE_TS_CONTENT_MAPPER_CONFIG: path.join(workspace, 'stale.config.js')
+                    }
+                );
+                try {
+                    const run = await check.nextRun();
+                    const issues = expectEntries(
+                        { ...run, status: 0, stdout: '', stderr: check.stderr },
+                        explicit
+                            ? ['read.ts 2322 ERROR']
+                            : ['Child.svelte a11y_missing_attribute WARNING']
+                    );
+                    const recorded = mapper.recorded();
+                    if (!recorded || recorded.config !== (explicit ? config : null)) {
+                        issues.push(
+                            `unexpected content mapper environment: ${JSON.stringify(recorded)}`
+                        );
+                    }
+                    return issues;
+                } finally {
+                    check.stop();
+                }
+            }
+        );
+    }
 
     console.log('\nlike tsc\n');
 

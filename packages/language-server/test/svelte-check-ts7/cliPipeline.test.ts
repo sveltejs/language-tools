@@ -4,7 +4,10 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import type { Diagnostic } from 'vscode-languageserver';
 import { configLoader } from '../../src/lib/documents/configLoader';
-import { SvelteCheckTs7 } from '../../src/svelte-check-ts7/SvelteCheckTs7';
+import {
+    SvelteCheckTs7,
+    type SvelteCheckTs7DiagnosticCacheContext
+} from '../../src/svelte-check-ts7/SvelteCheckTs7';
 import type {
     SvelteCheckTs7CliDiagnostic,
     SvelteCheckTs7CliProject
@@ -34,6 +37,7 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         root = mkdtempSync(join(tmpdir(), 'svelte-check-ts7-cli-'));
         tsconfig = file('app/tsconfig.json', '{}');
         oldConfigEnv = process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
+        delete process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
     });
 
     afterEach(async () => {
@@ -250,6 +254,205 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         assert.strictEqual(result.length, 1);
         assert.ok(result[0].diagnostics.some((entry) => entry.code === 'legacy_export_invalid'));
     });
+
+    it('uses the explicit config for every project in its directory tree, ignoring nearer and ancestor configs', async () => {
+        const components = [
+            file('app/App.svelte', '<script>export let value;</script>{value}'),
+            file('app/reference/App.svelte', '<script>export let value;</script>{value}'),
+            file('app/packages/own/nested/App.svelte', '<script>export let value;</script>{value}')
+        ];
+        const configs = [
+            tsconfig,
+            file('app/reference/tsconfig.json', '{}'),
+            file('app/packages/own/nested/tsconfig.json', '{}')
+        ];
+        const configPath = file(
+            'app/custom.config.js',
+            'module.exports = { compilerOptions: { runes: true } };'
+        );
+        for (const directory of ['', 'app/', 'app/reference/', 'app/packages/own/']) {
+            file(
+                `${directory}svelte.config.js`,
+                'module.exports = { compilerOptions: { runes: false } };'
+            );
+        }
+        check = new SvelteCheckTs7(dirname(tsconfig), {
+            tsconfig,
+            configPath,
+            cli: {
+                async getDiagnostics() {
+                    return components.map((component, index) =>
+                        project([component], [], configs[index])
+                    );
+                }
+            },
+            diagnosticSources: ['svelte']
+        });
+        const result = await check.getDiagnostics();
+        assert.strictEqual(result.length, components.length);
+        for (const component of components) {
+            assert.deepStrictEqual(
+                result
+                    .find((entry) => entry.filePath === component)!
+                    .diagnostics.map((entry) => entry.code),
+                ['legacy_export_invalid']
+            );
+        }
+    });
+
+    for (const entryHasDotSegments of [true, false]) {
+        it(`resolves scoped absolute paths when ${entryHasDotSegments ? 'the caller' : 'the backend'} supplies dot segments`, async () => {
+            const component = file('app/App.svelte', '<script>export let value;</script>{value}');
+            const equivalentTsconfig = `${dirname(tsconfig)}/../app/tsconfig.json`;
+            const explicitConfig = file(
+                'app/custom.config.js',
+                'module.exports = { compilerOptions: { runes: true } };'
+            );
+            const configPath = `${dirname(explicitConfig)}/../app/custom.config.js`;
+            file('app/svelte.config.js', 'module.exports = { compilerOptions: { runes: false } };');
+            check = new SvelteCheckTs7(dirname(tsconfig), {
+                tsconfig: entryHasDotSegments ? equivalentTsconfig : tsconfig,
+                configPath,
+                cli: {
+                    async getDiagnostics() {
+                        return [
+                            project(
+                                [component],
+                                [],
+                                entryHasDotSegments ? tsconfig : equivalentTsconfig
+                            )
+                        ];
+                    }
+                },
+                diagnosticSources: ['svelte']
+            });
+            const result = await check.getDiagnostics();
+            assert.deepStrictEqual(
+                result[0].diagnostics.map((entry) => entry.code),
+                ['legacy_export_invalid']
+            );
+        });
+    }
+
+    for (const resolution of ['own', 'ancestor', 'none'] as const) {
+        for (const entryProject of [true, false]) {
+            it(`resolves an outside ${entryProject ? 'entry' : 'referenced'} project's ${resolution} config normally`, async () => {
+                const component = file(
+                    'app/App.svelte',
+                    '<script>export let value;</script>{value}'
+                );
+                const configPath = file(
+                    'scope/custom.config.js',
+                    `module.exports = { compilerOptions: { runes: ${resolution === 'none'} } };`
+                );
+                if (resolution !== 'none') {
+                    file(
+                        resolution === 'own' ? 'app/svelte.config.js' : 'svelte.config.js',
+                        'module.exports = { compilerOptions: { runes: true } };'
+                    );
+                }
+                const entryConfig = entryProject ? tsconfig : file('entry/tsconfig.json', '{}');
+                check = new SvelteCheckTs7(dirname(entryConfig), {
+                    tsconfig: entryConfig,
+                    configPath,
+                    cli: {
+                        async getDiagnostics() {
+                            return entryProject
+                                ? [project([component])]
+                                : [project([], [], entryConfig), project([component])];
+                        }
+                    },
+                    diagnosticSources: ['svelte']
+                });
+                const result = await check.getDiagnostics();
+                assert.deepStrictEqual(
+                    result
+                        .find((entry) => entry.filePath === component)!
+                        .diagnostics.map((entry) => entry.code),
+                    resolution === 'none' ? [] : ['legacy_export_invalid']
+                );
+            });
+        }
+    }
+
+    it('does not include a sibling with the same directory prefix in the explicit scope', async () => {
+        const scoped = file('app/App.svelte', '<script>export let value;</script>{value}');
+        const sibling = file('app-other/App.svelte', '<script>export let value;</script>{value}');
+        const siblingConfig = file('app-other/tsconfig.json', '{}');
+        const configPath = file(
+            'app/custom.config.js',
+            'module.exports = { compilerOptions: { runes: true } };'
+        );
+        check = new SvelteCheckTs7(dirname(tsconfig), {
+            tsconfig,
+            configPath,
+            cli: {
+                async getDiagnostics() {
+                    return [project([scoped]), project([sibling], [], siblingConfig)];
+                }
+            },
+            diagnosticSources: ['svelte']
+        });
+        const result = await check.getDiagnostics();
+        assert.deepStrictEqual(
+            result
+                .find((entry) => entry.filePath === scoped)!
+                .diagnostics.map((entry) => entry.code),
+            ['legacy_export_invalid']
+        );
+        assert.deepStrictEqual(result.find((entry) => entry.filePath === sibling)!.diagnostics, []);
+    });
+
+    for (const selection of ['scoped explicit', 'normally discovered', 'missing'] as const) {
+        it(`uses the same ${selection} config for same-directory tsconfigs and caches its actual path`, async () => {
+            const inScope = selection === 'scoped explicit';
+            const component = file('app/App.svelte', '<script>export let value;</script>{value}');
+            const otherConfig = file('app/tsconfig.other.json', '{}');
+            const configPath = file(
+                `${inScope ? 'app' : 'configuration'}/custom.config.js`,
+                `module.exports = { compilerOptions: { runes: ${selection !== 'normally discovered'} } };`
+            );
+            const discoveredConfigPath =
+                selection === 'missing'
+                    ? undefined
+                    : file(
+                          'app/svelte.config.js',
+                          `module.exports = { compilerOptions: { runes: ${!inScope} } };`
+                      );
+            const contexts: SvelteCheckTs7DiagnosticCacheContext[] = [];
+            check = new SvelteCheckTs7(dirname(tsconfig), {
+                tsconfig,
+                configPath,
+                cli: {
+                    async getDiagnostics() {
+                        return [project([component]), project([component], [], otherConfig)];
+                    }
+                },
+                diagnosticSources: ['svelte'],
+                diagnosticCache: {
+                    get() {
+                        return undefined;
+                    },
+                    set(filePath, context) {
+                        assert.strictEqual(filePath, component);
+                        contexts.push(context);
+                    },
+                    flush() {}
+                }
+            });
+            const result = await check.getDiagnostics();
+            assert.strictEqual(result.length, 1);
+            assert.deepStrictEqual(
+                result[0].diagnostics.map((entry) => entry.code),
+                selection === 'missing' ? [] : ['legacy_export_invalid']
+            );
+            assert.deepStrictEqual(
+                contexts.map((context) => context.configPath),
+                [inScope ? configPath : discoveredConfigPath]
+            );
+            assert.ok(contexts.every((context) => context.configDirectory === dirname(tsconfig)));
+        });
+    }
 
     it('post-processes CLI Svelte errors without API access and fails closed for virtual positions', async () => {
         const component = file(
