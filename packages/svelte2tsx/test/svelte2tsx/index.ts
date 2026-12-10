@@ -15,6 +15,17 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
+    it('keeps mixed-quote script literals in a raw HTML expression', () => {
+        const expression = `'<script type="application/ld+json">' + json + "</script>"`;
+        const input = `{@html ${expression}}<script>const json = '{}';</script>`;
+
+        for (const emitOnTemplateError of [false, true]) {
+            const { code } = svelte2tsx(input, { emitOnTemplateError });
+            assert.ok(code.includes(expression), code);
+            assert.ok(code.includes("const json = '{}';"), code);
+        }
+    });
+
     it('keeps the order of shimPaths and leaves the array as it is', () => {
         const shimPaths = ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts'];
         const references = () =>
