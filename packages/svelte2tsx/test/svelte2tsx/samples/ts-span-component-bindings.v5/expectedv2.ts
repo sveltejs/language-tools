@@ -1,7 +1,7 @@
 ///<reference types="svelte" />
 ;
     import Child from "./Child.svelte";
-function $$render() {
+ function $$render() {
 
     let value = $state("");
 ;

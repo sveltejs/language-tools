@@ -231,10 +231,6 @@ export const expectations = [
             return (labels.includes('div') && globals.length === 0) || JSON.stringify(globals);
         }
     },
-    // TS7 drops all auto-imports in .svelte files that already have imports (the import edit is
-    // unmappable), unless the template doesn't parse. The middleware reuses the candidates it got at
-    // `<` (template invalid -> script only), so this relies on the `open` probe running first, like
-    // a user typing `<` before `<Di`.
     ...['auto-import-no-imports', 'auto-import'].map((name) => ({
         id: `tagCompletion/${name}: \`<Di\` offers to import Diag.svelte as \`Diag\``,
         check: (r) => {
@@ -249,7 +245,14 @@ export const expectations = [
             return ok || JSON.stringify(diag);
         }
     })),
-    // accepting a component auto-import (after `completionItem/resolve`)
+    ...['expression', 'expression-with-imports'].map((name) => ({
+        id: `tagCompletion/${name}: \`{mou|}\` offers auto-import \`mount\``,
+        check: (r) => {
+            const { labels } = probe(r, 'tagCompletion', name).final;
+            return labels.includes('mount') || `mount missing (${labels.length} items)`;
+        }
+    })),
+    // accepting an auto-import (after `completionItem/resolve`)
     ...[
         ['no-script', '<script>\n\timport Child from "./Child.svelte";\n</script>\n\n<Child '],
         [
@@ -259,6 +262,18 @@ export const expectations = [
         [
             'script',
             /^<script lang="ts">\n\s*import Diag from "\.\/Diag\.svelte";\n\s*let count = \$state\(0\);\n<\/script>/
+        ],
+        [
+            'script-with-imports',
+            /^<script lang="ts">\n\timport Child from "\.\/Child\.svelte";\n\timport Diag from "\.\/Diag\.svelte";\n<\/script>/
+        ],
+        [
+            'script-body-with-imports',
+            /^<script lang="ts">\n\timport \{ writable \} from 'svelte\/store';\n\timport Child from '\.\/Child\.svelte';/
+        ],
+        [
+            'template-expr-with-imports',
+            /^<script lang="ts">\n\timport \{ mount \} from ["']svelte["'];\n\timport Child from "\.\/Child\.svelte";\n<\/script>/
         ]
     ].map(([name, expected]) => ({
         id: `importEdits/${name}: import goes into the script, named after the component`,

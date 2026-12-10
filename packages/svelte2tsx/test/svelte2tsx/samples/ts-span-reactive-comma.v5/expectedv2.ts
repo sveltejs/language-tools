@@ -1,7 +1,7 @@
 ///<reference types="svelte" />
 ;
     import { writable } from 'svelte/store';
-function $$render() {
+ function $$render() {
 
     let a = 1;
     const b = 2;

@@ -3,8 +3,12 @@ import path from 'path';
 import { VERSION } from 'svelte/compiler';
 import { svelte2tsx } from '../build';
 import { each_sample, get_svelte2tsx_config } from '../helpers';
-import { SpanMapKind } from '../../src/utils/spanMap';
-import { assertDirectivesCoverIgnoreRegions, assertValidSpanMap } from './check';
+import { SpanMapFeature, SpanMapKind } from '../../src/utils/spanMap';
+import {
+    assertDirectivesCoverIgnoreRegions,
+    assertValidSpanMap,
+    exactOriginalPosition
+} from './check';
 import './declaration-mode';
 
 const isSvelte5Plus = Number(VERSION[0]) >= 5;
@@ -102,6 +106,65 @@ describe('span maps: attribute names', () => {
         assert.ok(mapping, 'the name is mapped');
         assert.strictEqual(mapping[4], 0, 'Verbatim');
         assert.strictEqual(result.code.slice(mapping[0] - 1, mapping[0] + 2), '"v"');
+    });
+});
+
+describe('span maps: hoisted imports (auto-import anchors)', () => {
+    function transform(input: string) {
+        const res = svelte2tsx(input, {
+            filename: 'Input.svelte',
+            isTsFile: true,
+            mode: 'ts',
+            version: VERSION,
+            generateSpanMapping: true
+        }) as any;
+        assertValidSpanMap(input, res);
+        return res as { code: string; spanMappings: number[][] };
+    }
+
+    it('keeps both before-first-import and after-last-import positions exact for indented scripts', () => {
+        const input = `<script lang="ts">\n\timport Child from './Child.svelte';\n\tlet x = 1;\n</script>\n<div>{x}</div>\n`;
+        const { code, spanMappings } = transform(input);
+        const impStart = code.indexOf('\timport Child');
+        const impLineEnd = code.indexOf('\n', impStart) + 1;
+        const origImpStart = input.indexOf('\timport Child');
+        const origNextLine = input.indexOf('\tlet x = 1;');
+
+        // Nothing in $$render() touches origImpStart in original space
+        const touchingStart = spanMappings.filter(
+            (m) => m[0] > impLineEnd && m[2] + m[3] === origImpStart
+        );
+        assert.deepStrictEqual(touchingStart, []);
+        assert.strictEqual(exactOriginalPosition(spanMappings as any, impStart), origImpStart);
+
+        // Start of the line after the last import maps cleanly to column 0 of the next script line
+        assert.strictEqual(exactOriginalPosition(spanMappings as any, impLineEnd), origNextLine);
+        const anchor = spanMappings.find((m) => m[0] === impLineEnd);
+        assert.strictEqual(anchor?.[5], SpanMapFeature.None);
+    });
+
+    it('anchors the post-import position when the next line is unindented or </script>', () => {
+        for (const input of [
+            `<script lang="ts">\nimport Child from './Child.svelte';\nlet x = 1;\n</script>\n`,
+            `<script lang="ts">\n\timport Child from './Child.svelte';\n</script>\n`
+        ]) {
+            const { code, spanMappings } = transform(input);
+            const impStart = code.indexOf("import Child from './Child.svelte';");
+            const impLineEnd = code.indexOf('\n', impStart) + 1;
+            const origNl = input.indexOf('\n', input.indexOf('import Child'));
+            assert.strictEqual(exactOriginalPosition(spanMappings as any, impLineEnd), origNl);
+        }
+    });
+
+    it('separates a preceding statement from a hoisted import in original space', () => {
+        const input = `<script lang="ts">\n\tlet pre = 1;\n\timport Child from './Child.svelte';\n\tlet x = 1;\n</script>\n`;
+        const { code, spanMappings } = transform(input);
+        const origImpStart = input.indexOf('\timport Child');
+        const impStart = code.indexOf('\timport Child');
+        const touchingStart = spanMappings.filter(
+            (m) => m[0] > impStart && m[2] + m[3] === origImpStart
+        );
+        assert.deepStrictEqual(touchingStart, []);
     });
 });
 

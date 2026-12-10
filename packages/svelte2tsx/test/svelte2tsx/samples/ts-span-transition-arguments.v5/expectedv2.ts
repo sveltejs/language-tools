@@ -1,7 +1,7 @@
 ///<reference types="svelte" />
 ;
     import { fade } from 'svelte/transition';
-function $$render() {
+ function $$render() {
 
     function three(_node: HTMLElement, _params: { delay: number }, _options: { direction: 'in' | 'out' | 'both' }) {
         return {};

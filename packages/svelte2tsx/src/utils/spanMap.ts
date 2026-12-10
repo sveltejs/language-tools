@@ -35,7 +35,7 @@ export class SpanMapGenerator {
     private annotations: Annotation[] = [];
     private readonly markerPrefix: string;
     private readonly markerRegex: RegExp;
-    private readonly declarationMode: boolean;
+    readonly declarationMode: boolean;
 
     constructor(
         private readonly original: string,
@@ -83,15 +83,12 @@ export class SpanMapGenerator {
     }
 
     /**
-     * Returns `text`, generated code that repeats the original text at `originalStart` (a prop name
-     * or type copied into the props type, a type parameter copied into a signature, ...), marked so
-     * that it maps verbatim to it. Only in declaration mode, where declaration maps need it; a type
-     * checking span map would get duplicate references and rename locations from it. The segment
-     * has no language features. Returns `text` unchanged if it isn't the original text there.
+     * Returns `text`, a copy of the original text at `originalStart`, marked so that it maps
+     * verbatim to it with the given features (default `None`). Returns `text` unchanged if it
+     * doesn't match the original text there.
      */
-    mapCopy(text: string, originalStart: number): string {
+    mapVerbatim(text: string, originalStart: number, features = SpanMapFeature.None): string {
         if (
-            !this.declarationMode ||
             !text ||
             originalStart < 0 ||
             this.original.slice(originalStart, originalStart + text.length) !== text
@@ -103,8 +100,22 @@ export class SpanMapGenerator {
             originalStart,
             originalEnd: originalStart + text.length,
             kind: SpanMapKind.Verbatim,
-            features: SpanMapFeature.None
+            features
         });
+    }
+
+    /**
+     * Returns `text`, generated code that repeats the original text at `originalStart` (a prop name
+     * or type copied into the props type, a type parameter copied into a signature, ...), marked so
+     * that it maps verbatim to it. Only in declaration mode, where declaration maps need it; a type
+     * checking span map would get duplicate references and rename locations from it. The segment
+     * has no language features. Returns `text` unchanged if it isn't the original text there.
+     */
+    mapCopy(text: string, originalStart: number): string {
+        if (!this.declarationMode) {
+            return text;
+        }
+        return this.mapVerbatim(text, originalStart, SpanMapFeature.None);
     }
 
     /**
