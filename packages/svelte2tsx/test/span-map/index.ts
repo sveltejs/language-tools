@@ -168,6 +168,46 @@ describe('span maps: hoisted imports (auto-import anchors)', () => {
     });
 });
 
+describe('span maps: start tag whitespace (prop/attribute completions)', () => {
+    it('maps whitespace inside component and element start tags to props/attrs with Completion feature', () => {
+        for (const [input, needle, origNeedle] of [
+            [
+                '<script lang="ts">import Child from "./Child.svelte";</script>\n<Child  />',
+                'props: {',
+                '  '
+            ],
+            [
+                '<script lang="ts">import Child from "./Child.svelte";</script>\n<Child />',
+                'props: {',
+                ' '
+            ],
+            ['<div  />', 'createElement("div", {', '  ']
+        ]) {
+            const res = svelte2tsx(input, {
+                filename: 'Input.svelte',
+                isTsFile: true,
+                mode: 'ts',
+                version: VERSION,
+                generateSpanMapping: true
+            }) as any;
+            assertValidSpanMap(input, res);
+            const origStart = input.lastIndexOf(origNeedle);
+            const objStart = res.code.indexOf(needle) + needle.length;
+            const objEnd = res.code.indexOf('}', objStart);
+            const mapping = res.spanMappings.find(
+                (m: number[]) =>
+                    m[2] === origStart &&
+                    m[3] === origNeedle.length &&
+                    m[4] === SpanMapKind.Verbatim &&
+                    m[0] >= objStart &&
+                    m[0] + m[1] <= objEnd
+            );
+            assert.ok(mapping, `expected mapped whitespace in ${needle} for ${input}`);
+            assert.strictEqual(mapping[5], SpanMapFeature.Completion);
+        }
+    });
+});
+
 describe('content mapper hoisting and explicit component types', () => {
     const itSvelte5 = isSvelte5Plus ? it : it.skip;
 

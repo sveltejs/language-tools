@@ -326,6 +326,19 @@ describe('TsgoResponseTransformer', () => {
         });
     });
 
+    describe('prepareRename', () => {
+        it('strips quotes from component prop placeholders even without the TS7 API', async () => {
+            const { uri, transform } = setup('<Component foo="bar" />');
+            const range = Range.create(0, 11, 0, 14);
+            const result = await transform({
+                method: 'textDocument/prepareRename',
+                params: { textDocument: { uri }, position: { line: 0, character: 12 } },
+                result: { range, placeholder: '"foo"' }
+            });
+            assert.deepStrictEqual(result, { range, placeholder: 'foo' });
+        });
+    });
+
     describe('$store binding', () => {
         it('fails without the TS7 API instead of answering "no store there"', async () => {
             // null would make the extension use TS7's rename, which breaks the code for a `$store`

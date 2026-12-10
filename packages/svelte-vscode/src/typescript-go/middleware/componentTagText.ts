@@ -182,6 +182,18 @@ function getTemplateState(
 }
 
 /**
+ * Whether `offset` is in the attribute list of a start tag (outside `{...}` attribute values).
+ * Inside `{...}` (e.g. `<Child config={{ | }} />`), JS object literal method snippets are valid;
+ * in the start tag's own attribute list (`<Child | />`, `<div | />`) they are invalid Svelte.
+ */
+export function isInStartTagAttributeList(text: string, offset: number): boolean {
+    if (!isInStartTag(text, offset)) {
+        return false;
+    }
+    return getTemplateState(text, offset, findBlocks(text)) === 'markup';
+}
+
+/**
  * Whether `offset` is inside a start tag of the template, after its name (`<div |`, `<input on|`,
  * also inside attribute values). That is where the Svelte language server offers HTML attributes
  * and TS7 the same names from the `svelteHTML` typings. A cheap pre-check; the language server

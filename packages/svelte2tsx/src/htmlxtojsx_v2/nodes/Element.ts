@@ -8,7 +8,8 @@ import {
     surroundWith,
     getDirectiveNameStartEndIdx,
     rangeWithTrailingPropertyAccess,
-    addDirectiveNameMapping
+    addDirectiveNameMapping,
+    mapStartTagWhitespace
 } from '../utils/node-utils';
 import { SpanMapGenerator } from '../../utils/spanMap';
 
@@ -248,6 +249,17 @@ export class Element {
             this.endTransformation.push('}');
         }
 
+        const tagExpressionEnd = typeof this.node.tag === 'object' ? this.node.tag?.end : undefined;
+        const whitespaceAttrs = mapStartTagWhitespace(
+            this.str,
+            this.tagNameEnd,
+            this.startTagEnd,
+            this.isSelfclosing,
+            this.node.attributes,
+            this.spanMapGenerator,
+            tagExpressionEnd
+        );
+
         if (this.isSelfclosing) {
             // The transformation is the whole start tag + <, ex: <span
             // To avoid the end tag transform being moved to before the tag name,
@@ -273,6 +285,7 @@ export class Element {
                     ...this.actionsTransformation,
                     ...this.getStartTransformation(),
                     ...this.attrsTransformation,
+                    ...whitespaceAttrs,
                     ...this.startEndTransformation,
                     ...this.endTransformation
                 ],
@@ -288,6 +301,7 @@ export class Element {
                     ...this.actionsTransformation,
                     ...this.getStartTransformation(),
                     ...this.attrsTransformation,
+                    ...whitespaceAttrs,
                     ...this.startEndTransformation
                 ],
                 this.spanMapGenerator
