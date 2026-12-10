@@ -9,6 +9,6 @@ async () => {
  { svelteHTML.createElement("svelte:window", {     "on:keydown":(e) => e.key,});svelteHTML.createElement("svelte:window", {"on:keydown":(e) => e.code,});}
  { svelteHTML.createElement("p", {  "on:click":undefined,});svelteHTML.createElement("p", {"on:click":undefined,}); }};
 return { props: {} as Record<string, never>, exports: {}, bindings: "", slots: {}, events: {'click':__sveltets_2_mapElementEvent('click')} }}
-const Input: __sveltets_2_IsomorphicComponent<Record<string, never>, { 'click': HTMLElementEventMap['click'] } & { [evt: string]: CustomEvent<any> }, {}, {}, string> = __sveltets_2_isomorphic_component(__sveltets_2_with_any_event($$render()));
+const Input = __sveltets_2_isomorphic_component(__sveltets_2_with_any_event($$render()));
 /*Ωignore_startΩ*/type Input = InstanceType<typeof Input>;
 /*Ωignore_endΩ*/export default Input;

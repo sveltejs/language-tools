@@ -14,6 +14,6 @@ async () => {
 
  { svelteHTML.createElement("input", {  "value":n.reported,});}};
 return { props: {} as Record<string, never>, exports: {}, bindings: "", slots: {}, events: {} }}
-const Input: __sveltets_2_IsomorphicComponent<Record<string, never>, { [evt: string]: CustomEvent<any> }, {}, {}, string> = __sveltets_2_isomorphic_component(__sveltets_2_with_any_event($$render()));
+const Input = __sveltets_2_isomorphic_component(__sveltets_2_with_any_event($$render()));
 /*Ωignore_startΩ*/type Input = InstanceType<typeof Input>;
 /*Ωignore_endΩ*/export default Input;

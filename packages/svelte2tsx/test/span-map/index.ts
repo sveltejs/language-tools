@@ -108,14 +108,19 @@ describe('span maps: attribute names', () => {
 describe('content mapper hoisting and explicit component types', () => {
     const itSvelte5 = isSvelte5Plus ? it : it.skip;
 
-    function transformMapped(input: string, mode: 'ts' | 'dts' = 'ts') {
+    function transformMapped(
+        input: string,
+        mode: 'ts' | 'dts' = 'ts',
+        isolatedDeclarations = true
+    ) {
         return svelte2tsx(input, {
             filename: 'Input.svelte',
             isTsFile: true,
             mode,
             version: VERSION,
             noSvelteComponentTyped: isSvelte5Plus,
-            generateSpanMapping: true
+            generateSpanMapping: true,
+            isolatedDeclarations
         });
     }
 
@@ -309,4 +314,54 @@ describe('content mapper hoisting and explicit component types', () => {
             );
         }
     });
+
+    itSvelte5(
+        'omits explicit component export annotations when isolatedDeclarations is false',
+        () => {
+            const runes = transformMapped(
+                `<script lang="ts">
+    let { name }: { name: string } = $props();
+</script>
+{name}`,
+                'ts',
+                false
+            );
+            assert.ok(runes.code.includes('const Input = __sveltets_2_fn_component('), runes.code);
+
+            const generic = transformMapped(
+                `<script lang="ts" generics="T extends string">
+    let { item }: { item: T } = $props();
+</script>
+{item}`,
+                'ts',
+                false
+            );
+            assert.ok(generic.code.includes('class __sveltets_Render'), generic.code);
+        }
+    );
+
+    itSvelte5(
+        'infers TS and annotates no-props for scriptless components under isolatedDeclarations',
+        () => {
+            for (const mode of ['ts', 'dts'] as const) {
+                const res = svelte2tsx('<p>Hello</p>\n', {
+                    filename: 'NoScript.svelte',
+                    isTsFile: 'infer',
+                    mode,
+                    version: VERSION,
+                    noSvelteComponentTyped: isSvelte5Plus,
+                    generateSpanMapping: true,
+                    isolatedDeclarations: true
+                });
+                assert.strictEqual(res.isTsFile, true);
+                const prefix = mode === 'dts' ? '$$__sveltets_2_' : '__sveltets_2_';
+                assert.ok(
+                    res.code.includes(
+                        `const NoScript: ${prefix}IsomorphicComponent<Record<string, never>, { [evt: string]: CustomEvent<any> }, {}, {}, string> =`
+                    ),
+                    res.code
+                );
+            }
+        }
+    );
 });
