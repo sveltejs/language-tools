@@ -339,11 +339,19 @@ export function rangeWithTrailingPropertyAccess(
     return [node.start, withTrailingPropertyAccess(originalText, node.end)];
 }
 
+export function unwrapTypescriptNode(node: any) {
+    while (isTypescriptNode(node)) {
+        node = node.expression;
+    }
+    return node;
+}
+
 /**
  * Get the end of the node, excluding the type annotation
  */
 export function getEnd(node: any) {
-    return isTypescriptNode(node) ? node.expression.end : (node.typeAnnotation?.start ?? node.end);
+    const unwrapped = unwrapTypescriptNode(node);
+    return unwrapped.typeAnnotation?.start ?? unwrapped.end;
 }
 
 export function isTypescriptNode(node: any) {

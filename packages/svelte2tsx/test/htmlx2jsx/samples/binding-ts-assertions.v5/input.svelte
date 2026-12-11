@@ -1,0 +1,11 @@
+<script lang="ts"></script>
+<input bind:value={x as string} />
+<input bind:value={x as unknown as string} />
+<input bind:value={(x as unknown as string)} />
+<input bind:value={((x as unknown) as string)} />
+<input bind:value={x satisfies number as unknown} />
+<input bind:value={x! as unknown as string} />
+<div bind:this={el as unknown as HTMLElement} />
+<div bind:this={(el as unknown) as HTMLElement} />
+<div bind:clientWidth={w as unknown as number} />
+<div bind:contentRect={r as unknown as DOMRectReadOnly} />
