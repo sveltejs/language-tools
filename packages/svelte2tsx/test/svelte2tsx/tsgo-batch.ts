@@ -6,6 +6,9 @@ import path from 'path';
 import { svelte2tsx as svelte2tsxSync } from '../../src/svelte2tsx';
 import type { Ts7Api } from '../../src/tsgo-facade';
 import { tsFacade } from '../../src/ts-facade';
+import { VERSION } from 'svelte/compiler';
+
+const isSvelte5Plus = Number(VERSION.split('.')[0]) >= 5;
 
 // Load the built `svelte2tsx/tsgo` entry and its `dist/tsgo-facade` chunk so they share the same
 // internal parser WeakMap (just like consumers of the published package).
@@ -207,7 +210,7 @@ function createLeaseFakeApi(
     return { API: PerInstanceLeaseApi, apiStats };
 }
 
-describe('tsgo batch parsing', function () {
+(isSvelte5Plus ? describe : describe.skip)('tsgo batch parsing', function () {
     this.timeout(20_000);
 
     it('matches synchronous baseline output across ts/dts modes, generics, identical scripts, template-only files, errors, and >64 bursts', async () => {
