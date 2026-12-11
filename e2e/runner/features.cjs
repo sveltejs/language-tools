@@ -345,6 +345,8 @@ exports.run = async function run() {
                 ['aria attribute', '<div aria', 9, ['aria-label']],
                 // Svelte 5 event attributes stay next to the legacy directive
                 ['next to a modern handler', '<div onclick={handler} on', 25, ['onintrostart']],
+                // props on whitespace in an empty component start tag (`<Child | />`)
+                ['component props on whitespace', '<Child  />', 7, ['value', 'req']],
                 // props after a one-letter prefix (from the mapper stream; was a known gap)
                 ['component props', '<Child v', 8, ['value', 'req']]
             ]) {

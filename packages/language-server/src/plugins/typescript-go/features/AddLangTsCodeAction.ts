@@ -1,3 +1,4 @@
+import type { Node } from 'vscode-html-languageservice';
 import {
     CodeAction,
     CodeActionContext,
@@ -7,7 +8,7 @@ import {
     TextEdit
 } from 'vscode-languageserver-types';
 import { Document } from '../../../lib/documents';
-import type { Node } from 'vscode-html-languageservice';
+import { isNotNullOrUndefined } from '../../../utils';
 
 /**
  * "Add lang="ts" to <script> tag" for TS7's "can only be used in TypeScript files" diagnostics
@@ -16,19 +17,14 @@ import type { Node } from 'vscode-html-languageservice';
  */
 export function getAddLangTsCodeAction(
     document: Document,
-    context: CodeActionContext
+    context: CodeActionContext,
+    newLine = document.getText().includes('\r\n') ? '\r\n' : '\n'
 ): CodeAction | undefined {
+    const scripts = [document.scriptInfo, document.moduleScriptInfo].filter(isNotNullOrUndefined);
     if (
-        isTypeScript(document.scriptInfo?.attributes) ||
-        isTypeScript(document.moduleScriptInfo?.attributes)
+        scripts.some((s) => s.attributes.lang === 'ts' || s.attributes.lang === 'typescript') ||
+        !context.diagnostics.some((d) => Number(d.code) >= 8004 && Number(d.code) <= 8017)
     ) {
-        return;
-    }
-    const hasTsOnlyDiagnostic = context.diagnostics.some((diagnostic) => {
-        const code = Number(diagnostic.code);
-        return code >= 8004 && code <= 8017;
-    });
-    if (!hasTsOnlyDiagnostic) {
         return;
     }
 
@@ -49,45 +45,32 @@ export function getAddLangTsCodeAction(
             CodeActionKind.QuickFix
         );
 
-    if (!document.scriptInfo && !document.moduleScriptInfo) {
+    if (!scripts.length) {
         // might be an issue with parsing the script tag, so don't suggest adding a new one
         if (document.html.roots.some(hasLangTsScriptTag)) {
             return;
         }
-        const newLine = document.getText().includes('\r\n') ? '\r\n' : '\n';
         return create('Add <script lang="ts"> tag', [
             TextEdit.insert(Position.create(0, 0), '<script lang="ts"></script>' + newLine)
         ]);
     }
 
-    const edits = [document.scriptInfo, document.moduleScriptInfo].flatMap((info) => {
-        if (!info) {
-            return [];
-        }
+    const edits = scripts.flatMap((info) => {
         const startTagNameEnd = document.positionAt(info.container.start + '<script'.length);
         const attributes = document.getText({
             start: startTagNameEnd,
             end: document.positionAt(info.start)
         });
-        if (attributes.includes('lang=')) {
-            return [];
-        }
-        return [TextEdit.insert(startTagNameEnd, ' lang="ts"')];
+        return attributes.includes('lang=') ? [] : [TextEdit.insert(startTagNameEnd, ' lang="ts"')];
     });
     return edits.length ? create('Add lang="ts" to <script> tag', edits) : undefined;
 }
 
-function isTypeScript(attributes: Record<string, string> | undefined) {
-    return attributes?.lang === 'ts' || attributes?.lang === 'typescript';
-}
-
 function hasLangTsScriptTag(node: Node): boolean {
-    if (
-        node.tag === 'script' &&
-        (node.attributes?.lang === '"ts"' || node.attributes?.lang === "'ts'") &&
-        node.parent
-    ) {
-        return true;
-    }
-    return node.children.some(hasLangTsScriptTag);
+    return (
+        (node.tag === 'script' &&
+            (node.attributes?.lang === '"ts"' || node.attributes?.lang === "'ts'") &&
+            !!node.parent) ||
+        node.children.some(hasLangTsScriptTag)
+    );
 }

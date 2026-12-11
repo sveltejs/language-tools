@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -27,7 +27,7 @@ export interface Project {
     referencedBy?: string;
 }
 
-export interface CompilerResult {
+interface CompilerResult {
     output: string;
     stdout: string;
     code: number;
@@ -40,15 +40,25 @@ export interface ResolvedCompiler {
     pkg: TypeScript7Package;
 }
 
+const BIN_NAMES: Record<string, string> = {
+    tsrs: 'tsrs',
+    '@typescript/native-preview': 'tsgo'
+};
+
+const BASE_COMPILER_ARGS = [
+    '--runExternalCode',
+    '--noEmit',
+    '--pretty',
+    'true',
+    '--noErrorTruncation',
+    '--locale',
+    'en'
+];
+
 export function resolveCompiler(pkg: TypeScript7Package): ResolvedCompiler {
     const packageDirectory = path.dirname(pkg.packageJsonPath);
     const packageJson = JSON.parse(fs.readFileSync(pkg.packageJsonPath, 'utf8'));
-    const binName =
-        packageJson.name === 'tsrs'
-            ? 'tsrs'
-            : packageJson.name === '@typescript/native-preview'
-              ? 'tsgo'
-              : 'tsc';
+    const binName = BIN_NAMES[packageJson.name] ?? 'tsc';
     const binEntry =
         typeof packageJson.bin === 'string' ? packageJson.bin : packageJson.bin?.[binName];
     if (typeof binEntry !== 'string') {
@@ -61,9 +71,9 @@ export function resolveCompiler(pkg: TypeScript7Package): ResolvedCompiler {
     try {
         const fd = fs.openSync(bin, 'r');
         try {
-            const bytes = new Uint8Array(256);
+            const bytes = Buffer.alloc(256);
             const length = fs.readSync(fd, bytes, 0, bytes.length, 0);
-            header = Buffer.from(bytes.subarray(0, length)).toString();
+            header = bytes.toString('utf8', 0, length);
         } finally {
             fs.closeSync(fd);
         }
@@ -74,7 +84,7 @@ export function resolveCompiler(pkg: TypeScript7Package): ResolvedCompiler {
     return { bin, nodeScript, packageDirectory, pkg };
 }
 
-export function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
+function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
     return {
         // The pipeline sets its Svelte config override just before getDiagnostics.
         ...process.env,
@@ -84,7 +94,7 @@ export function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
     };
 }
 
-export function buildInfoPath(
+function buildInfoPath(
     compiler: ResolvedCompiler,
     root: string,
     tsconfig: string,
@@ -101,48 +111,93 @@ export function buildInfoPath(
     );
 }
 
-export function hasCompilerCrash(output: string): boolean {
-    return /(?:^|\n)(?:panic:|fatal error:|(?:[\w.]*Error):|thread ['"].* panicked|\s*at .+\(.+:\d+:\d+\))/m.test(
-        stripAnsi(output)
+export function checkCompilerArgs(
+    compiler: ResolvedCompiler,
+    root: string,
+    project: Project,
+    options: { incremental?: boolean; workspacePath?: string; watch?: boolean }
+): string[] {
+    const args = [
+        '--project',
+        project.tsconfig,
+        ...(options.watch ? ['--watch', '--preserveWatchOutput'] : []),
+        ...BASE_COMPILER_ARGS,
+        '--listFiles',
+        // explainFiles wins over listFiles and replaces its absolute paths with prose.
+        // Membership is internal metadata, regardless of the user's presentation options.
+        '--explainFiles',
+        'false',
+        // Even an inherited incremental/composite setting on an invalid config must never
+        // write buildinfo into the project. The CLI accepts this path without enabling caching.
+        '--tsBuildInfoFile',
+        buildInfoPath(compiler, root, project.tsconfig, options.workspacePath)
+    ];
+    if (
+        options.incremental ||
+        project.rawConfig.compilerOptions?.incremental ||
+        project.rawConfig.compilerOptions?.composite
+    ) {
+        args.push('--incremental', 'true');
+    }
+    return args;
+}
+
+export function spawnCompiler(
+    compiler: ResolvedCompiler,
+    tsconfig: string,
+    args: string[]
+): { child: ChildProcessWithoutNullStreams; command: string } {
+    const command = compiler.nodeScript ? process.execPath : compiler.bin;
+    const child = spawn(command, compiler.nodeScript ? [compiler.bin, ...args] : args, {
+        cwd: path.dirname(tsconfig),
+        env: compilerEnv(compiler),
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+    return { child, command };
+}
+
+export function isCompilerFailure(
+    output: string,
+    parsed: readonly SvelteCheckTs7CliDiagnostic[],
+    expectDiagnostics: boolean
+): boolean {
+    const plain = stripAnsi(output);
+    return (
+        (expectDiagnostics && parsed.length === 0) ||
+        /(?:^|\n)(?:panic:|fatal error:|(?:[\w.]*Error):|thread ['"].* panicked|\s*at .+\(.+:\d+:\d+\))/m.test(
+            plain
+        ) ||
+        (parsed.length === 0 &&
+            /(?:^|\n)[^\n]*\b(?:error|warning)\s+(?:TS|svelte-)\S*:/i.test(plain))
     );
 }
 
-export function isIncrementalProject(project: Project, incrementalOption?: boolean): boolean {
-    return !!(
-        incrementalOption ||
-        project.rawConfig.compilerOptions?.incremental ||
-        project.rawConfig.compilerOptions?.composite
-    );
+export function projectReferences(project: Project): string[] {
+    if (!Array.isArray(project.rawConfig.references)) return [];
+    const dir = path.dirname(project.tsconfig);
+    return project.rawConfig.references
+        .filter((ref): ref is { path: string } => typeof ref?.path === 'string')
+        .map((ref) => toConfigPath(path.resolve(dir, ref.path)));
 }
 
 export async function runShowConfig(compiler: ResolvedCompiler, project: Project): Promise<Config> {
     assertConfigExists(project);
-    const args = [
+    const shown = await runCompiler(compiler, project.tsconfig, [
         '--project',
         project.tsconfig,
-        '--runExternalCode',
-        '--noEmit',
-        '--pretty',
-        'true',
-        '--noErrorTruncation',
-        '--locale',
-        'en',
+        ...BASE_COMPILER_ARGS,
         '--showConfig'
-    ];
-    const shown = await runCompiler(
-        compiler.nodeScript ? process.execPath : compiler.bin,
-        compiler.nodeScript ? [compiler.bin, ...args] : args,
-        path.dirname(project.tsconfig),
-        compilerEnv(compiler)
-    );
+    ]);
     const configDiagnostics = parseDiagnosticsOrThrow(shown, project);
-    let rawConfig: Config;
-    try {
-        rawConfig = JSON.parse(shown.stdout);
-        if (shown.code !== 0) {
-            throw new Error('Nonzero --showConfig exit');
+    let rawConfig: Config | undefined;
+    if (shown.code === 0) {
+        try {
+            rawConfig = JSON.parse(shown.stdout);
+        } catch {
+            // Handled below alongside nonzero exits.
         }
-    } catch {
+    }
+    if (!rawConfig) {
         // Config errors are reported by the final checking pass, not replaced by JSON
         // parse errors. Direct references still let us discover the rest of a solution.
         if (configDiagnostics.length === 0) {
@@ -152,8 +207,8 @@ export async function runShowConfig(compiler: ResolvedCompiler, project: Project
         }
         rawConfig = readConfig(project.tsconfig) ?? {};
     }
-    if (!Object.prototype.hasOwnProperty.call(rawConfig, 'contentMappers')) {
-        const mappers = inheritedMappers(project.tsconfig, new Set());
+    if (!('contentMappers' in rawConfig)) {
+        const mappers = inheritedMappers(project.tsconfig);
         if (mappers !== undefined) {
             rawConfig.contentMappers = mappers;
         }
@@ -163,22 +218,13 @@ export async function runShowConfig(compiler: ResolvedCompiler, project: Project
 
 export async function discoverProjectGraph(
     compiler: ResolvedCompiler,
-    root: string,
-    onReference?: (referenced: string) => void
+    root: string
 ): Promise<Project[]> {
     const graph: Project[] = [{ tsconfig: root, rawConfig: {} }];
     const seen = new Set([configKey(root)]);
     for (const project of graph) {
         project.rawConfig = await runShowConfig(compiler, project);
-        const references = project.rawConfig.references;
-        for (const reference of Array.isArray(references) ? references : []) {
-            if (typeof reference?.path !== 'string') {
-                continue; // Native config diagnostics explain malformed references.
-            }
-            const referenced = toConfigPath(
-                path.resolve(path.dirname(project.tsconfig), reference.path)
-            );
-            onReference?.(referenced);
+        for (const referenced of projectReferences(project)) {
             const key = configKey(referenced);
             if (!seen.has(key)) {
                 seen.add(key);
@@ -197,19 +243,13 @@ function parseDiagnosticsOrThrow(
     result: CompilerResult,
     project: Project
 ): SvelteCheckTs7CliDiagnostic[] {
-    const cwd = path.dirname(project.tsconfig);
-    const parsed = parseTypeScriptDiagnostics(result.output, cwd);
+    const parsed = parseTypeScriptDiagnostics(result.output, path.dirname(project.tsconfig));
     // Normal tsc exit codes are 0 (success), 1 (diagnostics, no emit) and 2 (emit skipped).
     // A crash with a diagnostic printed before it must not be mistaken for a normal check.
     if (
         result.code > 2 ||
         result.code < 0 ||
-        (result.code !== 0 && parsed.length === 0) ||
-        hasCompilerCrash(result.output) ||
-        (parsed.length === 0 &&
-            /(?:^|\n)[^\n]*\b(?:error|warning)\s+(?:TS|svelte-)\S*:/i.test(
-                stripAnsi(result.output)
-            ))
+        isCompilerFailure(result.output, parsed, result.code !== 0)
     ) {
         throw new SvelteCheckTs7Error(
             `TypeScript CLI failed for ${project.tsconfig} (exit ${result.code}):\n${result.output.trim()}`
@@ -235,54 +275,14 @@ export function createTypeScript7CliBackend(
     const root = toConfigPath(path.resolve(tsconfig));
     const compiler = resolveCompiler(pkg);
     let disposed = false;
-    let watchDirectories = new Set([path.dirname(root)]);
     // Also serialize overlapping watch requests so ambient edits and buildinfo don't race.
     let pending = Promise.resolve<readonly SvelteCheckTs7CliProject[]>([]);
-
-    async function compile(project: Project) {
-        assertConfigExists(project);
-        const incremental = isIncrementalProject(project, options.incremental);
-        const args = [
-            '--project',
-            project.tsconfig,
-            '--runExternalCode',
-            '--noEmit',
-            '--pretty',
-            'true',
-            '--noErrorTruncation',
-            '--locale',
-            'en',
-            '--listFiles',
-            // explainFiles wins over listFiles and replaces its absolute paths with prose.
-            // Membership is internal metadata, regardless of the user's presentation options.
-            '--explainFiles',
-            'false',
-            // Even an inherited incremental/composite setting on an invalid config must never
-            // write buildinfo into the project. The CLI accepts this path without enabling caching.
-            '--tsBuildInfoFile',
-            buildInfoPath(compiler, root, project.tsconfig, options.workspacePath)
-        ];
-        if (incremental) {
-            args.push('--incremental', 'true');
-        }
-        return runCompiler(
-            compiler.nodeScript ? process.execPath : compiler.bin,
-            compiler.nodeScript ? [compiler.bin, ...args] : args,
-            path.dirname(project.tsconfig),
-            compilerEnv(compiler)
-        );
-    }
 
     async function collect(): Promise<readonly SvelteCheckTs7CliProject[]> {
         if (disposed) {
             throw new SvelteCheckTs7Error('The TypeScript CLI backend has been disposed.');
         }
-        // Publish each discovered directory before its config is checked. On failure watch mode
-        // still needs to observe repairs to missing references outside the root directory.
-        watchDirectories = new Set([path.dirname(root)]);
-        const graph = await discoverProjectGraph(compiler, root, (referenced) => {
-            watchDirectories.add(path.dirname(referenced));
-        });
+        const graph = await discoverProjectGraph(compiler, root);
 
         const configs = graph.map((project) => project.tsconfig);
         // Patch each configured project's own Svelte before the compiler runs. A complete native
@@ -291,14 +291,17 @@ export function createTypeScript7CliBackend(
         for (;;) {
             const results: SvelteCheckTs7CliProject[] = [];
             for (const project of graph) {
-                const checked = await compile(project);
-                const parsed = parseDiagnosticsOrThrow(checked, project);
-                const files = programFiles(checked.stdout, path.dirname(project.tsconfig));
+                assertConfigExists(project);
+                const checked = await runCompiler(
+                    compiler,
+                    project.tsconfig,
+                    checkCompilerArgs(compiler, root, project, options)
+                );
                 results.push({
                     tsconfig: project.tsconfig,
                     rawConfig: project.rawConfig,
-                    files,
-                    diagnostics: parsed
+                    files: programFiles(checked.stdout, path.dirname(project.tsconfig)),
+                    diagnostics: parseDiagnosticsOrThrow(checked, project)
                 });
             }
             const patched = await patchSvelteAmbientDeclarations(configs, [
@@ -311,9 +314,6 @@ export function createTypeScript7CliBackend(
     }
 
     return {
-        getWatchDirectories() {
-            return [...watchDirectories];
-        },
         getDiagnostics() {
             const next = pending.then(collect, collect);
             pending = next;
@@ -341,13 +341,12 @@ export async function patchSvelteAmbientDeclarations(
 }
 
 function runCompiler(
-    command: string,
-    args: string[],
-    cwd: string,
-    env: NodeJS.ProcessEnv
+    compiler: ResolvedCompiler,
+    tsconfig: string,
+    args: string[]
 ): Promise<CompilerResult> {
     return new Promise((resolve, reject) => {
-        const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        const { child, command } = spawnCompiler(compiler, tsconfig, args);
         let stdout = '';
         let stderr = '';
         child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
@@ -432,28 +431,25 @@ export function configKey(file: string): string {
     return process.platform === 'win32' ? file.toLowerCase() : file;
 }
 
+function extendedFiles(config: Config, tsconfig: string): string[] {
+    const bases = Array.isArray(config.extends) ? config.extends : [config.extends];
+    const dir = path.dirname(tsconfig);
+    return bases
+        .filter((base): base is string => typeof base === 'string')
+        .map((base) => resolveExtends(base, dir))
+        .filter((resolved): resolved is string => !!resolved);
+}
+
 export function collectExtendedConfigs(file: string, seen = new Set<string>()): string[] {
     const key = configKey(file);
-    if (seen.has(key)) {
-        return [];
-    }
+    if (seen.has(key)) return [];
     seen.add(key);
     const config = readConfig(file);
-    if (!config) {
-        return [];
-    }
-    const bases = Array.isArray(config.extends) ? config.extends : [config.extends];
-    const extended: string[] = [];
-    for (const base of bases) {
-        if (typeof base !== 'string') {
-            continue;
-        }
-        const resolved = resolveExtends(base, path.dirname(file));
-        if (resolved) {
-            extended.push(resolved, ...collectExtendedConfigs(resolved, seen));
-        }
-    }
-    return extended;
+    if (!config) return [];
+    return extendedFiles(config, file).flatMap((resolved) => [
+        resolved,
+        ...collectExtendedConfigs(resolved, seen)
+    ]);
 }
 
 /** Only a fallback for metadata omitted by --showConfig; never a compiler config parser. */
@@ -476,32 +472,17 @@ function readConfig(file: string): Config | undefined {
     }
 }
 
-function inheritedMappers(file: string, seen: Set<string>): unknown {
+function inheritedMappers(file: string, seen = new Set<string>()): unknown {
     const key = configKey(file);
-    if (seen.has(key)) {
-        return undefined;
-    }
-    seen.add(key);
+    if (seen.has(key)) return undefined;
     const config = readConfig(file);
-    if (!config) {
-        return undefined;
-    }
-    if (Object.prototype.hasOwnProperty.call(config, 'contentMappers')) {
-        return config.contentMappers;
-    }
-    const bases = Array.isArray(config.extends) ? config.extends : [config.extends];
+    if (!config) return undefined;
+    if ('contentMappers' in config) return config.contentMappers;
+    const nextSeen = new Set(seen).add(key);
     let result: unknown;
-    for (const base of bases) {
-        if (typeof base !== 'string') {
-            continue;
-        }
-        const resolved = resolveExtends(base, path.dirname(file));
-        if (resolved) {
-            const mappers = inheritedMappers(resolved, new Set(seen));
-            if (mappers !== undefined) {
-                result = mappers;
-            }
-        }
+    for (const resolved of extendedFiles(config, file)) {
+        const mappers = inheritedMappers(resolved, nextSeen);
+        if (mappers !== undefined) result = mappers;
     }
     return result;
 }
@@ -509,13 +490,7 @@ function inheritedMappers(file: string, seen: Set<string>): unknown {
 function resolveExtends(base: string, directory: string): string | undefined {
     if (base.startsWith('.') || path.isAbsolute(base)) {
         const resolved = path.resolve(directory, base);
-        return [resolved, resolved + '.json'].find((file) => {
-            try {
-                return fs.statSync(file).isFile();
-            } catch {
-                return false;
-            }
-        });
+        return [resolved, resolved + '.json'].find(isConfigFile);
     }
     try {
         const packageJson = require.resolve(base + '/package.json', { paths: [directory] });

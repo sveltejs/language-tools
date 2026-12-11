@@ -143,6 +143,29 @@ describe('fixImportEdits', () => {
         });
     });
 
+    it('places an import inserted at the end of an existing import line onto a new indented line', () => {
+        const onlyImport = '<script lang="ts">\n\timport A from "./A.svelte";\n</script>\n';
+        const item1 = fixImportEdits(
+            importAt(1, 28, 'import B from "./B.svelte";\n'),
+            view(onlyImport),
+            options
+        );
+        expect(apply(onlyImport, item1)).toBe(
+            '<script lang="ts">\n\timport A from "./A.svelte";\n\timport B from "./B.svelte";\n</script>\n'
+        );
+
+        const unindented =
+            '<script lang="ts">\nimport A from "./A.svelte";\nlet x = 1;\n</script>\n';
+        const item2 = fixImportEdits(
+            importAt(1, 27, 'import B from "./B.svelte";\n'),
+            view(unindented),
+            options
+        );
+        expect(apply(unindented, item2)).toBe(
+            '<script lang="ts">\nimport A from "./A.svelte";\nimport B from "./B.svelte";\nlet x = 1;\n</script>\n'
+        );
+    });
+
     it('keeps edits inside a script and non-import edits', () => {
         const text = '<script>\n\tlet a = 1;\n</script>\n<Di';
         const inside = importAt(0, 8, '\n\timport Diag from "./Diag.svelte";');

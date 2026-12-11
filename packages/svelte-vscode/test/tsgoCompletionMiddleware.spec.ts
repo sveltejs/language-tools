@@ -135,7 +135,7 @@ describe('transformCompletions at a component tag name', () => {
         expect(result.items[2].textEdit).toBe(undefined);
         expect(result.items[2].insertText).toBe('Other');
         expect(requests).toHaveLength(1);
-        expect(text.slice(0, offsetAt(requests[0]))).toBe('<script lang="ts">');
+        expect(text.slice(0, offsetAt(requests[0]))).toBe('<script lang="ts">\n');
     });
 
     it('reuses the script completions while typing in the template', async () => {
@@ -232,7 +232,16 @@ describe('transformCompletions at a component tag name', () => {
 
         const expression = setup(script + '{a <|}', scriptCompletions);
         expect(await transformCompletions(null, expression.params, expression.host)).toBe(null);
-        const list = { isIncomplete: false, items: [{ label: 'count' }] };
+        const list = {
+            isIncomplete: false,
+            items: [
+                { label: 'count' },
+                {
+                    label: 'alreadyAuto',
+                    data: { autoImport: { moduleSpecifier: './a' } }
+                }
+            ]
+        };
         const inExpression = setup(script + '{count < c|}', scriptCompletions);
         expect(
             (
@@ -244,6 +253,72 @@ describe('transformCompletions at a component tag name', () => {
             ).items
         ).toEqual(list.items);
         expect(inExpression.requests).toHaveLength(0);
+    });
+
+    it('recovers missing auto-imports at the end of a template expression identifier', async () => {
+        const { host, params, requests } = setup(script + '<div>{my|}</div>', scriptCompletions);
+        const atEnd: CompletionList = {
+            isIncomplete: false,
+            items: [{ label: 'count', kind: 6, sortText: '11' }]
+        };
+        const result = (await transformCompletions(atEnd, params, host)) as CompletionList;
+        expect(requests).toEqual([{ line: 3, character: 7 }]);
+        expect(result.items.map((i) => i.label)).toEqual(['count', 'Button', 'ModuleKind']);
+    });
+
+    it('does not retry auto-imports inside script or member access', async () => {
+        const atMember = setup(script + '<div>{foo.bar|}</div>', scriptCompletions);
+        const atEnd: CompletionList = {
+            isIncomplete: false,
+            items: [{ label: 'bar', kind: 5, sortText: '11' }]
+        };
+        const memberResult = (await transformCompletions(
+            atEnd,
+            atMember.params,
+            atMember.host
+        )) as CompletionList;
+        expect(memberResult.items).toEqual(atEnd.items);
+        expect(atMember.requests).toHaveLength(0);
+
+        const inScript = setup('<script lang="ts">\n\tlet x = foo|\n</script>', scriptCompletions);
+        const scriptResult = (await transformCompletions(
+            atEnd,
+            inScript.params,
+            inScript.host
+        )) as CompletionList;
+        expect(scriptResult.items).toEqual(atEnd.items);
+        expect(inScript.requests).toHaveLength(0);
+    });
+
+    it('drops object literal method snippets in start tag attribute lists but keeps them in expressions', async () => {
+        const items: CompletionList = {
+            isIncomplete: false,
+            items: [
+                { label: 'onping?', kind: 5, insertText: 'onping' },
+                {
+                    label: 'onping?',
+                    kind: 5,
+                    insertText: 'onping(n) {\n    $0\n},',
+                    data: { source: 'ObjectLiteralMethodSnippet/' }
+                }
+            ]
+        };
+        const inTag = setup(script + '<Child | />', undefined);
+        const tagResult = (await transformCompletions(
+            items,
+            inTag.params,
+            inTag.host
+        )) as CompletionList;
+        expect(tagResult.items).toHaveLength(1);
+        expect(tagResult.items[0].insertText).toBe('onping');
+
+        const inExpr = setup(script + '<Child config={{ | }} />', undefined);
+        const exprResult = (await transformCompletions(
+            items,
+            inExpr.params,
+            inExpr.host
+        )) as CompletionList;
+        expect(exprResult.items).toHaveLength(2);
     });
 
     it('falls back when the extra request fails', async () => {

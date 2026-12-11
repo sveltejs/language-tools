@@ -6,8 +6,10 @@ import {
     Location,
     MarkedString,
     MarkupContent,
+    PrepareRenameResult,
     SignatureHelp
 } from 'vscode-languageserver';
+import { dedupeBy } from '../utils';
 import {
     isGeneratedIdentifier,
     isSvelte2tsxShimUri,
@@ -31,7 +33,7 @@ export function transformSignatureHelp(result: SignatureHelp | null): SignatureH
 
     const activeSignature = result.signatures[result.activeSignature ?? 0];
     const signatures = result.signatures.filter(
-        (signature) => !isGeneratedIdentifier(getSignatureName(signature.label))
+        ({ label }) => !isGeneratedIdentifier(label.slice(0, label.search(/[(<]|$/)).trim())
     );
     if (signatures.length === result.signatures.length) {
         return result;
@@ -48,10 +50,6 @@ export function transformSignatureHelp(result: SignatureHelp | null): SignatureH
     };
 }
 
-function getSignatureName(label: string) {
-    return label.slice(0, label.search(/[(<]|$/)).trim();
-}
-
 const generatedDeclarationRegex =
     /^(?:\([\w\s]+\)\s+)*(?:function|const|let|var|class|type|interface|namespace)?\s*([\w$]+)/;
 
@@ -64,18 +62,13 @@ export function transformHover(result: Hover | null): Hover | null {
         return result;
     }
 
-    const contents = result.contents;
-    if (isGeneratedDeclarationHover(contents)) {
+    const text = getFirstCodeLine(result.contents);
+    const name = text && generatedDeclarationRegex.exec(text)?.[1];
+    if (name && isGeneratedIdentifier(name) && !name.endsWith('__SvelteComponent_')) {
         return null;
     }
 
-    return { ...result, contents: mapHoverContents(contents, replaceGeneratedNames) };
-}
-
-function isGeneratedDeclarationHover(contents: Hover['contents']): boolean {
-    const text = getFirstCodeLine(contents);
-    const name = text && generatedDeclarationRegex.exec(text)?.[1];
-    return !!name && isGeneratedIdentifier(name) && !name.endsWith('__SvelteComponent_');
+    return { ...result, contents: mapHoverContents(result.contents) };
 }
 
 function getFirstCodeLine(contents: Hover['contents']): string | undefined {
@@ -83,29 +76,24 @@ function getFirstCodeLine(contents: Hover['contents']): string | undefined {
     if (!first) {
         return;
     }
-    if (typeof first === 'string') {
-        return first.match(/```\w*\n(.*)/)?.[1] ?? first.split('\n')[0];
-    }
-    if (MarkupContent.is(first)) {
-        return first.value.match(/```\w*\n(.*)/)?.[1] ?? first.value.split('\n')[0];
-    }
-    return first.value.split('\n')[0];
+    const value = typeof first === 'string' ? first : first.value;
+    return typeof first === 'string' || MarkupContent.is(first)
+        ? (value.match(/```\w*\n(.*)/)?.[1] ?? value.split('\n')[0])
+        : value.split('\n')[0];
 }
 
-function mapHoverContents(
-    contents: Hover['contents'],
-    map: (text: string) => string
-): Hover['contents'] {
+function mapHoverContents(contents: Hover['contents']): Hover['contents'] {
     const mapMarked = (value: MarkedString): MarkedString =>
-        typeof value === 'string' ? map(value) : { ...value, value: map(value.value) };
+        typeof value === 'string'
+            ? replaceGeneratedNames(value)
+            : { ...value, value: replaceGeneratedNames(value.value) };
 
     if (Array.isArray(contents)) {
         return contents.map(mapMarked);
     }
-    if (MarkupContent.is(contents)) {
-        return { ...contents, value: map(contents.value) };
-    }
-    return mapMarked(contents);
+    return MarkupContent.is(contents)
+        ? { ...contents, value: replaceGeneratedNames(contents.value) }
+        : mapMarked(contents);
 }
 
 /**
@@ -116,24 +104,14 @@ export function transformInlayHints(result: InlayHint[] | null): InlayHint[] | n
     if (!result?.length) {
         return result;
     }
-    const seen = new Set<string>();
-    return result.filter((hint) => {
-        const label =
-            typeof hint.label === 'string' ? hint.label : hint.label.map((p) => p.value).join('');
-        const key = JSON.stringify([
-            hint.position.line,
-            hint.position.character,
-            hint.kind,
-            label,
-            hint.paddingLeft,
-            hint.paddingRight
-        ]);
-        if (seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-        return true;
-    });
+    return dedupeBy(result, (hint) => [
+        hint.position.line,
+        hint.position.character,
+        hint.kind,
+        typeof hint.label === 'string' ? hint.label : hint.label.map((p) => p.value).join(''),
+        hint.paddingLeft,
+        hint.paddingRight
+    ]);
 }
 
 type LocationsResult = Definition | DefinitionLink[] | Location[] | null;
@@ -149,19 +127,29 @@ export function transformLocations<T extends LocationsResult>(result: T): T {
     if (!Array.isArray(result)) {
         return (isSvelte2tsxShimUri(result.uri) ? null : result) as T;
     }
+    const filtered = (result as Array<Location | DefinitionLink>).filter(
+        (loc) => !isSvelte2tsxShimUri('targetUri' in loc ? loc.targetUri : loc.uri)
+    );
+    return dedupeBy(filtered, (loc) =>
+        'targetUri' in loc ? [loc.targetUri, loc.targetSelectionRange] : [loc.uri, loc.range]
+    ) as T;
+}
 
-    const seen = new Set<string>();
-    return (result as Array<Location | DefinitionLink>).filter((location) => {
-        const uri = 'targetUri' in location ? location.targetUri : location.uri;
-        if (isSvelte2tsxShimUri(uri)) {
-            return false;
-        }
-        const range = 'targetUri' in location ? location.targetSelectionRange : location.range;
-        const key = JSON.stringify([uri, range]);
-        if (seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-        return true;
-    }) as T;
+/**
+ * svelte2tsx quotes attribute names in the virtual props object (`{"foo": ...}`), so TS7's
+ * `prepareRename` returns a quoted `placeholder` (`"foo"`) even though `range` covers `foo`
+ * without quotes.
+ */
+export function transformPrepareRename(
+    result: PrepareRenameResult | null,
+    rangeText?: string
+): PrepareRenameResult | null {
+    if (!result || !('placeholder' in result)) {
+        return result;
+    }
+    const unquoted =
+        result.placeholder !== rangeText
+            ? /^(['"])([\s\S]*)\1$/.exec(result.placeholder)?.[2]
+            : undefined;
+    return unquoted !== undefined ? { ...result, placeholder: unquoted } : result;
 }

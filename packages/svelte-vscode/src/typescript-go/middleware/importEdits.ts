@@ -25,6 +25,13 @@ export function fixImportEdits(
     document: TextDocumentView,
     options: ImportEditOptions
 ): CompletionItem {
+    if (
+        typeof item.data === 'object' &&
+        !Array.isArray(item.data) &&
+        item.data?.isImportStatementCompletion
+    ) {
+        return { ...item, additionalTextEdits: undefined };
+    }
     const edits = item.additionalTextEdits;
     if (!edits?.length) {
         return item;
@@ -67,7 +74,8 @@ export function fixImportTextEdits(
             edit.newText,
             getScriptIndent(text.slice(script.contentStart, script.contentEnd)),
             text.slice(text.lastIndexOf('\n', start - 1) + 1, start),
-            end < text.length && text[end] !== '\n' && text[end] !== '\r'
+            end < text.length && text[end] !== '\n' && text[end] !== '\r',
+            start === end
         );
         if (reindented !== edit.newText) {
             changed = true;
@@ -114,24 +122,36 @@ function getScriptIndent(content: string): string {
  *   existing import). That's the indentation of the first line then, and if the line continues after
  *   the edit (`restOfLine`), it's repeated after a trailing line break of `newText`, so the rest of
  *   the line keeps it.
- * - otherwise the first line continues the text before it (e.g. `<script>`) and isn't indented.
+ * - otherwise the edit sits after non-whitespace code on that line (e.g. `<script>` or the `;` of
+ *   an existing import right before `\n`). If it is an insertion whose `newText` doesn't already
+ *   start with a line break, move the import onto a new indented line so it isn't glued onto the
+ *   preceding statement.
  */
 function reindentImports(
     newText: string,
     indent: string,
     linePrefix: string,
-    restOfLine: boolean
+    restOfLine: boolean,
+    isInsert: boolean
 ): string {
     const reindent = (lines: string) => lines.replace(/^[ \t]*(?=import\s)/gm, indent);
     if (!linePrefix) {
         return reindent(newText);
     }
+    if (!/^[ \t]+$/.test(linePrefix)) {
+        if (isInsert && !/^\r?\n/.test(newText)) {
+            const indented = reindent(newText);
+            const body = !restOfLine ? indented.replace(/\r?\n$/, '') : indented;
+            return `\n${body}`;
+        }
+        const lineBreak = newText.search(/\r?\n/);
+        const firstLine = lineBreak === -1 ? newText : newText.slice(0, lineBreak);
+        const following = reindent(newText.slice(firstLine.length));
+        return firstLine + following;
+    }
     const lineBreak = newText.search(/\r?\n/);
     const firstLine = lineBreak === -1 ? newText : newText.slice(0, lineBreak);
     const following = reindent(newText.slice(firstLine.length));
-    if (!/^[ \t]+$/.test(linePrefix)) {
-        return firstLine + following;
-    }
     const reindented = firstLine.replace(/^[ \t]+/, '') + following;
     return restOfLine && reindented.endsWith('\n') ? reindented + linePrefix : reindented;
 }

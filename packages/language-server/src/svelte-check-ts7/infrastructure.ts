@@ -1,42 +1,44 @@
 import { relative } from 'path';
+import { TsgoDiagnosticCode } from '../plugins/typescript-go/middleware/diagnostics';
+import { flattenMessage } from '../plugins/typescript-go/middleware/virtualCodeDiagnostics';
+import { dedupeBy } from '../plugins/typescript-go/utils';
 import type { ApiDiagnostic } from './convert';
-import { flattenMessage } from './convert';
 
 /**
  * A problem that makes the TypeScript 7 results meaningless (TS version, configuration, the
  * content mapper failing). svelte-check reports it as a failure instead of diagnostics.
  */
 export class SvelteCheckTs7Error extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = 'SvelteCheckTs7Error';
-    }
+    name = 'SvelteCheckTs7Error';
 }
 
 export const CONTENT_MAPPER_PACKAGE = '@sveltejs/ts-content-mapper';
 
 const contentMapperEntry = `"contentMappers": [{ "package": "${CONTENT_MAPPER_PACKAGE}" }]`;
-
 const ISSUES_URL = 'https://github.com/sveltejs/language-tools/issues';
-
 const MAX_LISTED_FAILURES = 20;
 
 /** Codes of TS7's content mapper diagnostics (18065–18124) */
-const enum ContentMapperCode {
-    First = 18065,
-    TransformFailed = 18069,
-    DisabledAfterFailures = 18070,
-    InVirtualCode = 18074,
-    PackageNotResolved = 18075,
-    /** LSP only: the aggregate of problems in unmapped virtual code */
-    VirtualCodeProblems = 18080,
-    NotInitialized = 18099,
-    Last = 18124
-}
+const CONTENT_MAPPER_FIRST_CODE = 18065;
+const CONTENT_MAPPER_LAST_CODE = 18124;
+
+const FAILURE_HINTS: ReadonlyArray<readonly [readonly number[], string]> = [
+    [
+        [18075 /* PackageNotResolved */],
+        `Install the content mapper next to your tsconfig: npm install --save-dev ${CONTENT_MAPPER_PACKAGE}`
+    ],
+    [
+        [18099 /* NotInitialized */],
+        'The content mapper runs as a separate process, started with the command of its package.json.'
+    ],
+    [
+        [18069 /* TransformFailed */, 18070 /* DisabledAfterFailures */],
+        `This is likely a bug in the content mapper. If it's ${CONTENT_MAPPER_PACKAGE}, please report it at ${ISSUES_URL}, ideally with the file.`
+    ]
+];
 
 /** TS `DiagnosticCategory.Error` */
-export const ERROR_CATEGORY = 1;
-
+const ERROR_CATEGORY = 1;
 /** Category `Message`: the details in a message chain */
 const MESSAGE_CATEGORY = 3;
 
@@ -46,10 +48,10 @@ const MESSAGE_CATEGORY = 3;
  */
 export function isContentMapperFailure(diagnostic: ApiDiagnostic): boolean {
     return (
-        diagnostic.code >= ContentMapperCode.First &&
-        diagnostic.code <= ContentMapperCode.Last &&
-        diagnostic.code !== ContentMapperCode.InVirtualCode &&
-        diagnostic.code !== ContentMapperCode.VirtualCodeProblems &&
+        diagnostic.code >= CONTENT_MAPPER_FIRST_CODE &&
+        diagnostic.code <= CONTENT_MAPPER_LAST_CODE &&
+        diagnostic.code !== TsgoDiagnosticCode.IN_VIRTUAL_CODE &&
+        diagnostic.code !== TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS &&
         diagnostic.category !== MESSAGE_CATEGORY
     );
 }
@@ -61,25 +63,9 @@ export function throwIfContentMapperFailed(diagnostics: Iterable<ApiDiagnostic>,
     }
 
     const codes = new Set(failures.map((failure) => failure.code));
-    const hints: string[] = [];
-    if (codes.has(ContentMapperCode.PackageNotResolved)) {
-        hints.push(
-            `Install the content mapper next to your tsconfig: npm install --save-dev ${CONTENT_MAPPER_PACKAGE}`
-        );
-    }
-    if (codes.has(ContentMapperCode.NotInitialized)) {
-        hints.push(
-            'The content mapper runs as a separate process, started with the command of its package.json.'
-        );
-    }
-    if (
-        codes.has(ContentMapperCode.TransformFailed) ||
-        codes.has(ContentMapperCode.DisabledAfterFailures)
-    ) {
-        hints.push(
-            `This is likely a bug in the content mapper. If it's ${CONTENT_MAPPER_PACKAGE}, please report it at ${ISSUES_URL}, ideally with the file.`
-        );
-    }
+    const hints = FAILURE_HINTS.filter(([match]) => match.some((code) => codes.has(code))).map(
+        ([, hint]) => hint
+    );
 
     throw new SvelteCheckTs7Error(
         [
@@ -132,23 +118,17 @@ export function missingContentMapperError(
     );
 }
 
+export function pushToMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+    let list = map.get(key);
+    if (!list) {
+        map.set(key, (list = []));
+    }
+    list.push(value);
+}
+
 /** TS7 reports some project diagnostics both as program and as global diagnostics */
-export function dedupeDiagnostics(diagnostics: ApiDiagnostic[]): ApiDiagnostic[] {
-    const seen = new Set<string>();
-    return diagnostics.filter((diagnostic) => {
-        const key = JSON.stringify([
-            diagnostic.fileName,
-            diagnostic.pos,
-            diagnostic.end,
-            diagnostic.code,
-            diagnostic.text
-        ]);
-        if (seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-        return true;
-    });
+export function dedupeDiagnostics(diagnostics: readonly ApiDiagnostic[]): ApiDiagnostic[] {
+    return dedupeBy(diagnostics, (d) => [d.fileName, d.pos, d.end, d.code, d.text]);
 }
 
 /** Indented, one per line, at most `MAX_LISTED_FAILURES` */

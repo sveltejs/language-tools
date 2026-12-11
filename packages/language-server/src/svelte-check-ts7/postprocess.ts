@@ -1,4 +1,4 @@
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver';
+import { Diagnostic, DiagnosticSeverity, Range } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
 import { parseTemplateAst, TemplateAstWalker } from '../plugins/svelte/templateAst';
 import {
@@ -6,23 +6,21 @@ import {
     transformDiagnostics
 } from '../plugins/typescript-go/middleware/diagnostics';
 import {
+    flattenMessage,
     isInVirtualCode,
-    relocateVirtualCodeDiagnostics
+    relocateVirtualCodeDiagnostics,
+    toSeverity
 } from '../plugins/typescript-go/middleware/virtualCodeDiagnostics';
 import {
     addUnresolvedSvelteImports,
     findUnresolvedSvelteImports
 } from '../plugins/typescript-go/middleware/unresolvedSvelteImports';
-import { ApiDiagnostic, flattenMessage, toDiagnostic, toSeverity } from './convert';
+import { not } from '../utils';
+import { ApiDiagnostic, toDiagnostic, withUnknownVirtualPosition } from './convert';
 import type { SvelteCheckTs7ApiAccess } from './resolvedImports';
 
 /** Source of the content mapper's own diagnostics (svelte2tsx parse errors), see the mapper's `initialize` */
 const MAPPER_DIAGNOSTIC_SOURCE = 'svelte';
-
-const unknownRange = () => ({
-    start: { line: 0, character: 0 },
-    end: { line: 0, character: 0 }
-});
 
 export interface PostProcessOptions {
     /** `ts` or `js`, like TS6 svelte-check (see `getSvelteFileSource`) */
@@ -57,10 +55,10 @@ export async function postProcessSvelteDiagnostics(
 ): Promise<Diagnostic[]> {
     const inVirtualCode = diagnostics.filter(isInVirtualCode);
     const mapped = diagnostics
-        .filter((diagnostic) => !isInVirtualCode(diagnostic))
+        .filter(not(isInVirtualCode))
         .map((diagnostic) => toDiagnostic(diagnostic, diagnostic.source || options.source));
 
-    let virtualCode: Awaited<ReturnType<typeof relocateVirtualCodeDiagnostics>> = undefined;
+    let virtualCode: Awaited<ReturnType<typeof relocateVirtualCodeDiagnostics>>;
     if (inVirtualCode.length) {
         mapped.push(toVirtualCodeAggregate(document, inVirtualCode));
         virtualCode = await relocateVirtualCodeDiagnostics(
@@ -71,15 +69,11 @@ export async function postProcessSvelteDiagnostics(
         );
     }
 
-    const result: Diagnostic[] = [];
-    for (const diagnostic of transformDiagnostics(mapped, { document, virtualCode })) {
-        if (diagnostic.code === TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS) {
-            result.push(...expandVirtualCodeAggregate(diagnostic, inVirtualCode, options.source));
-        } else {
-            // relocated diagnostics are created with `ts`
-            result.push({ ...diagnostic, source: options.source });
-        }
-    }
+    const result = transformDiagnostics(mapped, { document, virtualCode }).flatMap((diagnostic) =>
+        diagnostic.code === TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS
+            ? expandVirtualCodeAggregate(diagnostic, inVirtualCode, options.source)
+            : [{ ...diagnostic, source: options.source }]
+    );
 
     const withImports = options.unresolvedSvelteImports
         ? await withUnresolvedSvelteImports(
@@ -134,7 +128,7 @@ export async function withUnresolvedSvelteImports(
 /** Like TS7's LSP: the problems in unmapped virtual code, folded into one 18080 at the start */
 function toVirtualCodeAggregate(document: Document, inVirtualCode: ApiDiagnostic[]): Diagnostic {
     return {
-        range: unknownRange(),
+        range: Range.create(0, 0, 0, 0),
         severity: DiagnosticSeverity.Error,
         source: 'ts',
         code: TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS,
@@ -142,7 +136,7 @@ function toVirtualCodeAggregate(document: Document, inVirtualCode: ApiDiagnostic
             'Virtual code produced by the content mapper has problems with no corresponding location in this file.',
         relatedInformation: inVirtualCode.map((diagnostic) => ({
             message: flattenMessage(diagnostic),
-            location: { uri: document.uri, range: unknownRange() }
+            location: { uri: document.uri, range: Range.create(0, 0, 0, 0) }
         }))
     };
 }
@@ -166,16 +160,15 @@ function expandVirtualCodeAggregate(
             continue;
         }
         const [diagnostic] = remaining.splice(index, 1);
-        result.push({
-            range: unknownRange(),
-            severity: toSeverity(diagnostic.category),
-            source,
-            code: diagnostic.code,
-            message:
-                info.message +
-                '\n(in code generated for this Svelte file, without a corresponding location)',
-            data: { positionUnknown: true }
-        });
+        result.push(
+            withUnknownVirtualPosition({
+                range: Range.create(0, 0, 0, 0),
+                severity: toSeverity(diagnostic.category),
+                source,
+                code: diagnostic.code,
+                message: info.message
+            })
+        );
     }
     return result;
 }

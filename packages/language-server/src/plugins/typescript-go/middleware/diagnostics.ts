@@ -1,6 +1,7 @@
-import { Diagnostic, DocumentDiagnosticReport } from 'vscode-languageserver';
+import { Diagnostic } from 'vscode-languageserver';
 import { Document } from '../../../lib/documents';
 import { isRangeInTag } from '../../../lib/documents/utils';
+import { dedupeBy } from '../utils';
 import { replaceGeneratedNames } from './generatedNames';
 import type { VirtualCodeRelocation } from './virtualCodeDiagnostics';
 
@@ -44,15 +45,11 @@ export interface TsgoDiagnosticsContext {
     virtualCode?: VirtualCodeRelocation;
 }
 
-export function transformDiagnosticReport(
-    report: DocumentDiagnosticReport,
-    context: TsgoDiagnosticsContext
-): DocumentDiagnosticReport {
-    if (report.kind !== 'full') {
-        // 'unchanged': VS Code keeps the items from the last (already transformed) full report
-        return report;
-    }
-    return { ...report, items: transformDiagnostics(report.items, context) };
+export function nonBindableMessage(name: string): string {
+    return (
+        "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\n" +
+        `To mark a property as bindable: 'let { ${name} = $bindable() } = $props()'`
+    );
 }
 
 export function transformDiagnostics(
@@ -69,23 +66,23 @@ export function transformDiagnostics(
     // over it (like TS6, only the parse error counts). Directives don't cover suggestions, so the
     // "unused" hints (template usages are unknown) are dropped here. The parse error itself is
     // already reported by the Svelte plugin (svelte compiler diagnostics), so drop the duplicate, too.
-    const mapperParseFailed = items.some(isMapperDiagnostic);
+    const mapperParseFailed = items.some((d) => d.source === MAPPER_DIAGNOSTIC_SOURCE);
 
     const result: Diagnostic[] = [];
     for (const diagnostic of items) {
-        if (isMapperDiagnostic(diagnostic)) {
-            continue;
-        }
-        if (mapperParseFailed && UNUSED_CODES.has(diagnostic.code as number)) {
-            continue;
-        }
-        if (isReactiveStatementLabel(diagnostic, document, text)) {
-            continue;
-        }
-        if (isGeneratedDeprecation(diagnostic)) {
-            continue;
-        }
-        if (usesPug && isPugFalsePositive(diagnostic, document)) {
+        if (
+            diagnostic.source === MAPPER_DIAGNOSTIC_SOURCE ||
+            (mapperParseFailed && UNUSED_CODES.has(diagnostic.code as number)) ||
+            isReactiveStatementLabel(diagnostic, document, text) ||
+            // Svelte 5: `$on` and class constructor deprecations on generated variables (unmapped ones are dropped in `virtualCodeDiagnostics.ts`)
+            (diagnostic.code === TsgoDiagnosticCode.DEPRECATED_SIGNATURE &&
+                generatedVarRegex.test(diagnostic.message)) ||
+            // Like TS6: svelte2tsx generates no template code for pug, so template and "unused" hints are false positives
+            (usesPug &&
+                (isRangeInTag(diagnostic.range, document.templateInfo) ||
+                    diagnostic.code === TsgoDiagnosticCode.NEVER_READ ||
+                    diagnostic.code === TsgoDiagnosticCode.ALL_IMPORTS_UNUSED))
+        ) {
             continue;
         }
         if (diagnostic.code === TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS) {
@@ -97,22 +94,25 @@ export function transformDiagnostics(
         );
     }
 
-    return dedupe(result.map(replaceGeneratedNamesInMessages));
+    return dedupeBy(result.map(replaceGeneratedNamesInMessages), (d) => [
+        d.range,
+        d.code,
+        d.severity,
+        d.message
+    ]);
 }
 
 function replaceGeneratedNamesInMessages(diagnostic: Diagnostic): Diagnostic {
-    const result = { ...diagnostic, message: replaceGeneratedNames(diagnostic.message) };
-    if (diagnostic.relatedInformation) {
-        result.relatedInformation = diagnostic.relatedInformation.map((info) => ({
-            ...info,
-            message: replaceGeneratedNames(info.message)
-        }));
-    }
-    return result;
-}
-
-function isMapperDiagnostic(diagnostic: Diagnostic) {
-    return diagnostic.source === MAPPER_DIAGNOSTIC_SOURCE;
+    return {
+        ...diagnostic,
+        message: replaceGeneratedNames(diagnostic.message),
+        ...(diagnostic.relatedInformation && {
+            relatedInformation: diagnostic.relatedInformation.map((info) => ({
+                ...info,
+                message: replaceGeneratedNames(info.message)
+            }))
+        })
+    };
 }
 
 /**
@@ -130,29 +130,6 @@ function isReactiveStatementLabel(diagnostic: Diagnostic, document: Document, te
     const start = document.offsetAt(diagnostic.range.start);
     const end = document.offsetAt(diagnostic.range.end);
     return text.slice(start, end) === '$' && /^\s*:/.test(text.slice(end, end + 20));
-}
-
-/**
- * Svelte 5: `$on` and the class constructor are deprecated, but the generated code uses them.
- * The ones in unmapped virtual code are part of 18080, they are dropped in `virtualCodeDiagnostics.ts`.
- */
-function isGeneratedDeprecation(diagnostic: Diagnostic) {
-    return (
-        diagnostic.code === TsgoDiagnosticCode.DEPRECATED_SIGNATURE &&
-        generatedVarRegex.test(diagnostic.message)
-    );
-}
-
-/**
- * Like TS6: svelte2tsx generates no template code for pug, so everything in the template and the
- * "unused" hints are false positives.
- */
-function isPugFalsePositive(diagnostic: Diagnostic, document: Document) {
-    return (
-        isRangeInTag(diagnostic.range, document.templateInfo) ||
-        diagnostic.code === TsgoDiagnosticCode.NEVER_READ ||
-        diagnostic.code === TsgoDiagnosticCode.ALL_IMPORTS_UNUSED
-    );
 }
 
 /**
@@ -187,9 +164,6 @@ function resolveVirtualCodeDiagnostic(
 }
 
 /**
- * Port of TS6's `adjustIfNecessary`
- */
-/**
  * `bind:x` on a component prop that isn't `$bindable()`: svelte2tsx maps the failing
  * `$$_child.$$bindings = 'x'` to the directive, and TS reports `Type '"x"' is not assignable to type
  * ...` there. TS6's message instead (`moveBindingErrorMessage`). Older mappers leave the access
@@ -199,22 +173,15 @@ function withNonBindableMessage(diagnostic: Diagnostic, document: Document): Dia
     if (diagnostic.code !== TsgoDiagnosticCode.TYPE_X_NOT_ASSIGNABLE_TO_TYPE_Y) {
         return diagnostic;
     }
-    const range = document
-        .getText()
-        .slice(document.offsetAt(diagnostic.range.start), document.offsetAt(diagnostic.range.end));
-    const name = /^bind:([\w$]+)/.exec(range)?.[1];
+    const name = /^bind:([\w$]+)/.exec(document.getText(diagnostic.range))?.[1];
     if (!name || !diagnostic.message.startsWith(`Type '"${name}"' is not assignable to type `)) {
         return diagnostic;
     }
-    return {
-        ...diagnostic,
-        message:
-            "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\n" +
-            `To mark a property as bindable: 'let { ${name} = $bindable() } = $props()'`
-    };
+    return { ...diagnostic, message: nonBindableMessage(name) };
 }
 
-function adjustMessage(diagnostic: Diagnostic, isSvelte5Plus: boolean): Diagnostic {
+/** Shared with TS6's `DiagnosticsProvider` */
+export function adjustMessage(diagnostic: Diagnostic, isSvelte5Plus: boolean): Diagnostic {
     if (
         diagnostic.code === TsgoDiagnosticCode.ARG_TYPE_X_NOT_ASSIGNABLE_TO_TYPE_Y &&
         diagnostic.message.includes('ConstructorOfATypedSvelteComponent')
@@ -244,21 +211,4 @@ function adjustMessage(diagnostic: Diagnostic, isSvelte5Plus: boolean): Diagnost
     }
 
     return diagnostic;
-}
-
-function dedupe(diagnostics: Diagnostic[]) {
-    const seen = new Set<string>();
-    return diagnostics.filter((diagnostic) => {
-        const key = JSON.stringify([
-            diagnostic.range,
-            diagnostic.code,
-            diagnostic.severity,
-            diagnostic.message
-        ]);
-        if (seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-        return true;
-    });
 }

@@ -20,22 +20,15 @@ export function dedupeStartTagCompletions<T extends TsgoCompletionResult>(
     if (!result || svelteLabels.size === 0) {
         return result;
     }
-    const items = Array.isArray(result) ? result : result.items;
-    const filtered: CompletionItem[] = [];
-    for (const item of items) {
-        let label = item.label;
-        if (svelteLabels.has(label)) {
-            continue;
-        }
-        if (label.length > 1 && label.startsWith('"') && label.endsWith('"')) {
-            // would be a wrong completion regardless, remove the quotes
-            label = label.slice(1, -1);
-            if (svelteLabels.has(label)) {
-                // "aria-label" -> aria-label -> offered by the Svelte LS
-                continue;
-            }
-        }
-        filtered.push({ ...item, label, sortText: 'Z' + (item.sortText || '') });
-    }
-    return (Array.isArray(result) ? filtered : { ...result, items: filtered }) as T;
+    const items = (Array.isArray(result) ? result : result.items).flatMap((item) => {
+        // Quoted labels like `"aria-label"` would be a wrong completion regardless; unquote before checking
+        const label =
+            item.label.length > 1 && item.label.startsWith('"') && item.label.endsWith('"')
+                ? item.label.slice(1, -1)
+                : item.label;
+        return svelteLabels.has(item.label) || svelteLabels.has(label)
+            ? []
+            : [{ ...item, label, sortText: 'Z' + (item.sortText || '') }];
+    });
+    return (Array.isArray(result) ? items : { ...result, items }) as T;
 }

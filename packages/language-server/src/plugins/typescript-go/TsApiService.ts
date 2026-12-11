@@ -3,11 +3,6 @@ import { LSConfigManager, TSUserConfig } from '../../ls-config';
 import { getFormatTemplate, MessageKey } from './localization';
 import type { tsApiAsync, tsAst } from './types';
 
-interface TsModules {
-    tsApiAsync: typeof tsApiAsync;
-    tsAst: typeof tsAst;
-}
-
 /**
  * What the virtual-code diagnostics need from the TS7 API: the language server's connection
  * (`TsApiService`) or svelte-check's own API session (`svelte-check-ts7`).
@@ -22,21 +17,12 @@ export type TsApiAccess = Pick<TsApiService, 'astModule' | 'withSourceFile'>;
  * `.svelte` files. `TsApiLocationMapper` maps them to the original file.
  */
 export class TsApiService {
-    private readonly tsApi: tsApiAsync.API<true>;
-    readonly astModule: typeof tsAst;
-    readonly apiModule: typeof tsApiAsync;
-    private readonly configManager: LSConfigManager;
-
     private constructor(
-        modules: TsModules,
-        configManager: LSConfigManager,
-        api: tsApiAsync.API<true>
-    ) {
-        this.tsApi = api;
-        this.astModule = modules.tsAst;
-        this.apiModule = modules.tsApiAsync;
-        this.configManager = configManager;
-    }
+        readonly apiModule: typeof tsApiAsync,
+        readonly astModule: typeof tsAst,
+        private readonly configManager: LSConfigManager,
+        private readonly tsApi: tsApiAsync.API<true>
+    ) {}
 
     static async create(
         options: { apiPipe?: string; typescriptPackageJsonPath?: string | undefined },
@@ -47,24 +33,26 @@ export class TsApiService {
         }
 
         try {
-            const tsVsCode = await import('@typescript/native/vscode');
-
-            let modules: TsModules;
+            let apiMod: typeof tsApiAsync;
+            let astMod: typeof tsAst;
             if (options.typescriptPackageJsonPath) {
+                const tsVsCode = await import('@typescript/native/vscode');
                 const loader = tsVsCode.createTypeScriptModuleLoader(
                     options.typescriptPackageJsonPath
                 );
-                const tsApiAsync = await loader.importModule('typescript/async');
-                const tsAst = await loader.importModule('typescript/ast');
-                modules = { tsApiAsync, tsAst };
+                [apiMod, astMod] = await Promise.all([
+                    loader.importModule('typescript/async'),
+                    loader.importModule('typescript/ast')
+                ]);
             } else {
-                const tsApiAsync = await import('@typescript/native/async');
-                const tsAst = await import('@typescript/native/ast');
-                modules = { tsApiAsync, tsAst };
+                [apiMod, astMod] = await Promise.all([
+                    import('@typescript/native/async'),
+                    import('@typescript/native/ast')
+                ]);
             }
 
-            const api = await modules.tsApiAsync.API.fromLSPConnection({ pipe: options.apiPipe });
-            return new TsApiService(modules, configManager, api);
+            const api = await apiMod.API.fromLSPConnection({ pipe: options.apiPipe });
+            return new TsApiService(apiMod, astMod, configManager, api);
         } catch (error) {
             Logger.error('Failed to create TsApiService', error);
             return null;
@@ -72,25 +60,33 @@ export class TsApiService {
     }
 
     /**
-     * Runs `fn` against the default project of `uri` in the language server's current snapshot.
-     *
-     * Every `getCurrentLanguageServerSnapshot` call creates a new snapshot that stays alive on both
-     * sides until it's disposed, so the snapshot is released when `fn` settles. Nodes, symbols and
-     * handles obtained in `fn` belong to that snapshot and must not be used afterwards.
+     * Runs `fn` against the language server's current snapshot and releases it when `fn` settles.
+     * Nodes, symbols and handles obtained in `fn` belong to that snapshot and must not be used afterwards.
      */
+    private async withSnapshot<T>(fn: (snapshot: tsApiAsync.Snapshot) => Promise<T>): Promise<T> {
+        const snapshot = await this.tsApi.getCurrentLanguageServerSnapshot();
+        try {
+            return await fn(snapshot);
+        } finally {
+            this.disposeSnapshot(snapshot);
+        }
+    }
+
+    private disposeSnapshot(snapshot: tsApiAsync.Snapshot) {
+        snapshot
+            .dispose()
+            .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
+    }
+
+    /** Runs `fn` against the default project of `uri` in the language server's current snapshot. */
     async withProject<T>(
         uri: string,
         fn: (project: tsApiAsync.Project) => Promise<T>
     ): Promise<T | undefined> {
-        const snapshot = await this.tsApi.getCurrentLanguageServerSnapshot();
-        try {
+        return this.withSnapshot(async (snapshot) => {
             const project = await snapshot.getDefaultProjectForFile({ uri });
-            return project ? await fn(project) : undefined;
-        } finally {
-            snapshot
-                .dispose()
-                .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
-        }
+            return project ? fn(project) : undefined;
+        });
     }
 
     /**
@@ -100,9 +96,9 @@ export class TsApiService {
      * per client, the client's own stays).
      */
     async getTsconfigOfFile(uri: string): Promise<string | undefined> {
-        let snapshot: Awaited<ReturnType<typeof this.openFile>>;
+        let snapshot;
         try {
-            snapshot = await this.openFile(uri);
+            snapshot = await this.tsApi.getCurrentLanguageServerSnapshot({ openFiles: [{ uri }] });
         } catch (error) {
             // TS7 fails the request for a file it can't load into any project: a Svelte file in
             // no tsconfig (the inferred project has no content mapper)
@@ -114,9 +110,7 @@ export class TsApiService {
         try {
             return snapshot.operation.openedFiles[0].project.configFileName;
         } finally {
-            snapshot
-                .dispose()
-                .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
+            this.disposeSnapshot(snapshot);
             this.tsApi
                 .getCurrentLanguageServerSnapshot({ closeFiles: [{ uri }] })
                 .then((released) => released.dispose())
@@ -124,22 +118,11 @@ export class TsApiService {
         }
     }
 
-    private openFile(uri: string) {
-        return this.tsApi.getCurrentLanguageServerSnapshot({ openFiles: [{ uri }] });
-    }
-
     /** Runs `fn` against all projects loaded in the language server's current snapshot */
     async withLoadedProjects<T>(
         fn: (projects: readonly tsApiAsync.Project[]) => Promise<T>
     ): Promise<T> {
-        const snapshot = await this.tsApi.getCurrentLanguageServerSnapshot();
-        try {
-            return await fn(snapshot.getProjects());
-        } finally {
-            snapshot
-                .dispose()
-                .catch((error) => Logger.error('Failed to release TypeScript snapshot', error));
-        }
+        return this.withSnapshot((snapshot) => fn(snapshot.getProjects()));
     }
 
     /** Like `withProject`, with the source file of `uri` (virtual code for Svelte files) */
@@ -149,7 +132,7 @@ export class TsApiService {
     ): Promise<T | undefined> {
         return this.withProject(uri, async (project) => {
             const sourceFile = await project.program.getSourceFile({ uri });
-            return sourceFile ? await fn(project, sourceFile) : undefined;
+            return sourceFile ? fn(project, sourceFile) : undefined;
         });
     }
 
@@ -158,13 +141,10 @@ export class TsApiService {
     }
 
     localeMessage(key: MessageKey, ...args: Array<string | number>): string {
-        const locale = this.configManager.getTsLocale();
-        const template = getFormatTemplate(locale, key);
-        let result = template;
-        for (let i = 0; i < args.length; i++) {
-            result = result.replace(`{${i}}`, args[i].toString());
-        }
-        return result;
+        return args.reduce<string>(
+            (result, arg, i) => result.replace(`{${i}}`, String(arg)),
+            getFormatTemplate(this.configManager.getTsLocale(), key)
+        );
     }
 
     getUserPreferences(sourceFile: tsAst.SourceFile): TSUserConfig {

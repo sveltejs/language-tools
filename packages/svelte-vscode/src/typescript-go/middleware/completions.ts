@@ -7,7 +7,9 @@ import { fixImportEdits, ImportEditOptions } from './importEdits';
 import {
     getTagNameContext,
     globalsSortText,
+    isAtTemplateIdentifierEnd,
     isComponentTagCandidate,
+    isInStartTagAttributeList,
     TagNameContext
 } from './componentTagText';
 import type { TextDocumentView } from './utils';
@@ -137,6 +139,10 @@ function isAutoImport(item: CompletionItem) {
     return !!(item.data as { autoImport?: unknown } | undefined)?.autoImport;
 }
 
+function isObjectLiteralMethodSnippet(item: CompletionItem) {
+    return (item.data as { source?: string } | undefined)?.source === 'ObjectLiteralMethodSnippet/';
+}
+
 /**
  * The component candidates of the last script query. They only depend on the script, so typing in
  * the template (`<` -> `<C` -> `<Ch`) reuses them instead of asking TS7 again (an extra request
@@ -225,7 +231,39 @@ async function transformTagNameCompletions(
     const context: TagNameContext | undefined =
         document && getTagNameContext(document.getText(), document.offsetAt(params.position));
     if (!document || !context) {
-        return filtered;
+        if (!document) {
+            return filtered;
+        }
+        const text = document.getText();
+        const offset = document.offsetAt(params.position);
+        const cleaned = isInStartTagAttributeList(text, offset)
+            ? mapItems(filtered, (items) =>
+                  items.filter((item) => !isObjectLiteralMethodSnippet(item))
+              )
+            : filtered;
+        if (
+            params.position.character > 0 &&
+            itemsOf(cleaned).length > 0 &&
+            !itemsOf(cleaned).some(isAutoImport) &&
+            isAtTemplateIdentifierEnd(text, offset)
+        ) {
+            // TS7 drops auto-imports when the cursor is at the exclusive end of a non-last
+            // `Verbatim` span (e.g. `{foo|}`, `onclick={() => foo|}`, `transition:fa|`). Asking one
+            // character to the left lands inside the identifier span where TS7 includes them.
+            // REMOVE WHEN TS7 maps the exclusive end of a `Verbatim` span for auto-imports.
+            const inside = await host.requestCompletions(params.textDocument.uri, {
+                line: params.position.line,
+                character: params.position.character - 1
+            });
+            const labels = new Set(itemsOf(cleaned).map((item) => item.label));
+            const autoImports = itemsOf(filterGeneratedCompletions(inside ?? null))
+                .filter((item) => isAutoImport(item) && !labels.has(item.label))
+                .map(withoutTextEdit);
+            if (autoImports.length > 0) {
+                return mapItems(cleaned, (items) => [...items, ...autoImports]);
+            }
+        }
+        return cleaned;
     }
 
     const items = itemsOf(filtered).filter(isComponentTagItem);

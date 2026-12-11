@@ -13,6 +13,7 @@ import {
     rewriteExternalImportsInNode,
     RewriteExternalImportsOptions
 } from '../helpers/rewriteExternalImports';
+import { createScriptParseRequest, parseScriptRequest } from './utils/tsAst';
 
 export interface ModuleAst {
     htmlx: string;
@@ -22,15 +23,7 @@ export interface ModuleAst {
 
 export function createModuleAst(ts: TsFacade, str: MagicString, script: Node): ModuleAst {
     const htmlx = str.original;
-    const scriptContent = htmlx.substring(script.content.start, script.content.end);
-    const tsAst = ts.createSourceFile(
-        'component.module.ts.svelte',
-        scriptContent,
-        ts.ScriptTarget.Latest,
-        true,
-        ts.ScriptKind.TS
-    );
-
+    const tsAst = parseScriptRequest(ts, createScriptParseRequest(ts, htmlx, script, true));
     const astOffset = script.content.start;
 
     return { htmlx, tsAst, astOffset };

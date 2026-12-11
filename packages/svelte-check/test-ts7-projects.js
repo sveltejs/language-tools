@@ -223,17 +223,15 @@ test('incremental buildinfo prefers .svelte-kit, then node_modules/.svelte-check
     assert.equal(fs.existsSync(path.join(dir, '.svelte-check')), false);
 });
 
-test('missing reference configs fail closed, keep external dirs watchable, and recover when restored', async (t) => {
+test('missing reference configs fail closed and recover when restored', async (t) => {
     const dir = workspace(t);
     const root = write(dir, 'project/tsconfig.json', {
         files: [],
         references: [{ path: '../external' }]
     });
-    const rootDirectory = path.dirname(root);
     const externalDirectory = path.join(dir, 'external');
     const referenced = path.join(externalDirectory, 'tsconfig.json');
     const check = backend(t, root);
-    assert.deepEqual(check.getWatchDirectories(), [rootDirectory]);
 
     await assert.rejects(check.getDiagnostics(), (error) => {
         assert.match(error.message, /TypeScript could not load/);
@@ -241,7 +239,6 @@ test('missing reference configs fail closed, keep external dirs watchable, and r
         assert.ok(error.message.includes(`which ${root} references`));
         return true;
     });
-    assert.deepEqual(check.getWatchDirectories(), [rootDirectory, externalDirectory]);
 
     const referenceConfig = { compilerOptions, files: ['main.ts'] };
     write(dir, 'external/tsconfig.json', referenceConfig);

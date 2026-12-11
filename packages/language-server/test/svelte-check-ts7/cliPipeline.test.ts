@@ -83,7 +83,6 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
     it('never opens the API with a CLI backend, deduplicates files and tracks watch directories', async () => {
         const script = file('outside/src/main.ts', 'const value: string = 1;');
         const otherConfig = file('reference/tsconfig.json', '{}');
-        const discoveredDirectory = join(root, 'discovered');
         const typeError = { filePath: script, diagnostic: diagnostic(2322) };
         let calls = 0;
         let disposed = false;
@@ -99,19 +98,13 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
                         project([script], [typeError], otherConfig)
                     ];
                 },
-                getWatchDirectories() {
-                    return [discoveredDirectory];
-                },
                 async dispose() {
                     disposed = true;
                 }
             },
             diagnosticSources: ['js']
         });
-        assert.deepStrictEqual(
-            check.getWatchDirectories().sort(),
-            [dirname(tsconfig), discoveredDirectory].sort()
-        );
+        assert.deepStrictEqual(check.getWatchDirectories(), [dirname(tsconfig)]);
         const result = await check.getDiagnostics();
         assert.strictEqual(calls, 1);
         assert.deepStrictEqual(result, [
@@ -123,7 +116,7 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         ]);
         assert.deepStrictEqual(
             check.getWatchDirectories().sort(),
-            [dirname(tsconfig), dirname(otherConfig), dirname(script), discoveredDirectory].sort()
+            [dirname(tsconfig), dirname(otherConfig), dirname(script)].sort()
         );
         check.fileChanged(script, 'changed');
         await check.getDiagnostics();
@@ -131,30 +124,6 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         await check.dispose();
         assert.strictEqual(disposed, true);
         check = undefined;
-    });
-
-    it('keeps backend-discovered watch directories when checking a missing external project fails', async () => {
-        const externalDirectory = join(root, 'external');
-        let discoveredDirectories: readonly string[] = [];
-        check = new SvelteCheckTs7(dirname(tsconfig), {
-            tsconfig,
-            cli: {
-                async getDiagnostics() {
-                    discoveredDirectories = [externalDirectory];
-                    throw new SvelteCheckTs7Error('Missing external referenced config');
-                },
-                getWatchDirectories() {
-                    return discoveredDirectories;
-                }
-            },
-            diagnosticSources: []
-        });
-        assert.deepStrictEqual(check.getWatchDirectories(), [dirname(tsconfig)]);
-        await assert.rejects(() => check!.getDiagnostics(), /Missing external referenced config/);
-        assert.deepStrictEqual(
-            check.getWatchDirectories().sort(),
-            [dirname(tsconfig), externalDirectory].sort()
-        );
     });
 
     it('retains config errors when the config is imported as JSON and JS diagnostics are disabled', async () => {

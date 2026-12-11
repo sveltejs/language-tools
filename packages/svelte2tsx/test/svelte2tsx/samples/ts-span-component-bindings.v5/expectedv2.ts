@@ -1,13 +1,13 @@
 ///<reference types="svelte" />
 ;
     import Child from "./Child.svelte";
-function $$render() {
+ function $$render() {
 
     let value = $state("");
 ;
 async () => {
 
- { const $$_dlihC0C = __sveltets_2_ensureComponent(Child); const $$_dlihC0 = new $$_dlihC0C({ target: __sveltets_2_any(), props: {    value,other:value,}});/*Ωignore_startΩ*/() => value = __sveltets_2_any(null);/*Ωignore_endΩ*/$$_dlihC0.$$bindings = 'value';/*Ωignore_startΩ*/() => value = __sveltets_2_any(null);/*Ωignore_endΩ*/$$_dlihC0.$$bindings = 'other';}};
+ { const $$_dlihC0C = __sveltets_2_ensureComponent(Child); const $$_dlihC0 = new $$_dlihC0C({ target: __sveltets_2_any(), props: {    value,other:value,   }});/*Ωignore_startΩ*/() => value = __sveltets_2_any(null);/*Ωignore_endΩ*/$$_dlihC0.$$bindings = 'value';/*Ωignore_startΩ*/() => value = __sveltets_2_any(null);/*Ωignore_endΩ*/$$_dlihC0.$$bindings = 'other';}};
 return { props: {} as Record<string, never>, exports: {}, bindings: __sveltets_$$bindings(''), slots: {}, events: {} }}
 const Input = __sveltets_2_fn_component($$render());
 /*Ωignore_startΩ*/type Input = ReturnType<typeof Input>;
