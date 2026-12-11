@@ -406,4 +406,16 @@ describe('TS7 features through the API connection', function () {
             ]);
         });
     });
+
+    describe('component prop prepareRename', () => {
+        it('strips quotes from component prop placeholder', async () => {
+            const { raw, result } = await request('textDocument/prepareRename', {
+                textDocument: { uri: uriOf('ClassComponentUser.svelte') },
+                position: positionOf('ClassComponentUser.svelte', 'name="name"', 1)
+            });
+            const range = rangeOf('ClassComponentUser.svelte', 'name="name"', 0, 0, 'name'.length);
+            assert.deepStrictEqual(raw, { range, placeholder: '"name"' });
+            assert.deepStrictEqual(result, { range, placeholder: 'name' });
+        });
+    });
 });

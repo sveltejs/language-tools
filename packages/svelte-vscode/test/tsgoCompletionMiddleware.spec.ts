@@ -290,6 +290,37 @@ describe('transformCompletions at a component tag name', () => {
         expect(inScript.requests).toHaveLength(0);
     });
 
+    it('drops object literal method snippets in start tag attribute lists but keeps them in expressions', async () => {
+        const items: CompletionList = {
+            isIncomplete: false,
+            items: [
+                { label: 'onping?', kind: 5, insertText: 'onping' },
+                {
+                    label: 'onping?',
+                    kind: 5,
+                    insertText: 'onping(n) {\n    $0\n},',
+                    data: { source: 'ObjectLiteralMethodSnippet/' }
+                }
+            ]
+        };
+        const inTag = setup(script + '<Child | />', undefined);
+        const tagResult = (await transformCompletions(
+            items,
+            inTag.params,
+            inTag.host
+        )) as CompletionList;
+        expect(tagResult.items).toHaveLength(1);
+        expect(tagResult.items[0].insertText).toBe('onping');
+
+        const inExpr = setup(script + '<Child config={{ | }} />', undefined);
+        const exprResult = (await transformCompletions(
+            items,
+            inExpr.params,
+            inExpr.host
+        )) as CompletionList;
+        expect(exprResult.items).toHaveLength(2);
+    });
+
     it('falls back when the extra request fails', async () => {
         const { host, params } = setup(script + '<|', undefined);
         expect(await transformCompletions(null, params, host)).toBe(null);

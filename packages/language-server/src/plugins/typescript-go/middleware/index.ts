@@ -8,6 +8,8 @@ import {
     DocumentSymbol,
     DocumentSymbolParams,
     Position,
+    PrepareRenameParams,
+    PrepareRenameResult,
     SymbolInformation,
     TextDocumentIdentifier,
     TextDocumentPositionParams
@@ -23,6 +25,7 @@ import {
     transformHover,
     transformInlayHints,
     transformLocations,
+    transformPrepareRename,
     transformSignatureHelp
 } from './languageFeatures';
 import { StoreBinding, TsgoStores } from './stores';
@@ -137,10 +140,20 @@ export class TsgoResponseTransformer {
                         ? await this.stores.references(params as any, locations)
                         : locations;
                 }
-                case 'textDocument/prepareRename':
+                case 'textDocument/prepareRename': {
+                    const prepareParams = params as PrepareRenameParams;
+                    const prepareResult = result as PrepareRenameResult | null;
+                    const rangeText =
+                        prepareResult && 'placeholder' in prepareResult
+                            ? this.docManager
+                                  .get(prepareParams.textDocument.uri)
+                                  ?.getText(prepareResult.range)
+                            : undefined;
+                    const prepared = transformPrepareRename(prepareResult, rangeText);
                     return this.stores
-                        ? await this.stores.prepareRename(params as any, result as any)
-                        : result;
+                        ? await this.stores.prepareRename(prepareParams, prepared)
+                        : prepared;
+                }
                 case 'textDocument/rename':
                     return this.stores
                         ? await this.stores.rename(params as any, result as any)

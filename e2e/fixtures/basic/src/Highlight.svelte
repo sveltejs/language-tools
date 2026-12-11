@@ -1,7 +1,7 @@
 <script lang="ts">
 	let items = $state([1, 2, 3]);
 	let show = $state(true);
-	function toggle() {
+	function toggle1() {
 		show = !show;
 	}
 </script>
@@ -19,5 +19,5 @@
 {:else}
 	<p>hidden</p>
 {/if}
-<button onclick={toggle}>{show}</button>
+<button onclick={toggle1}>{show}</button>
 {@html '<b>x</b>'}

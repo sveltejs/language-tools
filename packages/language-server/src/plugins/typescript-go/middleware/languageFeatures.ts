@@ -6,6 +6,7 @@ import {
     Location,
     MarkedString,
     MarkupContent,
+    PrepareRenameResult,
     SignatureHelp
 } from 'vscode-languageserver';
 import {
@@ -164,4 +165,28 @@ export function transformLocations<T extends LocationsResult>(result: T): T {
         seen.add(key);
         return true;
     }) as T;
+}
+
+/**
+ * svelte2tsx quotes attribute names in the virtual props object (`{"foo": ...}`), so TS7's
+ * `prepareRename` returns a quoted `placeholder` (`"foo"`) even though `range` covers `foo`
+ * without quotes.
+ */
+export function transformPrepareRename(
+    result: PrepareRenameResult | null,
+    rangeText?: string
+): PrepareRenameResult | null {
+    if (!result || !('placeholder' in result)) {
+        return result;
+    }
+    const { placeholder } = result;
+    if (
+        placeholder.length >= 2 &&
+        placeholder !== rangeText &&
+        ((placeholder.startsWith('"') && placeholder.endsWith('"')) ||
+            (placeholder.startsWith("'") && placeholder.endsWith("'")))
+    ) {
+        return { ...result, placeholder: placeholder.slice(1, -1) };
+    }
+    return result;
 }

@@ -139,6 +139,82 @@ export function transform(
 }
 
 /**
+ * Maps whitespace runs between attributes (and between the tag name and closing `>` / `/>`)
+ * verbatim inside the generated props/attributes object literal with `SpanMapFeature.Completion`.
+ * TS7 needs a mapped span inside `{ ... }` to offer prop/attribute completions on whitespace
+ * (e.g. `<Component | />`, `<Component |/>`, `<Component prop={1} | />`), whereas the TS6
+ * `overwrite(..., '')` trick produces a zero-length chunk that TS7's span map drops.
+ */
+export function mapStartTagWhitespace(
+    str: MagicString,
+    tagNameEnd: number,
+    startTagEnd: number,
+    isSelfclosing: boolean,
+    attributes: Array<{ start: number; end: number }> | undefined,
+    spanMapGenerator: SpanMapGenerator | undefined,
+    expressionEnd?: number
+): string[] {
+    if (!spanMapGenerator || spanMapGenerator.declarationMode) {
+        return [];
+    }
+    const original = str.original;
+    let contentEnd = startTagEnd;
+    if (isSelfclosing && original.slice(contentEnd - 2, contentEnd) === '/>') {
+        contentEnd -= 2;
+    } else if (original[contentEnd - 1] === '>') {
+        contentEnd -= 1;
+    }
+    if (contentEnd <= tagNameEnd) {
+        return [];
+    }
+
+    let scanStart = tagNameEnd;
+    if (expressionEnd !== undefined && expressionEnd > scanStart && expressionEnd <= contentEnd) {
+        scanStart = expressionEnd;
+        while (scanStart < contentEnd && !/\s/.test(original[scanStart])) {
+            scanStart++;
+        }
+    }
+
+    const sortedAttrs = (attributes ?? [])
+        .filter((attr) => attr.start >= scanStart && attr.end <= contentEnd)
+        .sort((a, b) => a.start - b.start);
+
+    const mapped: string[] = [];
+    let cursor = scanStart;
+    let mappedTrailingGap = false;
+    const emitGap = (gapStart: number, gapEnd: number, isTrailing: boolean) => {
+        if (gapEnd <= gapStart) {
+            return;
+        }
+        const ws = original.slice(gapStart, gapEnd);
+        if (!/^\s+$/.test(ws)) {
+            return;
+        }
+        for (let i = gapStart; i < gapEnd; i++) {
+            spanMapGenerator.ignoreMappingForPosition(i);
+        }
+        mapped.push(spanMapGenerator.mapVerbatim(ws, gapStart, SpanMapFeature.Completion));
+        if (isTrailing) {
+            mappedTrailingGap = true;
+        }
+    };
+
+    for (const attr of sortedAttrs) {
+        emitGap(cursor, attr.start, false);
+        cursor = Math.max(cursor, attr.end);
+    }
+    emitGap(cursor, contentEnd, true);
+
+    // Avoid a stray Atom on `/` or `>` stealing completion requests at `<Comp prop={1} |/>`
+    // (the exclusive end of the trailing mapped whitespace).
+    if (mappedTrailingGap && contentEnd < startTagEnd) {
+        spanMapGenerator.ignoreMappingForPosition(contentEnd);
+    }
+    return mapped;
+}
+
+/**
  * Surrounds given range with a prefix and suffix. This is benefitial
  * for better mappings in some cases. Example: If we transform `foo` to `"foo"`
  * and if TS underlines the whole `"foo"`, we need to make sure that the quotes
