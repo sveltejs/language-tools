@@ -340,10 +340,14 @@ export function rangeWithTrailingPropertyAccess(
 }
 
 /**
- * Get the end of the node, excluding the type annotation
+ * Get the end of the node, excluding the type annotation.
+ * Nested assertions like `x as unknown as T` are unwrapped completely.
  */
 export function getEnd(node: any) {
-    return isTypescriptNode(node) ? node.expression.end : (node.typeAnnotation?.start ?? node.end);
+    while (isTypescriptNode(node)) {
+        node = node.expression;
+    }
+    return node.typeAnnotation?.start ?? node.end;
 }
 
 export function isTypescriptNode(node: any) {
