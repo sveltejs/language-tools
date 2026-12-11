@@ -3,7 +3,13 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createTsgoFacade, internalHelpers, svelte2tsx, type TsFacade } from 'svelte2tsx/tsgo';
+import {
+    createTsgoFacade,
+    internalHelpers,
+    svelte2tsx,
+    type SvelteCompiledToTsx,
+    type TsFacade
+} from 'svelte2tsx/tsgo';
 import { createMessageConnection } from 'vscode-jsonrpc';
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js';
 import { loadProjectSvelteConfig, type SvelteCompilerOptions } from './svelte-config.js';
@@ -26,13 +32,13 @@ function startServer() {
         new StreamMessageWriter(protocolOutput)
     );
 
-    connection.onRequest('initialize', (v: InitializeParams) => {
-        const result: InitializeResult = {
+    connection.onRequest(
+        'initialize',
+        (): InitializeResult => ({
             positionEncoding: 'utf-16',
             diagnosticSource: 'svelte'
-        };
-        return result;
-    });
+        })
+    );
 
     const projects = new Map<string, Project>();
     /** For transforms of projects that weren't opened (shouldn't happen) */
@@ -46,16 +52,18 @@ function startServer() {
                 contexts: new Map(),
                 typingsNamespace: getTypingsNamespace(v.configFileName)
             };
-            projects.set(v.projectHandle, project);
             if (!v.configFileName) {
+                projects.set(v.projectHandle, project);
                 // The inferred project: its files can belong to different Svelte projects, the Svelte
                 // config is loaded on the first transform and not watched
                 return { configIdentity: 'inferred project' };
             }
             // The manifest declares `dynamicConfig`: TS asks again when one of the `watchedFiles`
             // changes, and transforms the files again if `configIdentity` changed
-            const svelteConfig = await loadProjectSvelteConfig(path.dirname(v.configFileName));
-            project.svelteOptions = Promise.resolve(svelteConfig.compilerOptions);
+            const configPromise = loadProjectSvelteConfig(path.dirname(v.configFileName));
+            project.svelteOptions = configPromise.then((config) => config.compilerOptions);
+            projects.set(v.projectHandle, project);
+            const svelteConfig = await configPromise;
             return {
                 configIdentity: `${svelteConfig.identity}\n${project.typingsNamespace}`,
                 watchedFiles: svelteConfig.watchedFiles
@@ -70,25 +78,21 @@ function startServer() {
 
     connection.onRequest('transform', async (v: TransformParams): Promise<TransformResult> => {
         const { fileName, content } = v;
-
-        let scriptOptions: Parameters<typeof internalHelpers.extractScriptTags>[1];
+        let context: ProjectContext | undefined;
 
         try {
             const project = projects.get(v.projectHandle);
             // In the inferred project, configFileName is an empty string
             const resolveTarget = project?.params.configFileName || fileName;
-            const { compiler, isSvelte3, globalTypes, typescript } = await getOrCreate(
+            context = await getOrCreate(
                 project?.contexts ?? unknownProjectContexts,
                 path.dirname(resolveTarget),
                 () => createProjectContext(resolveTarget)
             );
+            const { compiler, isSvelte3, globalTypes, typescript } = context;
 
-            scriptOptions = {
-                parse: compiler.parse,
-                svelte5Plus: Number(compiler.VERSION.split('.')[0]) >= 5
-            };
-
-            const svelteOptions = await getSvelteCompilerOptions(project, fileName);
+            const svelteOptions = await (project?.svelteOptions ??
+                loadProjectSvelteConfig(path.dirname(fileName)).then((c) => c.compilerOptions));
             const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
@@ -123,71 +127,47 @@ function startServer() {
                 diagnostics: []
             };
         } catch (error: any) {
-            const scriptTags = internalHelpers.extractScriptTags(content, scriptOptions);
-            const extension = getScriptExtension(scriptTags);
-            const lineOffsets = getLineOffsets(content);
-            const diagnostics: MapperDiagnostic = {
+            const scriptTags = internalHelpers.extractScriptTags(
+                content,
+                context && {
+                    parse: context.compiler.parse,
+                    svelte5Plus: Number(context.compiler.VERSION.split('.')[0]) >= 5
+                }
+            );
+            const isTs = (lang: unknown) => lang === 'ts' || lang === 'typescript';
+            const extension =
+                isTs(scriptTags.instance?.attributes?.lang) ||
+                isTs(scriptTags.module?.attributes?.lang)
+                    ? '.ts'
+                    : '.js';
+            const start = error.start != null ? offsetAt(content, error.start) : 0;
+            const diagnostic: MapperDiagnostic = {
                 messageText: (error as Error).message,
-                start: 0,
-                length: 0,
+                start,
+                length: error.end != null ? Math.max(0, offsetAt(content, error.end) - start) : 0,
                 code: -1
             };
-            if (error.start != null) {
-                diagnostics.start = offsetAt(
-                    {
-                        line: (error.start?.line ?? 1) - 1,
-                        character: error.start?.column ?? 0
-                    },
-                    content,
-                    lineOffsets
-                );
-            }
-            if (error.end != null) {
-                const length =
-                    offsetAt(
-                        {
-                            line: (error.end?.line ?? 1) - 1,
-                            character: error.end?.column ?? 0
-                        },
-                        content,
-                        lineOffsets
-                    ) - diagnostics.start;
-                diagnostics.length = Math.max(0, length);
-            }
 
             const script = scriptTags.instance ?? scriptTags.module;
-            if (!script) {
-                return {
-                    text: '',
-                    extension,
-                    mappings: [],
-                    diagnostics: [diagnostics]
-                };
-            }
-
-            const length = script.content.end - script.content.start;
+            const length = script ? script.content.end - script.content.start : 0;
             return {
-                text: content.slice(script.content.start, script.content.end),
+                text: script ? content.slice(script.content.start, script.content.end) : '',
                 extension,
-                mappings: [[0, length, script.content.start, length, SpanMapKind.Verbatim]],
+                mappings: script
+                    ? [[0, length, script.content.start, length, SPAN_MAP_VERBATIM]]
+                    : [],
                 // Like TS6, only the parse error is reported: TypeScript's errors in the script alone
                 // would be guesses (e.g. everything used only in the template is "unused")
                 diagnosticDirectives:
-                    length > 0
+                    script && length > 0
                         ? {
                               unusedExpectDirectiveDiagnostics: [],
                               directives: [
-                                  [
-                                      script.content.start,
-                                      length,
-                                      0,
-                                      length,
-                                      DiagnosticDirectivePolicy.Ignore
-                                  ]
+                                  [script.content.start, length, 0, length, DIRECTIVE_IGNORE]
                               ]
                           }
                         : undefined,
-                diagnostics: [diagnostics]
+                diagnostics: [diagnostic]
             };
         }
     });
@@ -298,33 +278,21 @@ const DEFAULT_TYPINGS_NAMESPACE = 'svelteHTML';
 /**
  * `svelteOptions.namespace` of the tsconfig, e.g. `svelteNative` for Svelte Native. TS doesn't pass
  * it along (it's not a compiler option). Like TS6, only the tsconfig itself counts, not the ones it
- * extends.
+ * extends. Parses JSONC without loading TypeScript.
  */
 function getTypingsNamespace(configFileName: string): string {
-    if (configFileName) {
-        const config = readTsconfig(configFileName);
-        const namespace = config?.svelteOptions?.namespace;
-        if (typeof namespace === 'string' && namespace) {
-            return namespace;
+    const text = configFileName ? fsSystem.readFile(configFileName) : undefined;
+    if (text) {
+        try {
+            const namespace = JSON.parse(stripJsonComments(text))?.svelteOptions?.namespace;
+            if (typeof namespace === 'string' && namespace) {
+                return namespace;
+            }
+        } catch {
+            // ignore unreadable/invalid tsconfig
         }
     }
     return DEFAULT_TYPINGS_NAMESPACE;
-}
-
-/**
- * Reads a tsconfig (JSON with comments and trailing commas) without loading TypeScript.
- * undefined if it can't be read or parsed.
- */
-function readTsconfig(configFileName: string): any {
-    const text = fsSystem.readFile(configFileName);
-    if (text === undefined) {
-        return undefined;
-    }
-    try {
-        return JSON.parse(stripJsonComments(text));
-    } catch {
-        return undefined;
-    }
 }
 
 /** Removes the comments and trailing commas of JSONC, keeping the strings as they are */
@@ -357,23 +325,6 @@ function stripJsonComments(text: string): string {
 }
 
 /**
- * Configured projects use the Svelte config loaded by `openProject` from their tsconfig's directory.
- * Inferred and unopened projects resolve the config from each file's directory instead.
- */
-function getSvelteCompilerOptions(
-    project: Project | undefined,
-    fileName: string
-): Promise<SvelteCompilerOptions> {
-    const load = (dir: string) =>
-        loadProjectSvelteConfig(dir).then((config) => config.compilerOptions);
-    if (!project?.params.configFileName) {
-        return load(path.dirname(fileName));
-    }
-    project.svelteOptions ??= load(path.dirname(project.params.configFileName));
-    return project.svelteOptions;
-}
-
-/**
  * Like TS6: `accessors`, else `customElement` (custom elements have accessors), which can also be a
  * function of the file name (`(options: { filename: string }) => boolean` in Svelte 5)
  */
@@ -396,78 +347,40 @@ function getAccessors(options: SvelteCompilerOptions, fileName: string): boolean
     return customElement == null ? undefined : !!customElement;
 }
 
-function getScriptExtension(
-    scriptTags: ReturnType<typeof internalHelpers.extractScriptTags>
-): '.ts' | '.js' {
-    return isTs(scriptTags.instance?.attributes) || isTs(scriptTags.module?.attributes)
-        ? '.ts'
-        : '.js';
-}
-
-function isTs(attributes: Record<string, string | boolean> | undefined): boolean {
-    if (!attributes) {
-        return false;
-    }
-    const lang = attributes.lang;
-    return lang === 'ts' || lang === 'typescript';
-}
-
-function offsetAt(position: Position, text: string, lineOffsets = getLineOffsets(text)): number {
-    if (position.line >= lineOffsets.length) {
-        return text.length;
-    } else if (position.line < 0) {
+function offsetAt(text: string, pos: { line?: number; column?: number }): number {
+    const line = (pos.line ?? 1) - 1;
+    const column = pos.column ?? 0;
+    if (line < 0) {
         return 0;
     }
-
-    const lineOffset = lineOffsets[position.line];
-    const nextLineOffset =
-        position.line + 1 < lineOffsets.length ? lineOffsets[position.line + 1] : text.length;
-
-    return clamp(nextLineOffset, lineOffset, lineOffset + position.character);
-}
-
-function clamp(num: number, min: number, max: number): number {
-    return Math.max(min, Math.min(max, num));
-}
-
-function getLineOffsets(text: string) {
-    const lineOffsets = [];
-    let isLineStart = true;
-
+    let currentLine = 0;
+    let lineStart = 0;
     for (let i = 0; i < text.length; i++) {
-        if (isLineStart) {
-            lineOffsets.push(i);
-            isLineStart = false;
-        }
-        const ch = text.charAt(i);
-        isLineStart = ch === '\r' || ch === '\n';
-        if (ch === '\r' && i + 1 < text.length && text.charAt(i + 1) === '\n') {
-            i++;
+        const ch = text.charCodeAt(i);
+        if (ch === 13 || ch === 10) {
+            if (ch === 13 && text.charCodeAt(i + 1) === 10) {
+                i++;
+            }
+            if (currentLine === line) {
+                return Math.max(lineStart, Math.min(lineStart + column, i + 1));
+            }
+            currentLine++;
+            lineStart = i + 1;
         }
     }
-
-    if (isLineStart && text.length > 0) {
-        lineOffsets.push(text.length);
-    }
-
-    return lineOffsets;
+    return currentLine === line
+        ? Math.max(lineStart, Math.min(lineStart + column, text.length))
+        : text.length;
 }
 
-type Position = { line: number; character: number };
-
-type PositionEncoding = 'utf-8' | 'utf-16';
-
-interface InitializeParams {
-    protocolVersion: 1;
-    /** The position encodings supported by TypeScript. The mapper must choose one of these encodings. */
-    positionEncodings: PositionEncoding[];
-    /** BCP 47 locale requested for diagnostics. */
-    locale?: string;
-}
+/** TS 7 `SpanMapKind.Verbatim` */
+const SPAN_MAP_VERBATIM = 0;
+/** TS 7 `DiagnosticDirectivePolicy.Ignore` */
+const DIRECTIVE_IGNORE = 0;
 
 interface InitializeResult {
     /** The position encoding the mapper will use for all span mapping positions and diagnostic positions. */
-    positionEncoding: PositionEncoding;
+    positionEncoding: 'utf-8' | 'utf-16';
     /**
      * The source identifier displayed for mapper-produced diagnostics.
      * Must not be "ts", "tsc", "typescript", or any file extension TypeScript understands.
@@ -500,18 +413,11 @@ interface OpenProjectResult {
      * the files being transformed; those are watched separately.
      */
     watchedFiles?: string[];
-    /** Diagnostics for invalid values in this mapper's contentMappers options object. */
-    optionDiagnostics?: OptionDiagnostic[];
 }
 
-interface OptionDiagnostic {
-    /**
-     * Property names and nonnegative array indexes relative to the mapper entry's options object.
-     * An empty path reports the diagnostic on the options object itself.
-     */
-    path: (string | number)[];
-    messageText: string;
-    code?: number;
+interface CloseProjectParams {
+    /** Project handle supplied in openProject. */
+    projectHandle: string;
 }
 
 interface TransformParams {
@@ -522,107 +428,17 @@ interface TransformParams {
     projectHandle: string;
 }
 
-interface MappedOutput {
-    /** Valid JS, JSX, TS, TSX, or JSON text that TypeScript can parse. */
+interface TransformResult {
+    /** Valid JS or TS text that TypeScript can parse. */
     text: string;
     /** The virtual file extension that determines how TypeScript parses this output. */
-    extension: '.js' | '.jsx' | '.mjs' | '.cjs' | '.ts' | '.tsx' | '.mts' | '.cts' | '.json';
+    extension: '.ts' | '.js';
     /** Mappings between the original and transformed content. */
-    mappings?: SpanMapping[];
+    mappings?: SvelteCompiledToTsx['spanMappings'];
     /** Framework-specific directives that suppress TypeScript diagnostics in virtual ranges. */
-    diagnosticDirectives?: DiagnosticDirectives;
-}
-
-enum DiagnosticDirectivePolicy {
-    Ignore = 0,
-    Expect = 1
-}
-
-interface UnusedExpectDirectiveDiagnostic {
-    /** Diagnostic code reported when an `Expect` directive suppresses no diagnostics. */
-    code: number;
-    /** Diagnostic text reported when an `Expect` directive suppresses no diagnostics. */
-    messageText: string;
-}
-
-interface DiagnosticDirectives {
-    /** Shared diagnostics reported for unused `Expect` directives. */
-    unusedExpectDirectiveDiagnostics: UnusedExpectDirectiveDiagnostic[];
-    directives: MappedDiagnosticDirective[];
-}
-
-/** Positions and lengths are in the specified `positionEncoding`. */
-type MappedDiagnosticDirective = [
-    /** Location of the framework directive in the original source. */
-    originalStart: number,
-    originalLength: number,
-    /** Region of virtual code affected by the directive. */
-    virtualStart: number,
-    virtualEnd: number,
-    policy: DiagnosticDirectivePolicy,
-    /**
-     * Index into `unusedExpectDirectiveDiagnostics`. Required for `Expect` directives
-     * when the array contains more than one entry.
-     */
-    unusedExpectDirectiveIndex?: number
-];
-
-interface TransformResult extends MappedOutput {
+    diagnosticDirectives?: SvelteCompiledToTsx['diagnosticDirectives'];
     /** Parse errors in the original content. */
     diagnostics?: MapperDiagnostic[];
-    /** Additional virtual files associated with this input. */
-    supplemental?: MappedOutput[];
-}
-
-interface CloseProjectParams {
-    /** Project handle supplied in openProject. */
-    projectHandle: string;
-}
-
-/** Positions and lengths are in the specified `positionEncoding`. */
-type SpanMapping = [
-    virtualStart: number,
-    virtualLength: number,
-    originalStart: number,
-    originalLength: number,
-    kind: SpanMapKind,
-    features?: SpanMapFeature
-];
-
-enum SpanMapKind {
-    /** Verbatim spans in virtual text have the same length and content as their counterparts in original text. */
-    Verbatim = 0,
-    /** Atom spans in virtual text may have different length and content than their counterparts in the original text. */
-    Atom = 1,
-    /** Alias spans in virtual text may have different length and content than their counterparts in the original text, but diagnostics display their original text. */
-    Alias = 2
-}
-
-/** Controls which TypeScript language service features may use a span. */
-enum SpanMapFeature {
-    None = 0,
-    Hover = 1 << 0,
-    SignatureHelp = 1 << 1,
-    Completion = 1 << 2,
-    Definition = 1 << 3,
-    TypeDefinition = 1 << 4,
-    Implementation = 1 << 5,
-    References = 1 << 6,
-    DocumentHighlights = 1 << 7,
-    Rename = 1 << 8,
-    CallHierarchy = 1 << 9,
-    CodeActions = 1 << 10,
-    Formatting = 1 << 11,
-    InlayHints = 1 << 12,
-    SemanticTokens = 1 << 13,
-    FoldingRanges = 1 << 14,
-    SelectionRanges = 1 << 15,
-    LinkedEditing = 1 << 16,
-    AutoInsert = 1 << 17,
-    DocumentSymbols = 1 << 18,
-    CodeLens = 1 << 19,
-    /** Enables every language service feature. This is the default when `features` is omitted. */
-    All = (CodeLens << 1) - 1
 }
 
 /** Start and length are in the specified `positionEncoding`. */
