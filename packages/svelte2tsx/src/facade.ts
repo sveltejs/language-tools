@@ -30,6 +30,7 @@ export const facadeMembers = [
     'isIfStatement',
     'isImportClause',
     'isImportDeclaration',
+    'isImportEqualsDeclaration',
     'isImportSpecifier',
     'isImportTypeNode',
     'isIndexSignatureDeclaration',
