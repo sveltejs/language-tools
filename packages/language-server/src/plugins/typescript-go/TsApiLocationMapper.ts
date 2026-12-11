@@ -3,12 +3,6 @@ import { getLineOffsets, offsetAt, positionAt } from '../../lib/documents';
 import { pathToUrl } from '../../utils';
 import type { tsAst } from './types';
 
-export interface OriginalLocation extends Location {
-    /** Offsets in the original file */
-    start: number;
-    end: number;
-}
-
 /**
  * Maps between the code TS7 sees through the API (the virtual code of `.svelte` files, the file
  * itself otherwise) and LSP locations in the original files.
@@ -25,30 +19,19 @@ export class TsApiLocationMapper {
      * `feature` (generated code, or a span whose feature mask hides it, like TS7's LSP does).
      * Without a feature, any mapping counts (e.g. for diagnostics, which have no feature bit).
      */
-    toOriginalLocation(
-        node: tsAst.Node,
-        feature?: tsAst.SpanMapFeature
-    ): OriginalLocation | undefined {
+    toOriginalLocation(node: tsAst.Node, feature?: tsAst.SpanMapFeature): Location | undefined {
         const sourceFile = node.getSourceFile();
-        if (!sourceFile) {
-            return undefined;
-        }
-        const span = this.toOriginalSpan(sourceFile, node.getStart(), node.end, feature);
-        if (!span) {
-            return undefined;
-        }
-        return {
-            uri: pathToUrl(sourceFile.fileName),
-            range: this.toRange(sourceFile, span.start, span.end),
-            ...span
-        };
+        const range =
+            sourceFile && this.toOriginalRange(sourceFile, node.getStart(), node.end, feature);
+        return range ? { uri: pathToUrl(sourceFile.fileName), range } : undefined;
     }
 
     toOriginalSpan(
         sourceFile: tsAst.SourceFile,
         start: number,
         end: number,
-        feature?: tsAst.SpanMapFeature
+        feature?: tsAst.SpanMapFeature,
+        singleSegment = false
     ): { start: number; end: number } | undefined {
         if (!sourceFile.spanMap) {
             return { start, end };
@@ -57,10 +40,25 @@ export class TsApiLocationMapper {
             feature === undefined
                 ? sourceFile.spanMap.virtualToOriginalSpan({ pos: start, end })
                 : sourceFile.spanMap.virtualToOriginalSpanForFeature({ pos: start, end }, feature);
-        if (mapped.fidelity === this.ast.SpanMapFidelity.None) {
+        const { Exact, Atom, None } = this.ast.SpanMapFidelity;
+        if (
+            mapped.fidelity === None ||
+            (singleSegment && mapped.fidelity !== Exact && mapped.fidelity !== Atom)
+        ) {
             return undefined;
         }
         return { start: mapped.range.pos, end: mapped.range.end };
+    }
+
+    toOriginalRange(
+        sourceFile: tsAst.SourceFile,
+        start: number,
+        end: number,
+        feature?: tsAst.SpanMapFeature,
+        singleSegment = false
+    ): Range | undefined {
+        const span = this.toOriginalSpan(sourceFile, start, end, feature, singleSegment);
+        return span && this.toRange(sourceFile, span.start, span.end);
     }
 
     toRange(sourceFile: tsAst.SourceFile, originalStart: number, originalEnd: number): Range {

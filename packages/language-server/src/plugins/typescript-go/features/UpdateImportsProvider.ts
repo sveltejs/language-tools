@@ -1,10 +1,10 @@
 import path from 'path';
 import { TextDocumentEdit, TextEdit, WorkspaceEdit } from 'vscode-languageserver';
-import { FileRename } from '../../interfaces';
 import { pathToUrl, urlToPath } from '../../../utils';
+import { FileRename } from '../../interfaces';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
 import { TsApiService } from '../TsApiService';
-import type { tsApiAsync, tsAst } from '../types';
+import { resolveModuleSpecifiers } from '../utils';
 
 /**
  * Import updates for renamed/moved files in content mapper mode, for the import specifiers in
@@ -26,14 +26,11 @@ export class TsGoUpdateImportsProvider {
     constructor(private readonly tsApiService: TsApiService) {}
 
     async updateImports(renames: FileRename | FileRename[]): Promise<WorkspaceEdit | null> {
-        const moves: { from: string; to: string }[] = [];
-        for (const rename of Array.isArray(renames) ? renames : [renames]) {
+        const moves = (Array.isArray(renames) ? renames : [renames]).flatMap((rename) => {
             const from = urlToPath(rename.oldUri);
             const to = urlToPath(rename.newUri);
-            if (from && to) {
-                moves.push({ from: path.resolve(from), to: path.resolve(to) });
-            }
-        }
+            return from && to ? [{ from: path.resolve(from), to: path.resolve(to) }] : [];
+        });
         if (!moves.length) {
             return null;
         }
@@ -58,106 +55,86 @@ export class TsGoUpdateImportsProvider {
             const mapper = new TsApiLocationMapper(ast);
             const changes: TextDocumentEdit[] = [];
             const seen = new Set<string>();
-            for (const project of projects) {
-                const program = project.program;
-                const svelteFiles: string[] = [];
-                for (const fileName of await program.getSourceFileNames()) {
+            for (const { program } of projects) {
+                const svelteFiles = (await program.getSourceFileNames()).filter((fileName) => {
                     if (
-                        fileName.endsWith('.svelte') &&
-                        !fileName.includes('/node_modules/') &&
-                        !seen.has(fileName)
+                        !fileName.endsWith('.svelte') ||
+                        fileName.includes('/node_modules/') ||
+                        seen.has(fileName)
                     ) {
-                        seen.add(fileName);
-                        svelteFiles.push(fileName);
+                        return false;
                     }
-                }
-                await this.updateProject(program, svelteFiles, moved, mapper, changes);
+                    seen.add(fileName);
+                    return true;
+                });
+                await Promise.all(
+                    svelteFiles.map(async (fileName) => {
+                        const sourceFile = await program.getSourceFile(fileName);
+                        if (!sourceFile) {
+                            return;
+                        }
+                        const importerFrom = path.dirname(path.resolve(fileName));
+                        const importerTo = path.dirname(moved(fileName));
+                        const resolved = await resolveModuleSpecifiers(
+                            ast,
+                            program,
+                            sourceFile,
+                            (node) => /^\.\.?(\/|$)/.test(node.text)
+                        );
+                        const fileEdits: TextEdit[] = [];
+                        for (const { specifier, resolvedFileName } of resolved) {
+                            const target = path.resolve(resolvedFileName);
+                            const targetTo = moved(resolvedFileName);
+                            if (importerFrom === importerTo && target === targetTo) {
+                                continue;
+                            }
+                            const newSpecifier = updateSpecifier(
+                                specifier.text,
+                                target,
+                                importerTo,
+                                targetTo
+                            );
+                            if (!newSpecifier || newSpecifier === specifier.text) {
+                                continue;
+                            }
+                            // the text between the quotes; only what the user wrote (not svelte2tsx's)
+                            const span = mapper.toOriginalSpan(
+                                sourceFile,
+                                specifier.getStart(sourceFile) + 1,
+                                specifier.end - 1,
+                                ast.SpanMapFeature.References
+                            );
+                            if (
+                                span &&
+                                sourceFile.originalText.slice(span.start, span.end) ===
+                                    specifier.text
+                            ) {
+                                fileEdits.push(
+                                    TextEdit.replace(
+                                        mapper.toRange(sourceFile, span.start, span.end),
+                                        newSpecifier
+                                    )
+                                );
+                            }
+                        }
+                        if (fileEdits.length) {
+                            changes.push(
+                                TextDocumentEdit.create(
+                                    { uri: pathToUrl(sourceFile.fileName), version: null },
+                                    fileEdits
+                                )
+                            );
+                        }
+                    })
+                );
             }
             return changes;
         });
         return edits.length ? { documentChanges: edits } : null;
     }
-
-    private async updateProject(
-        program: tsApiAsync.Program,
-        svelteFiles: readonly string[],
-        moved: (fileName: string) => string,
-        mapper: TsApiLocationMapper,
-        changes: TextDocumentEdit[]
-    ): Promise<void> {
-        const ast = this.tsApiService.astModule;
-        await Promise.all(
-            svelteFiles.map(async (fileName) => {
-                const sourceFile = await program.getSourceFile(fileName);
-                if (!sourceFile) {
-                    return;
-                }
-                const importerFrom = path.dirname(path.resolve(fileName));
-                const importerTo = path.dirname(moved(fileName));
-                const specifiers = sourceFile.imports.filter(
-                    (node): node is tsAst.StringLiteral | tsAst.NoSubstitutionTemplateLiteral =>
-                        (ast.isStringLiteral(node) || ast.isNoSubstitutionTemplateLiteral(node)) &&
-                        /^\.\.?(\/|$)/.test(node.text)
-                );
-                const resolved = await Promise.all(
-                    specifiers.map((specifier) =>
-                        program
-                            .getResolvedModuleFromModuleSpecifier(specifier, fileName)
-                            .catch(() => undefined)
-                    )
-                );
-                const fileEdits: TextEdit[] = [];
-                specifiers.forEach((specifier, i) => {
-                    const target = resolved[i]?.resolvedFileName;
-                    if (!target) {
-                        return;
-                    }
-                    const targetTo = moved(target);
-                    if (importerFrom === importerTo && path.resolve(target) === targetTo) {
-                        return;
-                    }
-                    const newSpecifier = updateSpecifier(
-                        specifier.text,
-                        path.resolve(target),
-                        importerTo,
-                        targetTo
-                    );
-                    if (!newSpecifier || newSpecifier === specifier.text) {
-                        return;
-                    }
-                    // the text between the quotes; only what the user wrote (not svelte2tsx's)
-                    const span = mapper.toOriginalSpan(
-                        sourceFile,
-                        specifier.getStart(sourceFile) + 1,
-                        specifier.end - 1,
-                        ast.SpanMapFeature.References
-                    );
-                    if (
-                        span &&
-                        sourceFile.originalText.slice(span.start, span.end) === specifier.text
-                    ) {
-                        fileEdits.push(
-                            TextEdit.replace(
-                                mapper.toRange(sourceFile, span.start, span.end),
-                                newSpecifier
-                            )
-                        );
-                    }
-                });
-                if (fileEdits.length) {
-                    changes.push(
-                        TextDocumentEdit.create(
-                            { uri: pathToUrl(sourceFile.fileName), version: null },
-                            fileEdits
-                        )
-                    );
-                }
-            })
-        );
-    }
 }
 
-const scriptExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.d.ts'];
+const scriptExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
 /**
  * The specifier for `targetTo` from `importerDir`, written in the style of `specifier` (which
@@ -170,6 +147,7 @@ export function updateSpecifier(
     targetTo: string
 ): string | undefined {
     const written = specifier.split('/').pop()!;
+    const writtenExt = path.extname(written);
     const base = path.basename(target);
     const extension = path.extname(target);
     const withoutExtension = base.slice(0, base.length - extension.length);
@@ -180,12 +158,12 @@ export function updateSpecifier(
     } else if (written === withoutExtension || written === withoutExtension.replace(/\.d$/, '')) {
         newPath = targetTo.slice(0, targetTo.length - extension.length).replace(/\.d$/, '');
     } else if (
-        path.extname(written) &&
-        written.slice(0, -path.extname(written).length) === withoutExtension &&
-        scriptExtensions.includes(path.extname(written))
+        writtenExt &&
+        written.slice(0, -writtenExt.length) === withoutExtension &&
+        scriptExtensions.includes(writtenExt)
     ) {
         // `./foo.js` for `foo.ts`: keep the written extension
-        newPath = targetTo.slice(0, targetTo.length - extension.length) + path.extname(written);
+        newPath = targetTo.slice(0, targetTo.length - extension.length) + writtenExt;
     } else if (
         withoutExtension === 'index' &&
         (written === '' || written === '.' || written === '..' || !written.includes('.'))

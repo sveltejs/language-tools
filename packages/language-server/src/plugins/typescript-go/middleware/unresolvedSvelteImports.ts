@@ -1,6 +1,7 @@
 import { Diagnostic, DiagnosticSeverity, Range } from 'vscode-languageserver';
-import type { TsApiAccess } from '../TsApiService';
+import { isPositionEqual } from '../../../utils';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
+import type { TsApiAccess } from '../TsApiService';
 import type { tsAst } from '../types';
 
 /**
@@ -65,9 +66,13 @@ export async function findUnresolvedSvelteImports(
         const specifiers: tsAst.StringLiteral[] = [];
         const statements: tsAst.Statement[] = [];
         for (const statement of sourceFile.statements) {
-            const specifier = getModuleSpecifier(ast, statement);
-            if (specifier && /\.svelte$/.test(specifier.text)) {
-                specifiers.push(specifier);
+            if (
+                (ast.isImportDeclaration(statement) || ast.isExportDeclaration(statement)) &&
+                statement.moduleSpecifier &&
+                ast.isStringLiteral(statement.moduleSpecifier) &&
+                statement.moduleSpecifier.text.endsWith('.svelte')
+            ) {
+                specifiers.push(statement.moduleSpecifier);
                 statements.push(statement);
             }
         }
@@ -82,29 +87,23 @@ export async function findUnresolvedSvelteImports(
             const declarations = symbols[i]?.declarations ?? [];
             if (
                 !declarations.length ||
-                !declarations.every((declaration) =>
-                    SVELTE_AMBIENT_DECLARATION_FILES.test(declaration.path)
-                )
+                !declarations.every((d) => SVELTE_AMBIENT_DECLARATION_FILES.test(d.path))
             ) {
                 return;
             }
-            const span = mapper.toOriginalSpan(sourceFile, specifier.getStart(), specifier.end);
-            if (!span) {
+            const range = mapper.toOriginalRange(sourceFile, specifier.getStart(), specifier.end);
+            if (!range) {
                 return;
             }
             const directive = findDirectiveAbove(ast, sourceFile, statements[i], specifier);
-            const directiveSpan =
-                directive && mapper.toOriginalSpan(sourceFile, directive.pos, directive.end);
             const data: UnresolvedImportData | undefined = directive && {
                 directive: {
                     expectError: directive.expectError,
-                    range:
-                        directiveSpan &&
-                        mapper.toRange(sourceFile, directiveSpan.start, directiveSpan.end)
+                    range: mapper.toOriginalRange(sourceFile, directive.pos, directive.end)
                 }
             };
             diagnostics.push({
-                range: mapper.toRange(sourceFile, span.start, span.end),
+                range,
                 severity: DiagnosticSeverity.Error,
                 source: 'ts',
                 message: `Cannot find module '${specifier.text}' or its corresponding type declarations.`,
@@ -132,8 +131,7 @@ export function addUnresolvedSvelteImports(
     }
     const usedExpectErrors: Range[] = [];
     const added: Diagnostic[] = [];
-    for (const diagnostic of unresolved) {
-        const { data, ...withoutData } = diagnostic;
+    for (const { data, ...withoutData } of unresolved) {
         const directive = (data as UnresolvedImportData | undefined)?.directive;
         if (!directive) {
             added.push(withoutData);
@@ -146,25 +144,13 @@ export function addUnresolvedSvelteImports(
             (diagnostic) =>
                 !(
                     diagnostic.code === UNUSED_TS_EXPECT_ERROR &&
-                    usedExpectErrors.some((range) => isSameStart(range, diagnostic.range))
+                    usedExpectErrors.some((range) =>
+                        isPositionEqual(range.start, diagnostic.range.start)
+                    )
                 )
         ),
         ...added
     ];
-}
-
-function getModuleSpecifier(
-    ast: TsApiAccess['astModule'],
-    statement: tsAst.Statement
-): tsAst.StringLiteral | undefined {
-    if (
-        (ast.isImportDeclaration(statement) || ast.isExportDeclaration(statement)) &&
-        statement.moduleSpecifier &&
-        ast.isStringLiteral(statement.moduleSpecifier)
-    ) {
-        return statement.moduleSpecifier;
-    }
-    return undefined;
 }
 
 /**
@@ -179,18 +165,18 @@ function isChecked(
     checkJs: boolean | undefined
 ): boolean {
     const text = sourceFile.text;
-    const pragma = (ast.getLeadingCommentRanges(text, 0) ?? [])
-        .map((comment) =>
-            /^\/\/\s*@ts-(nocheck|check)\b/.exec(text.slice(comment.pos, comment.end))
-        )
-        .filter((match) => match !== null)
-        .pop();
+    let pragma: RegExpExecArray | null = null;
+    for (const c of ast.getLeadingCommentRanges(text, 0) ?? []) {
+        pragma = /^\/\/\s*@ts-(nocheck|check)\b/.exec(text.slice(c.pos, c.end)) ?? pragma;
+    }
     if (pragma) {
         return pragma[1] === 'check';
     }
-    const isJs =
-        sourceFile.scriptKind === ast.ScriptKind.JS || sourceFile.scriptKind === ast.ScriptKind.JSX;
-    return !isJs || !!checkJs;
+    return (
+        (sourceFile.scriptKind !== ast.ScriptKind.JS &&
+            sourceFile.scriptKind !== ast.ScriptKind.JSX) ||
+        !!checkJs
+    );
 }
 
 /** A `// @ts-ignore` / `// @ts-expect-error` comment of `statement`, on the line above `specifier` */
@@ -209,8 +195,4 @@ function findDirectiveAbove(
         return undefined;
     }
     return { expectError: match[1] === 'expect-error', pos: comment.pos, end: comment.end };
-}
-
-function isSameStart(a: Range, b: Range): boolean {
-    return a.start.line === b.start.line && a.start.character === b.start.character;
 }

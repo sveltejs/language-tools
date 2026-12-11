@@ -13,8 +13,9 @@ import { createLanguageServices } from '../plugins/css/service';
 import { PluginHost } from '../plugins/PluginHost';
 import { SveltePlugin } from '../plugins/svelte/SveltePlugin';
 import type { tsApiAsync } from '../plugins/typescript-go/types';
+import { dedupeBy } from '../plugins/typescript-go/utils';
 import type { SvelteCheckDiagnosticSource } from '../svelte-check';
-import { normalizePath, pathToUrl } from '../utils';
+import { groupBy, normalizePath, pathToUrl } from '../utils';
 import { ApiDiagnostic, getSvelteFileSource, toFileDiagnostic } from './convert';
 import { addCliProjectReferenceHint, postProcessCliSvelteDiagnostics } from './cli';
 import type { SvelteCheckTs7CliBackend, SvelteCheckTs7CliDiagnostic } from './cli';
@@ -23,18 +24,13 @@ import {
     hasContentMappers,
     isContentMapperFailure,
     missingContentMapperError,
+    pushToMap,
     throwIfContentMapperFailed
 } from './infrastructure';
 import { postProcessSvelteDiagnostics, withUnresolvedSvelteImports } from './postprocess';
 import type { SvelteCheckTs7ApiAccess } from './resolvedImports';
 import { SpeculativeDiagnosticsBudget } from './speculation';
-import {
-    FileNotifications,
-    ProjectFileDiagnostics,
-    ProgramFile,
-    Ts7Project,
-    TypeScript7Modules
-} from './project';
+import { ProjectFileDiagnostics, ProgramFile, Ts7Project, TypeScript7Modules } from './project';
 
 export interface SvelteCheckTs7DiagnosticCacheContext {
     /** Initial project, isolated even when several projects use the same workspace cache. */
@@ -168,12 +164,10 @@ export class SvelteCheckTs7 {
         // the `typescript` package may be TypeScript 7), and Svelte 5 parses TypeScript itself.
         // This applies to the whole process (the shared config loader).
         configLoader.setFallbackWithoutTypeScript(true);
+        const resolvedConfigPath = options.configPath && resolve(options.configPath);
         configLoader.setExplicitConfigScope(
-            options.configPath
-                ? {
-                      configPath: resolve(options.configPath),
-                      rootDirectory: dirname(resolve(options.configPath))
-                  }
+            resolvedConfigPath
+                ? { configPath: resolvedConfigPath, rootDirectory: dirname(resolvedConfigPath) }
                 : undefined
         );
         this.configManager.update({ svelte: { compilerWarnings: options.compilerWarnings } });
@@ -240,11 +234,8 @@ export class SvelteCheckTs7 {
         const key = normalizePath(filePath);
         const uri = pathToUrl(filePath);
         for (const group of this.configGroups.values()) {
-            group.diagnostics.delete(key);
-            if (group.docManager.get(uri)) {
-                // read again when it's needed
-                group.docManager.closeDocument(uri);
-            }
+            // read again when it's needed
+            evictFile(group, key, uri);
         }
     }
 
@@ -254,20 +245,16 @@ export class SvelteCheckTs7 {
      * (like the TypeScript 6 path).
      */
     getWatchDirectories(): string[] {
-        const directories = [
+        return outermostDirectories([
             this.tsconfigDirectory,
-            ...(this.options.cli?.getWatchDirectories?.() ?? []),
-            ...(this.cliTsconfigPaths ?? this.project?.tsconfigPaths ?? []).map((tsconfig) =>
-                dirname(tsconfig)
-            ),
+            ...(this.cliTsconfigPaths ?? this.project?.tsconfigPaths ?? []).map(dirname),
             ...this.programFiles
                 .filter(
                     (fileName) =>
                         shouldCheckFile(fileName) && !/[\\/]node_modules[\\/]/.test(fileName)
                 )
-                .map((fileName) => dirname(fileName))
-        ];
-        return outermostDirectories(directories);
+                .map(dirname)
+        ]);
     }
 
     /** Ends the compiler backend, including its content mapper processes */
@@ -307,9 +294,14 @@ export class SvelteCheckTs7 {
                 }
                 this.project = await Ts7Project.open(this.api, typescript, this.options.tsconfig);
             } else {
-                const changes = this.takePendingChanges();
-                if (changes) {
-                    await this.project.update(changes);
+                const { created, changed, deleted } = this.pendingChanges;
+                if (created.size || changed.size || deleted.size) {
+                    this.pendingChanges = createFileChanges();
+                    await this.project.update({
+                        created: [...created],
+                        changed: [...changed],
+                        deleted: [...deleted]
+                    });
                 }
             }
             return this.project;
@@ -318,15 +310,6 @@ export class SvelteCheckTs7 {
             await this.dispose();
             throw error;
         }
-    }
-
-    private takePendingChanges(): FileNotifications | undefined {
-        const { created, changed, deleted } = this.pendingChanges;
-        if (!created.size && !changed.size && !deleted.size) {
-            return undefined;
-        }
-        this.pendingChanges = createFileChanges();
-        return { created: [...created], changed: [...changed], deleted: [...deleted] };
     }
 
     /** Terminal diagnostics are already mapped to authored files by the content mapper. */
@@ -378,39 +361,34 @@ export class SvelteCheckTs7 {
         const configPaths = new Set(this.cliTsconfigPaths.map(normalizePath));
         for (const project of projects) {
             for (const rawEntry of project.diagnostics) {
-                const hintedDiagnostic = addCliProjectReferenceHint(rawEntry.diagnostic);
-                const entry =
-                    hintedDiagnostic === rawEntry.diagnostic
-                        ? rawEntry
-                        : { ...rawEntry, diagnostic: hintedDiagnostic };
-                const filePath = entry.filePath ?? project.tsconfig;
+                const filePath = rawEntry.filePath ?? project.tsconfig;
+                if (!shouldCheckFile(filePath)) {
+                    continue;
+                }
+                const diagnostic = addCliProjectReferenceHint(rawEntry.diagnostic);
                 const key = normalizePath(filePath);
-                if (entry.filePath && files.has(key)) {
+                if (rawEntry.filePath && files.has(key)) {
                     // A config imported as a JSON module is still a config diagnostic.
-                    if (
-                        (!this.sources.has('js') && !configPaths.has(key)) ||
-                        !shouldCheckFile(filePath)
-                    ) {
+                    if (!this.sources.has('js') && !configPaths.has(key)) {
                         continue;
                     }
                     let byProject = diagnosticsByFile.get(key);
                     if (!byProject) {
                         diagnosticsByFile.set(key, (byProject = new Map()));
                     }
-                    const diagnostics = byProject.get(project.tsconfig) ?? [];
-                    diagnostics.push(entry);
-                    byProject.set(project.tsconfig, diagnostics);
-                } else if (shouldCheckFile(filePath)) {
+                    pushToMap(byProject, project.tsconfig, { ...rawEntry, diagnostic });
+                } else {
                     // Global errors belong to the project that emitted them, not the root config.
-                    const diagnostic = entry.filePath
-                        ? entry.diagnostic
-                        : {
-                              ...entry.diagnostic,
-                              data: { ...entry.diagnostic.data, positionUnknown: true }
-                          };
-                    const diagnostics = projectDiagnostics.get(filePath) ?? [];
-                    diagnostics.push(diagnostic);
-                    projectDiagnostics.set(filePath, diagnostics);
+                    pushToMap(
+                        projectDiagnostics,
+                        filePath,
+                        rawEntry.filePath
+                            ? diagnostic
+                            : {
+                                  ...diagnostic,
+                                  data: { ...diagnostic.data, positionUnknown: true }
+                              }
+                    );
                 }
             }
         }
@@ -431,38 +409,23 @@ export class SvelteCheckTs7 {
                         diagnostics
                     };
                 }
-                const groups = [
-                    ...new Set(tsconfigs.map((tsconfig) => groupsByTsconfig.get(tsconfig)!))
-                ];
-                const svelteDiagnostics = await Promise.all(
-                    groups.map(async (group) => (await group.diagnostics.get(key)) ?? [])
-                );
-                const diagnostics = (
-                    await Promise.all(
-                        tsconfigs.map((tsconfig) =>
+                return this.collectSvelteFileDiagnostics(
+                    fileName,
+                    tsconfigs,
+                    groupsByTsconfig,
+                    () =>
+                        tsconfigs.flatMap((tsconfig) =>
                             postProcessCliSvelteDiagnostics(
                                 this.getDocument(groupsByTsconfig.get(tsconfig)!, fileName),
                                 byProject?.get(tsconfig) ?? [],
                                 { keepMapperDiagnostics: !this.sources.has('svelte') }
                             )
                         )
-                    )
-                ).flat();
-                return {
-                    filePath: fileName,
-                    text: this.getDocument(groups[0], fileName).getText(),
-                    diagnostics: dedupeLspDiagnostics([...svelteDiagnostics.flat(), ...diagnostics])
-                };
+                );
             })
         );
         for (const [filePath, diagnostics] of projectDiagnostics) {
-            result.push({
-                filePath,
-                text: diagnostics.some((diagnostic) => !diagnostic.data?.positionUnknown)
-                    ? readFileSync(filePath, 'utf-8')
-                    : '',
-                diagnostics: dedupeLspDiagnostics(diagnostics)
-            });
+            result.push(toFileResult(filePath, dedupeLspDiagnostics(diagnostics)));
         }
         return result;
     }
@@ -472,10 +435,7 @@ export class SvelteCheckTs7 {
         this.programFiles = programFiles.map((file) => file.fileName);
         // TypeScript only adds Svelte files to a program when a content mapper maps `.svelte`, and
         // otherwise silently doesn't check them
-        if (
-            !programFiles.some((file) => isSvelteFile(file.fileName)) &&
-            !hasContentMappers(project.rawConfigs)
-        ) {
+        if (!this.programFiles.some(isSvelteFile) && !hasContentMappers(project.rawConfigs)) {
             const problems = await project.getProjectProblems().catch(() => []);
             // e.g. the content mapper isn't installed
             throwIfContentMapperFailed(problems, this.tsconfigDirectory);
@@ -569,11 +529,7 @@ export class SvelteCheckTs7 {
                 if (!svelteFilesToCheck.get(file)?.has(group)) {
                     // e.g. checked early with the root tsconfig's Svelte config, but in a project
                     // with another one, or not in a program at all
-                    group.diagnostics.delete(file);
-                    const uri = pathToUrl(file);
-                    if (group.docManager.get(uri)) {
-                        group.docManager.closeDocument(uri);
-                    }
+                    evictFile(group, file);
                 }
             }
         }
@@ -591,47 +547,66 @@ export class SvelteCheckTs7 {
     }
 
     /**
-     * The Svelte compiler and CSS diagnostics with the Svelte config of each project that contains
-     * the file, and the TypeScript diagnostics, post-processed in each project. Identical
-     * diagnostics once.
+     * Collects Svelte/CSS diagnostics from all containing config groups together with TypeScript
+     * diagnostics for one Svelte file, reporting identical diagnostics once.
      */
-    private async getSvelteFileDiagnostics(
+    private async collectSvelteFileDiagnostics(
         filePath: string,
         tsconfigs: readonly string[],
-        typeScriptDiagnostics: FileDiagnosticsByProgram[],
-        groupsByTsconfig: ReadonlyMap<string, SvelteConfigGroup>
+        groupsByTsconfig: ReadonlyMap<string, SvelteConfigGroup>,
+        getTypeScriptDiagnostics: () => Diagnostic[] | Promise<Diagnostic[]>
     ): Promise<SvelteCheckFileDiagnostics> {
         const groups = [...new Set(tsconfigs.map((tsconfig) => groupsByTsconfig.get(tsconfig)!))];
         const key = normalizePath(filePath);
         const svelteDiagnostics = await Promise.all(
             groups.map(async (group) => (await group.diagnostics.get(key)) ?? [])
         );
-        const diagnostics: Diagnostic[] = [];
-        for (const {
-            program,
-            tsconfig,
-            diagnostics: projectDiagnostics,
-            semanticallyChecked
-        } of typeScriptDiagnostics) {
-            if (projectDiagnostics.length || semanticallyChecked) {
-                const document = this.getDocument(groupsByTsconfig.get(tsconfig)!, filePath);
-                diagnostics.push(
-                    ...(await postProcessSvelteDiagnostics(document, projectDiagnostics, program, {
-                        source: getSvelteFileSource(document),
-                        keepMapperDiagnostics: !this.sources.has('svelte'),
-                        unresolvedSvelteImports: semanticallyChecked
-                    }))
-                );
-            }
-        }
+        const tsDiagnostics = await getTypeScriptDiagnostics();
         return {
             filePath,
             text: this.getDocument(groups[0], filePath).getText(),
-            diagnostics: [
-                ...dedupeLspDiagnostics(svelteDiagnostics.flat()),
-                ...dedupeLspDiagnostics(diagnostics)
-            ]
+            diagnostics: dedupeLspDiagnostics([...svelteDiagnostics.flat(), ...tsDiagnostics])
         };
+    }
+
+    /**
+     * The Svelte compiler and CSS diagnostics with the Svelte config of each project that contains
+     * the file, and the TypeScript diagnostics, post-processed in each project. Identical
+     * diagnostics once.
+     */
+    private getSvelteFileDiagnostics(
+        filePath: string,
+        tsconfigs: readonly string[],
+        byProgram: FileDiagnosticsByProgram[],
+        groupsByTsconfig: ReadonlyMap<string, SvelteConfigGroup>
+    ): Promise<SvelteCheckFileDiagnostics> {
+        return this.collectSvelteFileDiagnostics(
+            filePath,
+            tsconfigs,
+            groupsByTsconfig,
+            async () => {
+                const diagnostics: Diagnostic[] = [];
+                for (const {
+                    program,
+                    tsconfig,
+                    diagnostics: raw,
+                    semanticallyChecked
+                } of byProgram) {
+                    if (!raw.length && !semanticallyChecked) {
+                        continue;
+                    }
+                    const document = this.getDocument(groupsByTsconfig.get(tsconfig)!, filePath);
+                    diagnostics.push(
+                        ...(await postProcessSvelteDiagnostics(document, raw, program, {
+                            source: getSvelteFileSource(document),
+                            keepMapperDiagnostics: !this.sources.has('svelte'),
+                            unresolvedSvelteImports: semanticallyChecked
+                        }))
+                    );
+                }
+                return diagnostics;
+            }
+        );
     }
 
     /**
@@ -741,43 +716,46 @@ export class SvelteCheckTs7 {
 
     /** Diagnostics without a file are reported for the tsconfig */
     private reportProjectDiagnostics(diagnostics: ApiDiagnostic[]): SvelteCheckFileDiagnostics[] {
-        const byFile = new Map<string, ApiDiagnostic[]>();
-        for (const diagnostic of diagnostics) {
-            const filePath = diagnostic.fileName ?? this.options.tsconfig;
-            byFile.set(filePath, [...(byFile.get(filePath) ?? []), diagnostic]);
-        }
-        return [...byFile].map(([filePath, fileDiagnostics]) => {
-            const lspDiagnostics = fileDiagnostics.map(toFileDiagnostic);
-            return {
-                filePath,
-                text: lspDiagnostics.some((diagnostic) => !diagnostic.data?.positionUnknown)
-                    ? readFileSync(filePath, 'utf-8')
-                    : '',
-                diagnostics: lspDiagnostics
-            };
-        });
+        const byFile = groupBy(diagnostics, (d) => d.fileName ?? this.options.tsconfig);
+        return Object.entries(byFile).map(([filePath, fileDiagnostics]) =>
+            toFileResult(filePath, fileDiagnostics.map(toFileDiagnostic))
+        );
     }
 }
 
+const CATEGORY_BY_SEVERITY: Record<number, number> = { 2: 0, 3: 3, 4: 2 };
+
 /** Adapt only for the shared infrastructure checks; no compiler API is used here. */
-function toCliInfrastructureDiagnostic(entry: SvelteCheckTs7CliDiagnostic): ApiDiagnostic {
-    const { diagnostic, filePath } = entry;
+function toCliInfrastructureDiagnostic({
+    diagnostic,
+    filePath
+}: SvelteCheckTs7CliDiagnostic): ApiDiagnostic {
     return {
         code: Number(diagnostic.code),
-        category:
-            diagnostic.severity === 2
-                ? 0
-                : diagnostic.severity === 3
-                  ? 3
-                  : diagnostic.severity === 4
-                    ? 2
-                    : 1,
+        category: CATEGORY_BY_SEVERITY[diagnostic.severity ?? 1] ?? 1,
         text: diagnostic.message,
         fileName: (filePath ?? undefined) as ApiDiagnostic['fileName'],
         pos: 0,
         end: 0,
         startPosition:
             filePath && !diagnostic.data?.positionUnknown ? diagnostic.range.start : undefined
+    };
+}
+
+function evictFile(group: SvelteConfigGroup, key: string, uri = pathToUrl(key)): void {
+    group.diagnostics.delete(key);
+    if (group.docManager.get(uri)) {
+        group.docManager.closeDocument(uri);
+    }
+}
+
+function toFileResult(filePath: string, diagnostics: Diagnostic[]): SvelteCheckFileDiagnostics {
+    return {
+        filePath,
+        text: diagnostics.some((diagnostic) => !diagnostic.data?.positionUnknown)
+            ? readFileSync(filePath, 'utf-8')
+            : '',
+        diagnostics
     };
 }
 
@@ -863,31 +841,16 @@ async function getScriptFileDiagnostics(
 
 /** The same diagnostic from several projects is reported once */
 function dedupeLspDiagnostics(diagnostics: Diagnostic[]): Diagnostic[] {
-    const seen = new Set<string>();
-    return diagnostics.filter((diagnostic) => {
-        const key = JSON.stringify([
-            diagnostic.range,
-            diagnostic.severity,
-            diagnostic.code,
-            diagnostic.source,
-            diagnostic.message
-        ]);
-        if (seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-        return true;
-    });
+    return dedupeBy(diagnostics, (d) => [d.range, d.severity, d.code, d.source, d.message]);
 }
 
 /** Without the ones inside others */
 function outermostDirectories(directories: string[]): string[] {
-    const sorted = [...new Set(directories.map((directory) => resolve(directory)))].sort();
     const result: string[] = [];
-    for (const directory of sorted) {
+    for (const directory of [...new Set(directories.map((d) => resolve(d)))].sort()) {
         // sorted, so a parent comes right before its subdirectories
         const parent = result[result.length - 1];
-        if (!parent || !(directory === parent || directory.startsWith(parent + sep))) {
+        if (!parent || !directory.startsWith(parent + sep)) {
             result.push(directory);
         }
     }
