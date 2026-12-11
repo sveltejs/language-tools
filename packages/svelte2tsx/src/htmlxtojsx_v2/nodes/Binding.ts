@@ -78,11 +78,10 @@ export function handleBinding(
         // the value becomes null, but we don't add it to the clause because it would introduce
         // worse DX for the 99% use case, and because null !== undefined which others might use to type the declaration.
         if (isGetSetBinding) {
-            const unwrappedSet = unwrapTypescriptNode(set);
             element.appendToStartEnd([
                 ...leadingComments,
                 '(',
-                [unwrappedSet.start, getEnd(unwrappedSet)],
+                [set.start, set.end],
                 `)(${element.name});`,
                 ...trailingComments
             ]);
