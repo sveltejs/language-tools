@@ -1,8 +1,9 @@
 ///<reference types="svelte" />
-;function $$render() {
-
-    import A;
+;
+    import A
     import C = require('');
+function $$render() {
+
 ;
 async () => {};
 return { props: /** @type {Record<string, never>} */ ({}), slots: {}, events: {} }}

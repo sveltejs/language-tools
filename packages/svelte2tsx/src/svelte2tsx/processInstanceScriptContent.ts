@@ -17,7 +17,6 @@ import { handleTypeAssertion } from './nodes/handleTypeAssertion';
 import { ImplicitStoreValues } from './nodes/ImplicitStoreValues';
 import { Generics } from './nodes/Generics';
 import { is$$SlotsDeclaration } from './nodes/slot';
-import { preprendStr } from '../utils/magic-string';
 import { moveAllInstanceImports } from './nodes/handleImportDeclaration';
 import { InterfacesAndTypes } from './nodes/InterfacesAndTypes';
 import { ModuleAst } from './processModuleScriptTag';
@@ -281,14 +280,6 @@ export function processInstanceScriptContent(
                 // Check if import is the event dispatcher
                 events.checkIfImportIsEventDispatcher(node as ts.ImportDeclaration);
                 break;
-            case SK.ImportEqualsDeclaration: {
-                // workaround for import statement completion
-                const end = node.getEnd() + astOffset;
-                if (str.original[end - 1] !== ';') {
-                    preprendStr(str, end, ';');
-                }
-                break;
-            }
             case SK.VariableDeclaration: {
                 const decl = node as ts.VariableDeclaration;
                 events.checkIfIsStringLiteralDeclaration(decl);

@@ -15,12 +15,12 @@ export function moveAllInstanceImports(
     spanMapGenerator?: SpanMapGenerator
 ) {
     let prepend = hasModuleScript ? '\n\n' : '\n';
-    const pending: ts.ImportDeclaration[] = [];
+    const pending: Array<ts.ImportDeclaration | ts.ImportEqualsDeclaration> = [];
     let lastMovedEnd: number | undefined;
     const adjustSpanMap = spanMapGenerator && !spanMapGenerator.declarationMode;
 
     for (const statement of tsAst.statements) {
-        if (ts.isImportDeclaration(statement)) {
+        if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) {
             pending.push(statement);
             continue;
         }
@@ -64,7 +64,7 @@ export function moveAllInstanceImports(
 
 function moveImportGroup(
     ts: TsFacade,
-    imports: ts.ImportDeclaration[],
+    imports: Array<ts.ImportDeclaration | ts.ImportEqualsDeclaration>,
     str: MagicString,
     astOffset: number,
     scriptStart: number,
