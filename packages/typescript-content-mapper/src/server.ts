@@ -8,7 +8,7 @@ import {
     internalHelpers,
     svelte2tsx,
     type SvelteCompiledToTsx,
-    type TsFacade
+    type TsgoFacade
 } from 'svelte2tsx/tsgo';
 import { createMessageConnection } from 'vscode-jsonrpc';
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js';
@@ -18,9 +18,14 @@ import { findTypeScript } from './typescript.js';
 // stdout is the protocol channel: only the message writer gets the real stdout. Everything else
 // written to it (`console.log` and `process.stdout.write` in svelte2tsx, a Svelte config or its
 // plugins) goes to stderr, where TS ignores it.
+let closed = false;
 const writeStdout = process.stdout.write.bind(process.stdout);
 const protocolOutput = new Writable({
     write(chunk, encoding, callback) {
+        if (closed) {
+            callback();
+            return;
+        }
         writeStdout(chunk, encoding, callback);
     }
 });
@@ -31,6 +36,15 @@ function startServer() {
         new StreamMessageReader(process.stdin),
         new StreamMessageWriter(protocolOutput)
     );
+
+    connection.onClose(() => {
+        closed = true;
+        connection.dispose();
+        for (const facade of typescriptFacades.values()) {
+            facade.then((f) => f.dispose()).catch(() => {});
+        }
+        typescriptFacades.clear();
+    });
 
     connection.onRequest(
         'initialize',
@@ -93,6 +107,9 @@ function startServer() {
 
             const svelteOptions = await (project?.svelteOptions ??
                 loadProjectSvelteConfig(path.dirname(fileName)).then((c) => c.compilerOptions));
+            if (closed) {
+                return { text: '', extension: '.js', diagnostics: [] };
+            }
             const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
@@ -127,6 +144,9 @@ function startServer() {
                 diagnostics: []
             };
         } catch (error: any) {
+            if (closed) {
+                return { text: '', extension: '.js', diagnostics: [] };
+            }
             const scriptTags = internalHelpers.extractScriptTags(
                 content,
                 context && {
@@ -197,14 +217,14 @@ interface ProjectContext {
     isSvelte3: boolean;
     globalTypes: string[];
     /** The facade svelte2tsx parses the scripts with: TypeScript 7's */
-    typescript: TsFacade;
+    typescript: TsgoFacade;
 }
 
 const require = createRequire(import.meta.url);
 const mapperDir = path.dirname(fileURLToPath(import.meta.url));
 const svelte2tsxDir = path.dirname(require.resolve('svelte2tsx/package.json'));
 /** Keyed by the TypeScript package directory, so projects using the same TypeScript share it */
-const typescriptFacades = new Map<string, Promise<TsFacade>>();
+const typescriptFacades = new Map<string, Promise<TsgoFacade>>();
 
 async function createProjectContext(resolveTarget: string): Promise<ProjectContext> {
     const paths = [path.dirname(resolveTarget), mapperDir];
@@ -228,7 +248,7 @@ async function createProjectContext(resolveTarget: string): Promise<ProjectConte
  *
  * Throws if there is none; the transform then reports that as a diagnostic.
  */
-function getTypeScriptFacade(paths: string[]): Promise<TsFacade> {
+function getTypeScriptFacade(paths: string[]): Promise<TsgoFacade> {
     const { packageDir, version } = findTypeScript(paths);
     return getOrCreate(typescriptFacades, packageDir, async () => {
         const typescript = await createTsgoFacade({ typescript: packageDir });

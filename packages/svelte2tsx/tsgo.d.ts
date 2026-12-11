@@ -23,8 +23,10 @@ export function svelte2tsx(
  */
 export interface TsgoFacade extends TsFacade {
     /**
-     * Closes the `tsc --api` process the facade spawned, if any.
-     * Using the facade afterwards spawns a new one.
+     * Cancels any queued or waiting batched transforms (rejecting their promises), flushes
+     * pending remote source-file releases, and closes the `tsc --api` process the facade
+     * spawned, if any. After `dispose()`, none of the previous work runs and no timer or child
+     * process keeps Node alive. Using the facade afterwards spawns a fresh process.
      */
     dispose(): void;
 }

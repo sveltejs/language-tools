@@ -5,6 +5,7 @@ import { Node } from 'estree-walker';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
 import { mapCopy, SpanMapGenerator } from '../../utils/spanMap';
 import { throwError } from '../utils/error';
+import { createGenericsParseRequest, getGenericsAttr, parseScriptRequest } from '../utils/tsAst';
 
 export class Generics {
     /**
@@ -29,7 +30,7 @@ export class Generics {
         script: Node,
         private spanMapGenerator?: SpanMapGenerator
     ) {
-        this.genericsAttr = script.attributes.find((attr) => attr.name === 'generics');
+        this.genericsAttr = getGenericsAttr(script);
         const generics = this.genericsAttr?.value[0]?.raw as string | undefined;
         if (generics) {
             const typeParameters = this.getGenericTypeParameters(generics);
@@ -66,12 +67,7 @@ export class Generics {
     }
 
     private getGenericTypeParameters(rawGenericsAttr: string) {
-        const sourceFile = this.ts.createSourceFile(
-            'index.ts',
-            `<${rawGenericsAttr}>() => {}`,
-            this.ts.ScriptTarget.Latest,
-            true
-        );
+        const sourceFile = parseScriptRequest(this.ts, createGenericsParseRequest(rawGenericsAttr));
         const firstStatement = sourceFile.statements[0];
 
         if (!firstStatement || !this.ts.isExpressionStatement(firstStatement)) {

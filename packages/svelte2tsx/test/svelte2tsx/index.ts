@@ -3,6 +3,7 @@ import { VERSION } from 'svelte/compiler';
 import { facadeMembers } from '../../src/facade';
 import { createTsgoFacade, type Ts7Api } from '../../src/tsgo-facade';
 import './infer';
+import './tsgo-batch';
 import { svelte2tsx } from '../build';
 import { get_svelte2tsx_config, test_samples } from '../helpers';
 

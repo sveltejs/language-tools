@@ -2,7 +2,13 @@ import MagicString from 'magic-string';
 import { Node } from 'estree-walker';
 import type ts from 'typescript';
 import type { TsFacade } from '../facade';
-import { getBinaryAssignmentExpr, isNotPropertyNameOfImport, moveNode } from './utils/tsAst';
+import {
+    createScriptParseRequest,
+    getBinaryAssignmentExpr,
+    isNotPropertyNameOfImport,
+    moveNode,
+    parseScriptRequest
+} from './utils/tsAst';
 import { ExportedNames, is$$PropsDeclaration } from './nodes/ExportedNames';
 import { ImplicitTopLevelNames } from './nodes/ImplicitTopLevelNames';
 import { ComponentEvents, is$$EventsDeclaration } from './nodes/ComponentEvents';
@@ -58,14 +64,7 @@ export function processInstanceScriptContent(
     spanMapGenerator: SpanMapGenerator | undefined = undefined
 ): InstanceScriptProcessResult {
     const htmlx = str.original;
-    const scriptContent = htmlx.substring(script.content.start, script.content.end);
-    const tsAst = ts.createSourceFile(
-        'component.ts.svelte',
-        scriptContent,
-        ts.ScriptTarget.Latest,
-        true,
-        ts.ScriptKind.TS
-    );
+    const tsAst = parseScriptRequest(ts, createScriptParseRequest(ts, htmlx, script, false));
     const astOffset = script.content.start;
     const exportedNames = new ExportedNames(
         ts,
