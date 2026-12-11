@@ -25,6 +25,13 @@ export function fixImportEdits(
     document: TextDocumentView,
     options: ImportEditOptions
 ): CompletionItem {
+    if (
+        typeof item.data === 'object' &&
+        !Array.isArray(item.data) &&
+        item.data?.isImportStatementCompletion
+    ) {
+        return { ...item, additionalTextEdits: undefined };
+    }
     const edits = item.additionalTextEdits;
     if (!edits?.length) {
         return item;
