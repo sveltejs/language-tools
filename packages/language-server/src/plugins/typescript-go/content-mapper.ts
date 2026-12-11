@@ -22,19 +22,14 @@ export interface ContentMapperConfigCheck {
 export function findContentMapperCandidates(
     workspaceFolders: readonly WorkspaceFolder[]
 ): string[] {
-    const candidates: string[] = [];
-    for (const folder of workspaceFolders) {
+    return workspaceFolders.flatMap((folder) => {
         const folderPath = urlToPath(folder.uri);
-        if (!folderPath) {
-            continue;
-        }
-        for (const configFile of findProjectConfigs(path.resolve(folderPath))) {
-            if (mentionsSvelteContentMapper(configFile, new Set())) {
-                candidates.push(configFile);
-            }
-        }
-    }
-    return candidates;
+        return folderPath
+            ? findProjectConfigs(path.resolve(folderPath)).filter((configFile) =>
+                  mentionsSvelteContentMapper(configFile, new Set())
+              )
+            : [];
+    });
 }
 
 function mentionsSvelteContentMapper(configFile: string, visited: Set<string>): boolean {

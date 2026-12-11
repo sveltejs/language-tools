@@ -4,23 +4,20 @@ import {
     DocumentDiagnosticParams,
     DocumentDiagnosticReport,
     DocumentHighlight,
-    DocumentHighlightParams,
-    DocumentSymbol,
     DocumentSymbolParams,
     Position,
     PrepareRenameParams,
     PrepareRenameResult,
-    SymbolInformation,
     TextDocumentIdentifier,
     TextDocumentPositionParams
 } from 'vscode-languageserver';
 import { DocumentManager, getNodeIfIsInHTMLStartTag } from '../../../lib/documents';
-import { dedupeStartTagCompletions, TsgoCompletionResult } from './completions';
-import { getLostDocumentSymbols, mergeDocumentSymbols } from './documentSymbols';
 import { Logger } from '../../../logger';
 import { TemplateAstLoader } from '../../svelte/TemplateASTLoader';
 import { TsApiService } from '../TsApiService';
-import { TsgoDiagnosticCode, transformDiagnosticReport } from './diagnostics';
+import { dedupeStartTagCompletions, TsgoCompletionResult } from './completions';
+import { TsgoDiagnosticCode, transformDiagnostics } from './diagnostics';
+import { getLostDocumentSymbols, mergeDocumentSymbols } from './documentSymbols';
 import {
     transformHover,
     transformInlayHints,
@@ -29,8 +26,8 @@ import {
     transformSignatureHelp
 } from './languageFeatures';
 import { StoreBinding, TsgoStores } from './stores';
-import { relocateVirtualCodeDiagnostics } from './virtualCodeDiagnostics';
 import { addUnresolvedSvelteImports, findUnresolvedSvelteImports } from './unresolvedSvelteImports';
+import { relocateVirtualCodeDiagnostics } from './virtualCodeDiagnostics';
 
 export { StoreBindingRequest } from './stores';
 export type { StoreBinding } from './stores';
@@ -53,16 +50,6 @@ export interface TransformTsgoResponseParams<P = unknown, R = unknown> {
     method: string;
     params: P;
     result: R;
-}
-
-interface MultiDocumentHighlightParams {
-    textDocument: TextDocumentIdentifier;
-    position: Position;
-}
-
-interface MultiDocumentHighlight {
-    uri: string;
-    highlights: DocumentHighlight[];
 }
 
 export interface TsgoResponseTransformerHost {
@@ -100,25 +87,31 @@ export class TsgoResponseTransformer {
                         result as DocumentDiagnosticReport
                     );
                 case 'textDocument/documentHighlight':
-                    return await this.transformDocumentHighlight(
-                        params as DocumentHighlightParams,
-                        result as DocumentHighlight[] | null
-                    );
                 case 'custom/textDocument/multiDocumentHighlight':
-                    return await this.transformMultiDocumentHighlight(
-                        params as MultiDocumentHighlightParams,
-                        result as MultiDocumentHighlight[] | null
+                    return await this.transformDocumentHighlight(
+                        params as TextDocumentPositionParams,
+                        result,
+                        method === 'custom/textDocument/multiDocumentHighlight'
                     );
                 case 'textDocument/completion':
                     return await this.transformCompletion(
                         params as CompletionParams,
                         result as TsgoCompletionResult
                     );
-                case 'textDocument/documentSymbol':
-                    return await this.transformDocumentSymbols(
-                        params as DocumentSymbolParams,
-                        result as DocumentSymbol[] | SymbolInformation[] | null
+                case 'textDocument/documentSymbol': {
+                    // TS7 drops instance script symbols (nested in unmapped `$$render`), add them back
+                    const document = this.docManager.get(
+                        (params as DocumentSymbolParams).textDocument.uri
                     );
+                    if (!document || !this.tsApi) {
+                        return result;
+                    }
+                    return mergeDocumentSymbols(
+                        result as any,
+                        await getLostDocumentSymbols(this.tsApi, document),
+                        document.uri
+                    );
+                }
                 case 'textDocument/signatureHelp':
                     return transformSignatureHelp(result as any);
                 case 'textDocument/hover':
@@ -128,17 +121,15 @@ export class TsgoResponseTransformer {
                 case 'textDocument/typeDefinition':
                     return transformLocations(result as any);
                 case 'textDocument/definition':
-                case 'textDocument/implementation': {
-                    const locations = transformLocations(result as any);
-                    return this.stores
-                        ? await this.stores.definition(params as any, locations)
-                        : locations;
-                }
+                case 'textDocument/implementation':
                 case 'textDocument/references': {
                     const locations = transformLocations(result as any);
-                    return this.stores
+                    if (!this.stores) {
+                        return locations;
+                    }
+                    return method === 'textDocument/references'
                         ? await this.stores.references(params as any, locations)
-                        : locations;
+                        : await this.stores.definition(params as any, locations);
                 }
                 case 'textDocument/prepareRename': {
                     const prepareParams = params as PrepareRenameParams;
@@ -191,42 +182,35 @@ export class TsgoResponseTransformer {
         report: DocumentDiagnosticReport
     ): Promise<DocumentDiagnosticReport> {
         const document = this.docManager.get(params.textDocument.uri);
-        // can happen for diagnostics of tabs that aren't opened (yet)
-        if (!document || !report) {
+        // `!document` can happen for tabs not opened yet; `'unchanged'` keeps the last transformed full report
+        if (!document || report?.kind !== 'full') {
             return report;
         }
+        const log = (msg: string) => (error: unknown) => {
+            Logger.error(msg, error);
+            return undefined;
+        };
 
-        const hasVirtualCodeProblems =
-            report.kind === 'full' &&
-            report.items.some((d) => d.code === TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS);
         const virtualCode =
-            hasVirtualCodeProblems && this.tsApi
+            this.tsApi &&
+            report.items.some((d) => d.code === TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS)
                 ? await relocateVirtualCodeDiagnostics(this.tsApi, document, () =>
                       this.astLoader.loadTemplateAst(document)
-                  ).catch((error) => {
-                      Logger.error('Error placing virtual code diagnostics', error);
-                      return undefined;
-                  })
+                  ).catch(log('Error placing virtual code diagnostics'))
                 : undefined;
 
-        const transformed = transformDiagnosticReport(report, { document, virtualCode });
-        if (transformed.kind !== 'full' || !this.tsApi) {
-            return transformed;
+        let items = transformDiagnostics(report.items, { document, virtualCode });
+        if (this.tsApi) {
+            const unresolved = await findUnresolvedSvelteImports(
+                this.tsApi,
+                document.uri,
+                document.getText()
+            ).catch(log('Error checking the Svelte imports'));
+            if (unresolved) {
+                items = addUnresolvedSvelteImports(items, unresolved);
+            }
         }
-        const unresolved = await findUnresolvedSvelteImports(
-            this.tsApi,
-            document.uri,
-            document.getText()
-        ).catch((error) => {
-            Logger.error('Error checking the Svelte imports', error);
-            return undefined;
-        });
-        return unresolved
-            ? {
-                  ...transformed,
-                  items: addUnresolvedSvelteImports(transformed.items, unresolved)
-              }
-            : transformed;
+        return { ...report, items };
     }
 
     /** Only forwarded by the client at start tag positions, see `dedupeStartTagCompletions` */
@@ -254,54 +238,26 @@ export class TsgoResponseTransformer {
     }
 
     /**
-     * TS7 drops the symbols of the instance script (they are nested in svelte2tsx's unmapped
-     * `$$render` function), so they are added from the virtual code, see `getLostDocumentSymbols`.
-     */
-    private async transformDocumentSymbols(
-        params: DocumentSymbolParams,
-        result: DocumentSymbol[] | SymbolInformation[] | null
-    ): Promise<DocumentSymbol[] | SymbolInformation[] | null> {
-        const document = this.docManager.get(params.textDocument.uri);
-        if (!document || !this.tsApi) {
-            return result;
-        }
-        const lost = await getLostDocumentSymbols(this.tsApi, document);
-        return mergeDocumentSymbols(result, lost, params.textDocument.uri);
-    }
-
-    /**
      * VS Code only asks one highlight provider (the first that returns a non-empty result).
      * So instead of letting the Svelte and TS7 providers compete, the Svelte client defers to
      * TS7 and we merge here, with the same precedence as in TS6 mode: Svelte syntax
      * (blocks, tags, HTML tags, CSS) first, TypeScript otherwise.
      */
     private async transformDocumentHighlight(
-        params: DocumentHighlightParams,
-        result: DocumentHighlight[] | null
-    ): Promise<DocumentHighlight[] | null> {
+        params: TextDocumentPositionParams,
+        result: unknown,
+        multi: boolean
+    ): Promise<unknown> {
         if (!this.docManager.get(params.textDocument.uri)) {
             return result;
         }
-        const svelteHighlights = await this.host.findDocumentHighlight(
+        const highlights = await this.host.findDocumentHighlight(
             params.textDocument,
             params.position
         );
-        return svelteHighlights?.length ? svelteHighlights : result;
-    }
-
-    private async transformMultiDocumentHighlight(
-        params: MultiDocumentHighlightParams,
-        result: MultiDocumentHighlight[] | null
-    ): Promise<MultiDocumentHighlight[] | null> {
-        if (!this.docManager.get(params.textDocument.uri)) {
+        if (!highlights?.length) {
             return result;
         }
-        const svelteHighlights = await this.host.findDocumentHighlight(
-            params.textDocument,
-            params.position
-        );
-        return svelteHighlights?.length
-            ? [{ uri: params.textDocument.uri, highlights: svelteHighlights }]
-            : result;
+        return multi ? [{ uri: params.textDocument.uri, highlights }] : highlights;
     }
 }

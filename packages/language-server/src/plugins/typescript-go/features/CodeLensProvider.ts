@@ -4,21 +4,15 @@ import { Document } from '../../../lib/documents';
 import { LSConfigManager } from '../../../ls-config';
 import { CodeLensProvider } from '../../interfaces';
 import { TsApiService } from '../TsApiService';
-import { TsGoComponentReferenceProvider } from './FindComponentReferencesProvider';
+import { findComponentReferences } from './FindComponentReferencesProvider';
 
 export class TsGoCodeLensProvider implements CodeLensProvider {
     private readonly tsApiService: TsApiService;
     private readonly configManager: LSConfigManager;
-    private readonly componentReferenceProvider: TsGoComponentReferenceProvider;
 
-    constructor(
-        tsApiService: TsApiService,
-        configManager: LSConfigManager,
-        componentReferenceProvider: TsGoComponentReferenceProvider
-    ) {
+    constructor(tsApiService: TsApiService, configManager: LSConfigManager) {
         this.tsApiService = tsApiService;
         this.configManager = configManager;
-        this.componentReferenceProvider = componentReferenceProvider;
     }
 
     async getCodeLens(document: Document): Promise<CodeLens[] | null> {
@@ -55,8 +49,10 @@ export class TsGoCodeLensProvider implements CodeLensProvider {
         cancellationToken?: CancellationToken
     ): Promise<CodeLens> {
         const locations =
-            (await this.componentReferenceProvider.findComponentReferencesForCodeLens(
+            (await findComponentReferences(
+                this.tsApiService,
                 textDocument.uri,
+                false,
                 cancellationToken
             )) ?? [];
 
