@@ -5,6 +5,8 @@ const GENERATE_LENGTH = 1;
 const ORIGINAL_LENGTH = 3;
 const FEATURES_FLAGS = 5;
 const QUOTE = '"'.charCodeAt(0);
+const DEFAULT_MARKER_PREFIX = 'Ω#';
+const DEFAULT_MARKER_REGEX = /\/\*Ω#(\d+)Ω\*\//g;
 
 /**
  * Generates TypeScript 7's span map and diagnostic directives for the svelte2tsx output.
@@ -30,7 +32,7 @@ const QUOTE = '"'.charCodeAt(0);
  * Generated helper code stays unmapped.
  */
 export class SpanMapGenerator {
-    private spans: Span[] = [];
+    private spans = new Map<number, { end: number; features?: SpanMapFeature }>();
     private ignoreMappings = new Set<number>();
     private annotations: Annotation[] = [];
     private readonly markerPrefix: string;
@@ -42,12 +44,15 @@ export class SpanMapGenerator {
         options: { declarationMode?: boolean } = {}
     ) {
         // Markers are stripped from the output; make sure user code can't contain one
-        let prefix = 'Ω#';
+        let prefix = DEFAULT_MARKER_PREFIX;
         while (original.includes('/*' + prefix)) {
             prefix = 'Ω' + prefix;
         }
         this.markerPrefix = prefix;
-        this.markerRegex = new RegExp(`/\\*${prefix}(\\d+)Ω\\*/`, 'g');
+        this.markerRegex =
+            prefix === DEFAULT_MARKER_PREFIX
+                ? DEFAULT_MARKER_REGEX
+                : new RegExp(`/\\*${prefix}(\\d+)Ω\\*/`, 'g');
         this.declarationMode = !!options.declarationMode;
     }
 
@@ -56,7 +61,7 @@ export class SpanMapGenerator {
      * The span is defined by its start and end positions in the original source code.
      */
     addSourceSpan(start: number, end: number, options?: { features?: SpanMapFeature }) {
-        this.spans.push({ start, end, features: options?.features });
+        this.spans.set(start, { end, features: options?.features });
     }
 
     ignoreMappingForPosition(start: number) {
@@ -105,20 +110,6 @@ export class SpanMapGenerator {
     }
 
     /**
-     * Returns `text`, generated code that repeats the original text at `originalStart` (a prop name
-     * or type copied into the props type, a type parameter copied into a signature, ...), marked so
-     * that it maps verbatim to it. Only in declaration mode, where declaration maps need it; a type
-     * checking span map would get duplicate references and rename locations from it. The segment
-     * has no language features. Returns `text` unchanged if it isn't the original text there.
-     */
-    mapCopy(text: string, originalStart: number): string {
-        if (!this.declarationMode) {
-            return text;
-        }
-        return this.mapVerbatim(text, originalStart, SpanMapFeature.None);
-    }
-
-    /**
      * Returns `text` marked so that the `Ignore` directive of a surrounding ignore region doesn't
      * apply to it: its diagnostics stay unmapped, for the post-processing of the language server.
      */
@@ -149,7 +140,7 @@ export class SpanMapGenerator {
      * Reads the markers from the final text, strips them, and returns the text, its span map and
      * its diagnostic directives
      */
-    generate(str: MagicString): SpanMapOutput {
+    generate(str: MagicString) {
         const marked = str.toString();
         const markers = this.readMarkers(marked);
         const shift = new PositionShift(markers.removed);
@@ -170,10 +161,11 @@ export class SpanMapGenerator {
             }
         }
 
+        const shiftRange = ([start, end]: Range): Range => [shift.map(start), shift.map(end)];
         const directives = createIgnoreDirectives(
             code,
-            markers.keep.map(([start, end]) => [shift.map(start), shift.map(end)]),
-            markers.ignore.map(([start, end]) => [shift.map(start), shift.map(end)]),
+            markers.keep.map(shiftRange),
+            markers.ignore.map(shiftRange),
             mappings
         );
         const checked = checkSpanMap(str.original, code, mappings, directives);
@@ -185,7 +177,7 @@ export class SpanMapGenerator {
                 ? { unusedExpectDirectiveDiagnostics: [], directives: checked.directives }
                 : undefined,
             issues: checked.issues.length ? checked.issues : undefined,
-            generateMap(options) {
+            generateMap(options: Parameters<MagicString['generateDecodedMap']>[0]) {
                 const map = str.generateDecodedMap(options);
                 if (markers.removed.length) {
                     map.mappings = shift.applyToDecodedMappings(map.mappings, marked, code);
@@ -200,6 +192,9 @@ export class SpanMapGenerator {
         const segments: SpanMapping[] = [];
         const keep: Range[] = [];
         const ignore: Range[] = [];
+        if (!this.annotations.length) {
+            return { removed, segments, keep, ignore };
+        }
         const open = new Map<number, number>();
 
         this.markerRegex.lastIndex = 0;
@@ -249,10 +244,6 @@ export class SpanMapGenerator {
     private deriveMappings(str: MagicString, generatedCode: string): SpanMapping[] {
         const mappings: SpanMapping[] = [];
         const { generated, original } = getHiresSegments(str);
-        const sourceSpanMap = new Map<number, Span>();
-        for (const span of this.spans) {
-            sourceSpanMap.set(span.start, span);
-        }
 
         let current: SpanMapping | undefined;
         for (let segmentIndex = 0; segmentIndex < generated.length; segmentIndex++) {
@@ -262,7 +253,7 @@ export class SpanMapGenerator {
                 current = undefined;
                 continue;
             }
-            const sourceSpan = sourceSpanMap.get(originalStart);
+            const sourceSpan = this.spans.get(originalStart);
 
             const sourceChar = str.original.charCodeAt(originalStart);
             const sameChar = generatedCode.charCodeAt(generatedStart) === sourceChar;
@@ -378,9 +369,8 @@ function isAfterAtom(current: SpanMapping, generatedStart: number, originalStart
 /**
  * The segments of MagicString's `hires` source map as offsets, without computing the map: per
  * character (line breaks included) for unedited chunks, at the start and at each further line
- * start for edited ones. Uses
- * MagicString's chunk list, which isn't public API (MagicString is bundled, so the version is fixed;
- * the span map tests cover it).
+ * start for edited ones. Uses MagicString's chunk list, which isn't public API (MagicString is
+ * bundled, so the version is fixed; the span map tests cover it).
  */
 function getHiresSegments(str: MagicString) {
     const generated: number[] = [];
@@ -421,17 +411,6 @@ interface Chunk {
     next: Chunk | null;
 }
 
-export interface SpanMapOutput {
-    /** The generated code, without markers */
-    code: string;
-    mappings: SpanMapping[];
-    diagnosticDirectives: DiagnosticDirectives | undefined;
-    /** Invalid segments or directives that were dropped. Should never happen */
-    issues: string[] | undefined;
-    /** MagicString's source map, for `code` */
-    generateMap(options: Parameters<MagicString['generateDecodedMap']>[0]): SourceMap;
-}
-
 type Range = [start: number, end: number];
 
 type Annotation =
@@ -467,6 +446,10 @@ function overlay(derived: SpanMapping[], explicit: SpanMapping[]): SpanMapping[]
         const end = segment[0] + segment[1];
         while (first < top.length && top[first][0] + top[first][1] <= segment[0]) {
             first++;
+        }
+        if (first >= top.length || top[first][0] >= end) {
+            result.push(segment);
+            continue;
         }
         let pieces = [segment];
         for (let i = first; i < top.length && top[i][0] < end; i++) {
@@ -507,8 +490,6 @@ function slice(segment: SpanMapping, from: number, to: number): SpanMapping {
 
 /** Maps positions of the text with markers to positions of the text without them */
 class PositionShift {
-    /** Start of each removed range, in the text with markers */
-    private starts: number[] = [];
     /** Characters removed up to and including each range */
     private removedUntil: number[] = [];
 
@@ -516,7 +497,6 @@ class PositionShift {
         let total = 0;
         for (const [start, end] of removed) {
             total += end - start;
-            this.starts.push(start);
             this.removedUntil.push(total);
         }
     }
@@ -524,11 +504,11 @@ class PositionShift {
     map(position: number): number {
         // last range starting before position
         let low = 0;
-        let high = this.starts.length - 1;
+        let high = this.removed.length - 1;
         let index = -1;
         while (low <= high) {
             const mid = (low + high) >> 1;
-            if (this.starts[mid] < position) {
+            if (this.removed[mid][0] < position) {
                 index = mid;
                 low = mid + 1;
             } else {
@@ -611,25 +591,15 @@ function createIgnoreDirectives(
         }
         const regionEnd = nextEnd + IGNORE_END_COMMENT.length;
         if (depth > 0 && --depth === 0) {
-            const last = regions[regions.length - 1];
-            if (last && last[1] >= regionStart) {
-                last[1] = regionEnd;
-            } else {
-                regions.push([regionStart, regionEnd]);
-            }
+            regions.push([regionStart, regionEnd]);
         }
         nextEnd = code.indexOf(IGNORE_END_COMMENT, regionEnd);
     }
 
     const sortedKeep = [...keep].sort((a, b) => a[0] - b[0]);
-    const ranges: Range[] = [];
+    const ranges: Range[] = ignore.filter(([start, end]) => start < end);
     for (const region of regions) {
         ranges.push(...subtract(region, sortedKeep));
-    }
-    for (const range of ignore) {
-        if (range[0] < range[1]) {
-            ranges.push(range);
-        }
     }
     ranges.sort((a, b) => a[0] - b[0]);
 
@@ -718,7 +688,7 @@ function getSegmentIssue(
     [virtualStart, virtualLength, originalStart, originalLength, kind, features]: SpanMapping,
     previousEnd: number
 ): string | undefined {
-    if (![virtualStart, virtualLength, originalStart, originalLength].every(isNonNegativeInt)) {
+    if (!allNonNegativeInts(virtualStart, virtualLength, originalStart, originalLength)) {
         return 'invalid number';
     }
     if (virtualLength === 0) {
@@ -747,13 +717,15 @@ function getSegmentIssue(
     if (features !== undefined && (!isNonNegativeInt(features) || features & ~SpanMapFeature.All)) {
         return 'invalid features';
     }
-    if (
-        kind === SpanMapKind.Verbatim &&
-        (virtualLength !== originalLength ||
-            code.slice(virtualStart, virtualStart + virtualLength) !==
-                original.slice(originalStart, originalStart + originalLength))
-    ) {
-        return 'verbatim text differs';
+    if (kind === SpanMapKind.Verbatim) {
+        if (virtualLength !== originalLength) {
+            return 'verbatim text differs';
+        }
+        for (let i = 0; i < virtualLength; i++) {
+            if (code.charCodeAt(virtualStart + i) !== original.charCodeAt(originalStart + i)) {
+                return 'verbatim text differs';
+            }
+        }
     }
     return undefined;
 }
@@ -771,7 +743,7 @@ function getDirectiveIssue(
     ]: MappedDiagnosticDirective,
     previousEnd: number
 ): string | undefined {
-    if (![originalStart, originalLength, virtualStart, virtualEnd].every(isNonNegativeInt)) {
+    if (!allNonNegativeInts(originalStart, originalLength, virtualStart, virtualEnd)) {
         return 'invalid number';
     }
     if (virtualStart >= virtualEnd || virtualEnd > code.length) {
@@ -788,6 +760,10 @@ function getDirectiveIssue(
         return 'unexpected policy';
     }
     return undefined;
+}
+
+function allNonNegativeInts(a: number, b: number, c: number, d: number) {
+    return isNonNegativeInt(a) && isNonNegativeInt(b) && isNonNegativeInt(c) && isNonNegativeInt(d);
 }
 
 function isNonNegativeInt(value: number) {
@@ -807,21 +783,9 @@ function codePointLength(text: string, index: number): 1 | 2 {
 }
 
 function addFlag(span: SpanMapping, features: SpanMapFeature | undefined) {
-    if (features === undefined) {
-        return;
+    if (features !== undefined) {
+        span[FEATURES_FLAGS] = (span[FEATURES_FLAGS] ?? 0) | features;
     }
-    const existingFlags = span[5];
-    if (existingFlags === undefined) {
-        span[FEATURES_FLAGS] = features;
-    } else {
-        span[FEATURES_FLAGS] = existingFlags | features;
-    }
-}
-
-interface Span {
-    start: number;
-    end: number;
-    features: SpanMapFeature | undefined;
 }
 
 /** Returns `text` mapped to `original` (see `SpanMapGenerator.mapGenerated`) if span maps are generated */
@@ -835,17 +799,21 @@ export function mapGenerated(
 }
 
 /**
- * Returns `text`, a copy of the original text at `originalStart`, mapped verbatim to it if span maps
- * are generated in declaration mode (see `SpanMapGenerator.mapCopy`)
+ * Returns `text`, generated code that repeats the original text at `originalStart` (a prop name
+ * or type copied into the props type, a type parameter copied into a signature, ...), marked so
+ * that it maps verbatim to it. Only in declaration mode, where declaration maps need it; a type
+ * checking span map would get duplicate references and rename locations from it. The segment
+ * has no language features. Returns `text` unchanged if it isn't the original text there.
  */
 export function mapCopy(
     spanMapGenerator: SpanMapGenerator | undefined,
     text: string,
     originalStart: number | undefined
 ): string {
-    return spanMapGenerator && originalStart !== undefined
-        ? spanMapGenerator.mapCopy(text, originalStart)
-        : text;
+    if (!spanMapGenerator?.declarationMode || originalStart === undefined) {
+        return text;
+    }
+    return spanMapGenerator.mapVerbatim(text, originalStart, SpanMapFeature.None);
 }
 
 export enum SpanMapKind {
@@ -910,8 +878,3 @@ export type MappedDiagnosticDirective = [
     policy: DiagnosticDirectivePolicy,
     unusedExpectDirectiveIndex?: number
 ];
-
-export interface DiagnosticDirectives {
-    unusedExpectDirectiveDiagnostics: Array<{ code: number; messageText: string }>;
-    directives: MappedDiagnosticDirective[];
-}

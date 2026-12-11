@@ -130,17 +130,18 @@ export function processInstanceScriptContent(
     };
 
     const handleIdentifier = (ident: ts.Identifier, parent: ts.Node) => {
-        spanMapGenerator?.addSourceSpan(astOffset + ident.getStart(), astOffset + ident.end);
+        spanMapGenerator?.addSourceSpan(astOffset + ident.getStart(tsAst), astOffset + ident.end);
 
-        if (ident.text === '$$props') {
+        const text = ident.text;
+        if (text === '$$props') {
             uses$$props = true;
             return;
         }
-        if (ident.text === '$$restProps') {
+        if (text === '$$restProps') {
             uses$$restProps = true;
             return;
         }
-        if (ident.text === '$$slots') {
+        if (text === '$$slots') {
             uses$$slots = true;
             return;
         }
@@ -151,11 +152,11 @@ export function processInstanceScriptContent(
 
         //if we are in a variable declaration and the identifier is `props` we check the initializer
         if (
-            ident.text === 'props' &&
+            text === 'props' &&
             variableDeclarationNode &&
             variableDeclarationNode.initializer &&
             ts.isCallExpression(variableDeclarationNode.initializer) &&
-            variableDeclarationNode.initializer.getText() === '$props()'
+            variableDeclarationNode.initializer.getText(tsAst) === '$props()'
         ) {
             isPropsDeclarationRune = true;
         }
@@ -166,13 +167,12 @@ export function processInstanceScriptContent(
                 (!ts.isBindingElement(ident.parent) || ident.parent.name == ident)
             ) {
                 // we are a key, not a name, so don't care
-                if (ident.text.startsWith('$') || scope == rootScope) {
+                if (text.startsWith('$') || scope == rootScope) {
                     // track all top level declared identifiers and all $ prefixed identifiers
-                    scope.declared.add(ident.text);
+                    scope.declared.add(text);
                 }
             }
         } else {
-            const text = ident.text;
             //track potential store usage to be resolved
             if (text.startsWith('$')) {
                 if (
@@ -192,15 +192,14 @@ export function processInstanceScriptContent(
                         ts.isCallExpression(parent.parent) &&
                         parent.parent.arguments.length === 0
                     ) {
-                        const text = parent.getText();
-                        isPropsId = text === '$props.id';
+                        isPropsId = parent.getText(tsAst) === '$props.id';
                     }
                     // Handle the const { ...props } = $props() case
                     const is_rune =
                         (text === '$props' || text === '$derived' || text === '$state') &&
                         ts.isCallExpression(parent) &&
                         ts.isVariableDeclaration(parent.parent) &&
-                        parent.parent.name.getText().includes(text.slice(1));
+                        parent.parent.name.getText(tsAst).includes(text.slice(1));
                     if (!is_rune) {
                         pendingStoreResolutions.push({ node: ident, parent, scope, isPropsId });
                     }
@@ -220,10 +219,13 @@ export function processInstanceScriptContent(
         spanMapGenerator
     );
 
-    const walk = (node: ts.Node, parent: ts.Node) => {
-        type onLeaveCallback = () => void;
-        const onLeaveCallbacks: onLeaveCallback[] = [];
+    const SK = ts.SyntaxKind;
+    // Reuse one callback for every recursive `forEachChild` call; safe because traversal is
+    // synchronous and each `walk` frame saves and restores `currentParent` around its children.
+    let currentParent: ts.Node = tsAst;
+    const walkChild = (child: ts.Node) => walk(child, currentParent);
 
+    const walk = (node: ts.Node, parent: ts.Node) => {
         if (rewriteExternalImports) {
             rewriteExternalImportsInNode(ts, node, rewriteExternalImports, (specifier, rewrite) => {
                 str.overwrite(
@@ -238,141 +240,146 @@ export function processInstanceScriptContent(
             exportedNames.hoistableInterfaces.analyzeInstanceScriptNode(node);
         }
 
-        generics.addIfIsGeneric(node);
-
-        if (is$$EventsDeclaration(ts, node)) {
-            events.setComponentEventsInterface(node, astOffset);
-        }
-        if (is$$SlotsDeclaration(ts, node)) {
-            uses$$SlotsInterface = true;
-        }
-        if (is$$PropsDeclaration(ts, node)) {
-            exportedNames.uses$$Props = true;
-            exportedNames.$$propsNameRange = [
-                node.name.getStart() + astOffset,
-                node.name.getEnd() + astOffset
-            ];
-        }
-
-        if (ts.isVariableStatement(node)) {
-            exportedNames.handleVariableStatement(node, parent);
-        }
-
-        if (ts.isFunctionDeclaration(node)) {
-            exportedNames.handleFunctionDeclaration(node, parent);
-        }
-
-        if (ts.isClassDeclaration(node)) {
-            exportedNames.handleExportFunctionOrClass(node);
-        }
+        let pushedScope = false;
+        let resetDeclaration = false;
+        let resetVarDecl = false;
+        let resetInterface = false;
 
         if (ts.isBlock(node) || ts.isFunctionLike(node)) {
             pushScope();
-            onLeaveCallbacks.push(() => popScope());
-        }
-
-        if (ts.isExportDeclaration(node)) {
-            exportedNames.handleExportDeclaration(node);
-        }
-
-        if (ts.isImportDeclaration(node)) {
-            // Check if import is the event dispatcher
-            events.checkIfImportIsEventDispatcher(node);
-        }
-
-        // workaround for import statement completion
-        if (ts.isImportEqualsDeclaration(node)) {
-            const end = node.getEnd() + astOffset;
-
-            if (str.original[end - 1] !== ';') {
-                preprendStr(str, end, ';');
-            }
-        }
-
-        if (ts.isVariableDeclaration(node)) {
-            events.checkIfIsStringLiteralDeclaration(node);
-            events.checkIfDeclarationInstantiatedEventDispatcher(node, astOffset, spanMapGenerator);
-            // Only top level declarations can be stores
-            if (node.parent?.parent?.parent === tsAst) {
-                implicitStoreValues.addVariableDeclaration(node);
-            }
-        }
-
-        if (ts.isCallExpression(node)) {
-            events.checkIfCallExpressionIsDispatch(node);
+            pushedScope = true;
         }
 
         if (ts.isVariableDeclaration(parent) && parent.name == node) {
             isDeclaration = true;
             variableDeclarationNode = parent;
-            onLeaveCallbacks.push(() => {
-                isDeclaration = false;
-                variableDeclarationNode = null;
-            });
+            resetDeclaration = true;
+            resetVarDecl = true;
         }
 
         if (ts.isBindingElement(parent) && parent.name == node) {
             isDeclaration = true;
-            onLeaveCallbacks.push(() => (isDeclaration = false));
+            resetDeclaration = true;
         }
 
-        if (ts.isImportClause(node)) {
-            isDeclaration = true;
-            onLeaveCallbacks.push(() => (isDeclaration = false));
-            implicitStoreValues.addImportStatement(node);
-        }
-
-        if (ts.isImportSpecifier(node)) {
-            implicitStoreValues.addImportStatement(node);
-        }
-
-        if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
-            interfacesAndTypes.node = node;
-            interfacesAndTypes.add(node);
-            onLeaveCallbacks.push(() => (interfacesAndTypes.node = null));
-        }
-
-        //handle stores etc
-        if (ts.isIdentifier(node)) {
-            handleIdentifier(node, parent);
-        }
-
-        //track implicit declarations in reactive blocks at the top level
-        if (
-            ts.isLabeledStatement(node) &&
-            parent == tsAst && //top level
-            node.label.text == '$' &&
-            node.statement
-        ) {
-            reactiveStatements.push(node);
-            const binaryExpression = getBinaryAssignmentExpr(ts, node);
-            if (binaryExpression) {
-                implicitTopLevelNames.add(node);
-                implicitStoreValues.addReactiveDeclaration(node);
+        switch (node.kind) {
+            case SK.Identifier:
+                handleIdentifier(node as ts.Identifier, parent);
+                break;
+            case SK.VariableStatement:
+                exportedNames.handleVariableStatement(node as ts.VariableStatement, parent);
+                break;
+            case SK.FunctionDeclaration:
+                exportedNames.handleFunctionDeclaration(node as ts.FunctionDeclaration, parent);
+                break;
+            case SK.ClassDeclaration:
+                exportedNames.handleExportFunctionOrClass(node as ts.ClassDeclaration);
+                break;
+            case SK.ExportDeclaration:
+                exportedNames.handleExportDeclaration(node as ts.ExportDeclaration);
+                break;
+            case SK.ImportDeclaration:
+                // Check if import is the event dispatcher
+                events.checkIfImportIsEventDispatcher(node as ts.ImportDeclaration);
+                break;
+            case SK.ImportEqualsDeclaration: {
+                // workaround for import statement completion
+                const end = node.getEnd() + astOffset;
+                if (str.original[end - 1] !== ';') {
+                    preprendStr(str, end, ';');
+                }
+                break;
             }
-            implicitTopLevelNames.handleReactiveStatement(node, binaryExpression);
+            case SK.VariableDeclaration: {
+                const decl = node as ts.VariableDeclaration;
+                events.checkIfIsStringLiteralDeclaration(decl);
+                events.checkIfDeclarationInstantiatedEventDispatcher(
+                    decl,
+                    astOffset,
+                    spanMapGenerator
+                );
+                // Only top level declarations can be stores
+                if (decl.parent?.parent?.parent === tsAst) {
+                    implicitStoreValues.addVariableDeclaration(decl);
+                }
+                break;
+            }
+            case SK.CallExpression:
+                events.checkIfCallExpressionIsDispatch(node as ts.CallExpression);
+                break;
+            case SK.ImportClause:
+                isDeclaration = true;
+                resetDeclaration = true;
+                implicitStoreValues.addImportStatement(node as ts.ImportClause);
+                break;
+            case SK.ImportSpecifier:
+                implicitStoreValues.addImportStatement(node as ts.ImportSpecifier);
+                break;
+            case SK.TypeAliasDeclaration:
+            case SK.InterfaceDeclaration: {
+                const decl = node as ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
+                generics.addIfIsGeneric(decl);
+                if (is$$EventsDeclaration(ts, decl)) {
+                    events.setComponentEventsInterface(decl, astOffset);
+                }
+                if (is$$SlotsDeclaration(ts, decl)) {
+                    uses$$SlotsInterface = true;
+                }
+                if (is$$PropsDeclaration(ts, decl)) {
+                    exportedNames.uses$$Props = true;
+                    exportedNames.$$propsNameRange = [
+                        decl.name.getStart(tsAst) + astOffset,
+                        decl.name.getEnd() + astOffset
+                    ];
+                }
+                interfacesAndTypes.node = decl;
+                interfacesAndTypes.add(decl);
+                resetInterface = true;
+                break;
+            }
+            case SK.LabeledStatement: {
+                //track implicit declarations in reactive blocks at the top level
+                const labeled = node as ts.LabeledStatement;
+                if (parent == tsAst && labeled.label.text == '$' && labeled.statement) {
+                    reactiveStatements.push(labeled);
+                    const binaryExpression = getBinaryAssignmentExpr(ts, labeled);
+                    if (binaryExpression) {
+                        implicitTopLevelNames.add(labeled);
+                        implicitStoreValues.addReactiveDeclaration(labeled);
+                    }
+                    implicitTopLevelNames.handleReactiveStatement(labeled, binaryExpression);
+                }
+                break;
+            }
+            case SK.AwaitExpression:
+                // Check for top-level await expressions
+                if (isSvelte5Plus && scope === rootScope) {
+                    hasTopLevelAwait = true;
+                }
+                break;
+            default:
+                // Defensively call function (checking for undefined) because it got added only recently (TS 4.0)
+                // and therefore might break people using older TS versions
+                // Don't transform in ts mode because <type>value type assertions are valid in this case
+                if (mode !== 'ts' && ts.isTypeAssertionExpression?.(node)) {
+                    handleTypeAssertion(str, node, astOffset);
+                }
+                break;
         }
 
-        // Check for top-level await expressions
-        if (isSvelte5Plus && ts.isAwaitExpression(node) && scope === rootScope) {
-            hasTopLevelAwait = true;
-        }
+        const prevParent = currentParent;
+        currentParent = node;
+        node.forEachChild(walkChild);
+        currentParent = prevParent;
 
-        // Defensively call function (checking for undefined) because it got added only recently (TS 4.0)
-        // and therefore might break people using older TS versions
-        // Don't transform in ts mode because <type>value type assertions are valid in this case
-        if (mode !== 'ts' && ts.isTypeAssertionExpression?.(node)) {
-            handleTypeAssertion(str, node, astOffset);
-        }
-
-        //to save a bunch of condition checks on each node, we recurse into processChild which skips all the checks for top level items
-        ts.forEachChild(node, (n) => walk(n, node));
-        //fire off the on leave callbacks
-        onLeaveCallbacks.map((c) => c());
+        if (pushedScope) popScope();
+        if (resetDeclaration) isDeclaration = false;
+        if (resetVarDecl) variableDeclarationNode = null;
+        if (resetInterface) interfacesAndTypes.node = null;
     };
 
     //walk the ast and convert to tsx as we go
-    tsAst.forEachChild((n) => walk(n, tsAst));
+    tsAst.forEachChild(walkChild);
 
     //resolve stores
     if (isPropsDeclarationRune) {
