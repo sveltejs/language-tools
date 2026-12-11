@@ -1,5 +1,5 @@
 import type ts from 'typescript';
-import { facadeGuards, facadeMembers, type TsFacade } from './facade';
+import { facadeMembers, type TsFacade } from './facade';
 
 /**
  * The modules of TypeScript 7 (>= 7.1) the facade is built on.
@@ -18,7 +18,8 @@ export interface Ts7Api {
         fileName: string,
         sourceText: string,
         options?: { scriptKind?: number }
-    ): { readonly sourceFile: any; dispose(): void };
+    ): { readonly sourceFile: any; dispose: (() => void) & { gen?: () => unknown } };
+    batch?(...requestGenerators: unknown[]): unknown[];
     close(): void;
 }
 
@@ -41,57 +42,56 @@ export function createTsgoFacade(modules: Ts7Modules): TsgoFacade {
     const { ast } = modules;
     const SK = ast.SyntaxKind;
 
+    const MAX_PENDING_RELEASES = 64;
     let api: Ts7Api | undefined;
+    const pendingReleases: ReturnType<Ts7Api['createSourceFile']>[] = [];
     const getApi = (): Ts7Api => (api ??= new modules.sync.API({}));
+    const closeApi = () => {
+        const current = api;
+        api = undefined;
+        current?.close();
+    };
+    const flushReleases = () => {
+        const toRelease = pendingReleases.splice(0);
+        if (!toRelease.length || !api?.batch) {
+            return;
+        }
+        try {
+            api.batch(...toRelease.map((r) => r.dispose.gen!()));
+        } catch (error) {
+            // TypeScript 7 marks each handle disposed before sending the batch, so a failed send
+            // cannot be retried per handle and leaves leases retained remotely. Close and drop the
+            // owning API so leaked leases die with it and the next parse spawns a fresh process.
+            try {
+                closeApi();
+            } catch {
+                // Preserve the original batch error.
+            }
+            throw error;
+        }
+    };
 
-    const kinds = (names: string[]) =>
-        new Set<number>(names.map((name) => SK[name]).filter((kind) => kind !== undefined));
     // TypeScript 6's isFunctionLikeKind (without JSDocFunctionType, which TypeScript 7 doesn't have)
-    const functionLikeKinds = kinds([
-        'MethodSignature',
-        'CallSignature',
-        'JSDocSignature',
-        'ConstructSignature',
-        'IndexSignature',
-        'FunctionType',
-        'JSDocFunctionType',
-        'ConstructorType',
-        'FunctionDeclaration',
-        'MethodDeclaration',
-        'Constructor',
-        'GetAccessor',
-        'SetAccessor',
-        'FunctionExpression',
-        'ArrowFunction'
-    ]);
-    // TypeScript 6's canHaveModifiers
-    const canHaveModifiersKinds = kinds([
-        'TypeParameter',
-        'Parameter',
-        'PropertySignature',
-        'PropertyDeclaration',
-        'MethodSignature',
-        'MethodDeclaration',
-        'Constructor',
-        'GetAccessor',
-        'SetAccessor',
-        'IndexSignature',
-        'ConstructorType',
-        'FunctionExpression',
-        'ArrowFunction',
-        'ClassExpression',
-        'VariableStatement',
-        'FunctionDeclaration',
-        'ClassDeclaration',
-        'InterfaceDeclaration',
-        'TypeAliasDeclaration',
-        'EnumDeclaration',
-        'ModuleDeclaration',
-        'ImportEqualsDeclaration',
-        'ImportDeclaration',
-        'ExportAssignment',
-        'ExportDeclaration'
-    ]);
+    const functionLikeKinds = new Set<number>(
+        [
+            'MethodSignature',
+            'CallSignature',
+            'JSDocSignature',
+            'ConstructSignature',
+            'IndexSignature',
+            'FunctionType',
+            'ConstructorType',
+            'FunctionDeclaration',
+            'MethodDeclaration',
+            'Constructor',
+            'GetAccessor',
+            'SetAccessor',
+            'FunctionExpression',
+            'ArrowFunction'
+        ]
+            .map((name) => SK[name])
+            .filter((kind) => kind !== undefined)
+    );
 
     const getJSDocParameterTags = (param: any): any[] => {
         if (!param.name) {
@@ -121,7 +121,9 @@ export function createTsgoFacade(modules: Ts7Modules): TsgoFacade {
         isOmittedExpression: (node: any) =>
             ast.isOmittedExpression(node) || (ast.isBindingElement(node) && !node.name),
         forEachChild: (node: any, cbNode: any, cbNodes?: any) => node.forEachChild(cbNode, cbNodes),
-        canHaveModifiers: (node: any) => canHaveModifiersKinds.has(node.kind),
+        // TypeScript 7's RemoteNode.modifiers returns undefined on nodes that can't have modifiers,
+        // and svelte2tsx only checks canHaveModifiers before calling getModifiers.
+        canHaveModifiers: (node: any) => Boolean(node.modifiers),
         getModifiers: (node: any) => {
             const modifiers = node.modifiers?.filter(ast.isModifier);
             return modifiers?.length ? modifiers : undefined;
@@ -141,12 +143,21 @@ export function createTsgoFacade(modules: Ts7Modules): TsgoFacade {
             _setParentNodes?: boolean,
             scriptKind?: number
         ) => {
-            const retained = getApi().createSourceFile(fileName, sourceText, {
+            const currentApi = getApi();
+            const retained = currentApi.createSourceFile(fileName, sourceText, {
                 scriptKind: scriptKind ?? getScriptKindFromFileName(ast.ScriptKind, fileName)
             });
             // The AST is decoded on the JS side from the response and doesn't need the remote copy
-            // (svelte2tsx only reads it, it never asks the checker), so release it right away.
-            retained.dispose();
+            // (svelte2tsx only reads it, it never asks the checker). Batch releases to avoid a second
+            // synchronous IPC round-trip on every parse while keeping remote memory bounded.
+            if (currentApi.batch && retained.dispose.gen) {
+                pendingReleases.push(retained);
+                if (pendingReleases.length >= MAX_PENDING_RELEASES) {
+                    flushReleases();
+                }
+            } else {
+                retained.dispose();
+            }
             return retained.sourceFile;
         },
         // TypeScript 7 has no language version and no error callback
@@ -173,24 +184,28 @@ export function createTsgoFacade(modules: Ts7Modules): TsgoFacade {
     };
 
     const facade: Record<string, unknown> = {};
+    const missing: string[] = [];
     for (const name of facadeMembers) {
-        facade[name] = name in adapted ? adapted[name] : ast[name];
+        const member = name in adapted ? adapted[name] : ast[name];
+        facade[name] = member;
+        if (member === undefined) {
+            missing.push(name);
+        } else if (name.startsWith('is') && typeof member !== 'function') {
+            throw new Error(`svelte2tsx: ${name} of this TypeScript version is not a function`);
+        }
     }
-    const missing = facadeMembers.filter((name) => facade[name] === undefined);
     if (missing.length) {
         throw new Error(
             `svelte2tsx: this TypeScript version lacks ${missing.join(', ')}. TypeScript 7.1 or newer is required.`
         );
     }
-    for (const name of facadeGuards) {
-        if (typeof facade[name] !== 'function') {
-            throw new Error(`svelte2tsx: ${name} of this TypeScript version is not a function`);
-        }
-    }
 
     facade.dispose = () => {
-        api?.close();
-        api = undefined;
+        try {
+            flushReleases();
+        } finally {
+            closeApi();
+        }
     };
 
     return facade as unknown as TsgoFacade;
@@ -198,18 +213,14 @@ export function createTsgoFacade(modules: Ts7Modules): TsgoFacade {
 
 function getScriptKindFromFileName(ScriptKind: typeof ts.ScriptKind, fileName: string): number {
     const ext = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
-    switch (ext) {
-        case '.js':
-        case '.cjs':
-        case '.mjs':
-            return ScriptKind.JS;
-        case '.jsx':
-            return ScriptKind.JSX;
-        case '.tsx':
-            return ScriptKind.TSX;
-        case '.json':
-            return ScriptKind.JSON;
-        default:
-            return ScriptKind.TS;
-    }
+    return (
+        {
+            '.js': ScriptKind.JS,
+            '.cjs': ScriptKind.JS,
+            '.mjs': ScriptKind.JS,
+            '.jsx': ScriptKind.JSX,
+            '.tsx': ScriptKind.TSX,
+            '.json': ScriptKind.JSON
+        }[ext] ?? ScriptKind.TS
+    );
 }

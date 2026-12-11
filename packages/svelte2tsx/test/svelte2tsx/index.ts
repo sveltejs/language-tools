@@ -1,5 +1,7 @@
 import assert from 'assert';
 import { VERSION } from 'svelte/compiler';
+import { facadeMembers } from '../../src/facade';
+import { createTsgoFacade, type Ts7Api } from '../../src/tsgo-facade';
 import './infer';
 import { svelte2tsx } from '../build';
 import { get_svelte2tsx_config, test_samples } from '../helpers';
@@ -293,6 +295,80 @@ describe('svelte2tsx', () => {
                 }
             );
             assertDefaultExport(conflicted.code, 'Input__SvelteComponent_');
+        });
+    });
+
+    describe('tsgo facade batched release', () => {
+        const fakeAst: Record<string, unknown> = {
+            SyntaxKind: {},
+            NodeFlags: {},
+            ScriptKind: { JS: 1, JSX: 2, TS: 3, TSX: 4, JSON: 6 },
+            ScriptTarget: {},
+            isParameterDeclaration: () => false,
+            isPropertySignatureDeclaration: () => false,
+            isTypeAssertion: () => false
+        };
+        for (const name of facadeMembers) {
+            fakeAst[name] ??= () => false;
+        }
+
+        it('closes and drops the API when batch release throws, propagating the error and respawning on next parse', () => {
+            const apis: Array<{ closed: number }> = [];
+            class FakeApi implements Ts7Api {
+                closed = 0;
+                constructor() {
+                    apis.push(this);
+                }
+                createSourceFile(fileName: string) {
+                    const dispose = Object.assign(() => {}, { gen: () => ({ fileName }) });
+                    return { sourceFile: { fileName }, dispose };
+                }
+                batch() {
+                    throw new Error('batch send failed');
+                }
+                close() {
+                    this.closed++;
+                }
+            }
+
+            const facade = createTsgoFacade({ ast: fakeAst, sync: { API: FakeApi } });
+            for (let i = 0; i < 63; i++) {
+                facade.createSourceFile(`f${i}.ts`, '', 0);
+            }
+            assert.strictEqual(apis.length, 1);
+            assert.strictEqual(apis[0].closed, 0);
+
+            assert.throws(() => facade.createSourceFile('f63.ts', '', 0), /batch send failed/);
+            assert.strictEqual(apis[0].closed, 1);
+
+            const next = facade.createSourceFile('next.ts', '', 0) as any;
+            assert.strictEqual(next.fileName, 'next.ts');
+            assert.strictEqual(apis.length, 2);
+            assert.strictEqual(apis[1].closed, 0);
+
+            assert.throws(() => facade.dispose(), /batch send failed/);
+            assert.strictEqual(apis[1].closed, 1);
+        });
+
+        it('disposes retained handles immediately when the API has no batch method', () => {
+            let disposed = 0;
+            class NoBatchApi implements Ts7Api {
+                createSourceFile(fileName: string) {
+                    return {
+                        sourceFile: { fileName },
+                        dispose: () => {
+                            disposed++;
+                        }
+                    };
+                }
+                close() {}
+            }
+
+            const facade = createTsgoFacade({ ast: fakeAst, sync: { API: NoBatchApi } });
+            facade.createSourceFile('a.ts', '', 0);
+            facade.createSourceFile('b.ts', '', 0);
+            assert.strictEqual(disposed, 2);
+            facade.dispose();
         });
     });
 });
