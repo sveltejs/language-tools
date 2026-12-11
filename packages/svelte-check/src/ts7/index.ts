@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import { SvelteCheckTs7, SvelteCheckTs7Error } from 'svelte-language-server/svelte-check-ts7';
 import { SvelteCheckCliOptions } from '../options';
@@ -10,8 +9,9 @@ import {
     Result,
     writeDiagnostics
 } from '../output';
+import { findPackage } from '../typescriptVersions';
 import { createTypeScript7CliBackend } from './projects';
-import { resolveTypeScript7, TypeScript7Package } from './typescript';
+import { resolveTypeScript7 } from './typescript';
 import { createTypeScript7WatchBackend, TypeScript7WatchBackend, watch } from './watch';
 
 /**
@@ -28,7 +28,13 @@ export async function run(opts: SvelteCheckCliOptions) {
     let svelteCheck: SvelteCheckTs7;
     let watchBackend: TypeScript7WatchBackend | undefined;
     try {
-        assertSvelte5(tsconfig);
+        // The TypeScript 7 path targets Svelte 5 for now.
+        const svelte = findPackage('svelte', path.dirname(tsconfig));
+        if (svelte && parseInt(svelte.version, 10) < 5) {
+            throw new SvelteCheckTs7Error(
+                `svelte-check's TypeScript 7.1 content-mapper backend supports Svelte 5 only, found Svelte ${svelte.version}`
+            );
+        }
         const typescriptPackage = resolveTypeScript7(tsconfig);
         // which path runs, also when it's implied by TypeScript 7.1 as `typescript` or by tsrs (stderr keeps
         // the machine-readable output as it is)
@@ -36,8 +42,12 @@ export async function run(opts: SvelteCheckCliOptions) {
             `svelte-check: experimental TypeScript 7 support, with TypeScript ${typescriptPackage.version} (${typescriptPackage.moduleName})`
         );
         ensureNodeOnPath();
-        setContentMapperTypeScript(typescriptPackage);
-        // The CLI backend captures its subprocess environment when it is created.
+        // Make the content mapper parse Svelte scripts with the exact TypeScript 7 checking them.
+        // A value the user set is kept.
+        process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ??= path.dirname(
+            typescriptPackage.packageJsonPath
+        );
+        // The CLI backend captures its subprocess environment when it spawns tsc.
         if (opts.config) {
             process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG = opts.config;
         } else {
@@ -47,13 +57,12 @@ export async function run(opts: SvelteCheckCliOptions) {
             incremental: opts.incremental,
             workspacePath: opts.workspaceUri.fsPath
         };
-        const cli = opts.watch
-            ? (watchBackend = createTypeScript7WatchBackend(
-                  typescriptPackage,
-                  tsconfig,
-                  backendOptions
-              ))
-            : createTypeScript7CliBackend(typescriptPackage, tsconfig, backendOptions);
+        watchBackend = opts.watch
+            ? createTypeScript7WatchBackend(typescriptPackage, tsconfig, backendOptions)
+            : undefined;
+        const cli =
+            watchBackend ??
+            createTypeScript7CliBackend(typescriptPackage, tsconfig, backendOptions);
 
         svelteCheck = new SvelteCheckTs7(opts.workspaceUri.fsPath, {
             tsconfig,
@@ -73,7 +82,7 @@ export async function run(opts: SvelteCheckCliOptions) {
         process.exit(1);
     }
 
-    if (opts.watch && watchBackend) {
+    if (watchBackend) {
         await watch(opts, writer, svelteCheck, watchBackend);
         return;
     }
@@ -94,37 +103,6 @@ export async function run(opts: SvelteCheckCliOptions) {
     }
     exitAfterFlush(getExitCode(result, opts));
 }
-
-/** The TypeScript 7 path targets Svelte 5 for now */
-function assertSvelte5(tsconfigPath: string) {
-    let version: string | undefined;
-    try {
-        const packageJsonPath = require.resolve('svelte/package.json', {
-            paths: [path.dirname(tsconfigPath)]
-        });
-        version = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).version;
-    } catch {
-        // not resolvable from the project: the content mapper and the Svelte plugin use their own
-    }
-    if (version && parseInt(version, 10) < 5) {
-        throw new SvelteCheckTs7Error(
-            `svelte-check's TypeScript 7.1 content-mapper backend supports Svelte 5 only, found Svelte ${version}`
-        );
-    }
-}
-
-/**
- * The content mapper parses the scripts of Svelte files with the TypeScript named by this variable
- * (default: the first TypeScript 7.1+ it resolves from the project, as `typescript` or as the
- * alias). Make that the exact TypeScript 7 that checks them. TypeScript starts the
- * mapper with svelte-check's environment (svelte-check → native compiler → mapper process).
- * A value the user set is kept.
- */
-function setContentMapperTypeScript(pkg: TypeScript7Package) {
-    process.env[CONTENT_MAPPER_TYPESCRIPT_ENV] ??= path.dirname(pkg.packageJsonPath);
-}
-
-const CONTENT_MAPPER_TYPESCRIPT_ENV = 'SVELTE_CONTENT_MAPPER_TYPESCRIPT';
 
 /**
  * TypeScript starts the content mapper with the command in its package.json, `node …`. Make that
