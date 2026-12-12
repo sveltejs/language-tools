@@ -110,12 +110,15 @@ function startServer() {
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
             }
+            const mode = project?.params.options?.mode === 'dts' ? 'dts' : 'ts';
             const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
                 isTsFile: 'infer',
-                mode: project?.params.options?.mode === 'dts' ? 'dts' : 'ts',
-                emitOnTemplateError: true,
+                mode,
+                // declarations of a component that doesn't compile would be wrong: report the error,
+                // like emitDts throws it, where checking goes on with what it can make of the file
+                emitOnTemplateError: mode === 'ts',
                 emitJsDoc: true,
                 namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,

@@ -243,6 +243,20 @@ describe('mapper process', () => {
         }
     });
 
+    it('reports a template error in declaration mode, where checking mode emits what it can', async () => {
+        await open('broken-declarations', tsconfig, { mode: 'dts' });
+        await open('broken-checking');
+        const file = path.join(project, 'Broken.svelte');
+        const content = '<script lang="ts">export let open = false;</script>{#if open}<div>{/if}';
+
+        const declaration = await transform('broken-declarations', file, content);
+        assert.deepEqual(
+            declaration.diagnostics.map((d) => d.messageText.split('\n')[0]),
+            ['Unexpected block closing tag']
+        );
+        assert.deepEqual((await transform('broken-checking', file, content)).diagnostics, []);
+    });
+
     it('updates declaration mode when a project is reopened', async () => {
         const file = path.join(project, 'Reopened.svelte');
         const content = '<script lang="ts">export let name: string;</script>{name}';
