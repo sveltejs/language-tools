@@ -104,7 +104,15 @@ Scoping `include` to your own sources lets TypeScript use dependencies' publishe
 
 #### Svelte config
 
-One Svelte config (`svelte.config.*`, or `vite.config.*` with `@sveltejs/vite-plugin-svelte`) is resolved per TypeScript project — from the tsconfig directory or the nearest parent — rather than per file as in TypeScript 6 mode. In a monorepo where packages have separate Svelte configs, give each package its own `tsconfig.json` (either checked separately or via `"references"`). `--config` overrides the Svelte config for all projects.
+One Svelte config (`svelte.config.*`, or `vite.config.*` with `@sveltejs/vite-plugin-svelte`) is resolved per TypeScript project — from the tsconfig directory or the nearest parent — rather than per file as in TypeScript 5/6 mode. In a monorepo where packages have separate Svelte configs, give each package its own `tsconfig.json`/`svelte.config.*`/`vite.config.*` (either checked separately or via `"references"`).
+
+With `--config <path>`:
+
+-   All projects whose tsconfig is in the explicit config's directory or a subdirectory use that config, ignoring standard configs in that tree or above it.
+-   Projects outside that directory tree resolve their nearest own or ancestor Svelte/Vite config normally. The explicit config is not a fallback when none is found.
+-   The entry project has no special treatment: it uses the explicit config only when it is in scope. Multiple tsconfigs in the same directory select the same config.
+
+These rules apply to both TypeScript content-mapper diagnostics and Svelte/CSS diagnostics. TypeScript 5/6 behavior is unchanged.
 
 #### Usage
 
@@ -128,7 +136,7 @@ Requires a `tsconfig.json`/`jsconfig.json` (cannot be combined with `--no-tsconf
 | Flag                                                            | Description                                                                                                                                                                                                                                                                                                                                                                                 |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--workspace <path>`                                            | Path to your workspace. All subdirectories except node_modules and those listed in `--ignore` are checked                                                                                                                                                                                                                                                                                   |
-| `--config <path>`                                               | Pass a path to a `svelte.config` or `vite.config` file. The path can be relative to the workspace path or absolute. Use this when your config file has a non-standard name or location. This also turns off discovery of Svelte config files below the given path.                                                                                                                          |
+| `--config <path>`                                               | Pass a path to a `svelte.config` or `vite.config` file, relative to the workspace or absolute. Use for non-standard names/locations. With TypeScript 5/6, disables discovery below that path. With TypeScript 7.1+, overrides all projects in this config's directory tree; projects outside it resolve their own/ancestor config normally. See [Svelte config](#svelte-config).            |
 | `--output <human\|human-verbose\|machine\|machine-verbose>`     |
 | `--watch`                                                       | Will not exit after one pass but keep watching files for changes and rerun diagnostics                                                                                                                                                                                                                                                                                                      |
 | `--preserveWatchOutput`                                         | Do not clear the screen in watch mode                                                                                                                                                                                                                                                                                                                                                       |

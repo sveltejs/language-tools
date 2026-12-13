@@ -1,5 +1,15 @@
 # @sveltejs/load-config
 
+## 0.2.4
+
+### Patch Changes
+
+-   fix: `version` option to load a `svelte.config` again after it changed on disk ([#3217](https://github.com/sveltejs/language-tools/pull/3217))
+
+-   fix: load the Svelte config through `vite-plus` when `vite` can't be resolved from the project ([#3206](https://github.com/sveltejs/language-tools/pull/3206))
+
+-   fix: use `build` instead of `serve` when loading Vite config ([#3217](https://github.com/sveltejs/language-tools/pull/3217))
+
 ## 0.2.3
 
 ### Patch Changes

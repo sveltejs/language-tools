@@ -1,6 +1,6 @@
 import * as path from 'path';
 import type { SvelteCheckTs7CliDiagnostic } from 'svelte-language-server/svelte-check-ts7';
-import { DiagnosticSeverity, type Diagnostic, type Range } from 'vscode-languageserver';
+import { DiagnosticSeverity, type Range } from 'vscode-languageserver';
 
 // Both CSI (colors, inverse-video gutters, clear-line) and OSC (terminal hyperlinks).
 const ansi = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g;
@@ -8,11 +8,11 @@ const virtualCodeNote =
     /^\s*(?:TS18074:\s*)?This location is in virtual code produced by the content mapper\b.*$/;
 const diagnosticMessage =
     /^(error|warning|suggestion|message)\s+([\w.-]*?[A-Za-z_][\w.-]*?)(-?\d+):\s?(.*)$/;
-
-interface Header {
-    filePath: string | null;
-    diagnostic: Diagnostic;
-}
+const SEVERITY: Record<string, DiagnosticSeverity> = {
+    warning: DiagnosticSeverity.Warning,
+    suggestion: DiagnosticSeverity.Hint,
+    message: DiagnosticSeverity.Information
+};
 
 /**
  * Parse native tsc/tsgo output, preferably `--pretty true` (underlines supply end positions).
@@ -24,13 +24,13 @@ export function parseTypeScriptDiagnostics(
     cwd: string
 ): SvelteCheckTs7CliDiagnostic[] {
     const result: SvelteCheckTs7CliDiagnostic[] = [];
-    let header: Header | undefined;
+    let current: SvelteCheckTs7CliDiagnostic | undefined;
     let body: string[] = [];
     const flush = () => {
-        if (header) {
-            result.push(parseBody(header, body));
+        if (current) {
+            result.push(parseBody(current, body));
         }
-        header = undefined;
+        current = undefined;
         body = [];
     };
 
@@ -38,16 +38,11 @@ export function parseTypeScriptDiagnostics(
         const next = parseHeader(line, cwd);
         if (next) {
             flush();
-            header = next;
-        } else if (header) {
+            current = next;
+        } else if (current) {
             // Watch/build summaries, --listFiles, tracing and --extendedDiagnostics aren't messages.
             // Continuations are indented, except URLs embedded in content-mapper parse errors.
-            if (
-                line &&
-                !/^\s|^https?:\/\//.test(line) &&
-                !/^\d+\s/.test(line) &&
-                !/^\.\.\.\s*$/.test(line)
-            ) {
+            if (line && !/^(?:\s|https?:\/\/|\d+\s|\.\.\.\s*$)/.test(line)) {
                 flush();
             } else {
                 body.push(line);
@@ -58,7 +53,7 @@ export function parseTypeScriptDiagnostics(
     return result;
 }
 
-function parseHeader(line: string, cwd: string): Header | undefined {
+function parseHeader(line: string, cwd: string): SvelteCheckTs7CliDiagnostic | undefined {
     // A related location is indented. Don't mistake an error-looking related message for a header.
     if (/^\s/.test(line)) {
         return;
@@ -93,7 +88,7 @@ function parseHeader(line: string, cwd: string): Header | undefined {
         filePath: file ? resolvePath(file, cwd) : null,
         diagnostic: {
             range,
-            severity: severity(match[1]),
+            severity: SEVERITY[match[1]] ?? DiagnosticSeverity.Error,
             source: match[2] === 'TS' ? undefined : match[2],
             code: Number(match[3]),
             message: match[4],
@@ -102,9 +97,11 @@ function parseHeader(line: string, cwd: string): Header | undefined {
     };
 }
 
-function parseBody(header: Header, body: string[]): SvelteCheckTs7CliDiagnostic {
-    const result: SvelteCheckTs7CliDiagnostic = { ...header };
-    const messages = [header.diagnostic.message];
+function parseBody(
+    result: SvelteCheckTs7CliDiagnostic,
+    body: string[]
+): SvelteCheckTs7CliDiagnostic {
+    const messages = [result.diagnostic.message];
     const excerpts: string[] = [];
     let related = false;
     let inExcerpt = false;
@@ -136,7 +133,7 @@ function parseBody(header: Header, body: string[]): SvelteCheckTs7CliDiagnostic 
                     line: Number(source[1].trim().split(/\s/)[0]) - 1,
                     character: last + 1
                 };
-                const range = header.diagnostic.range;
+                const range = result.diagnostic.range;
                 if (
                     last >= 0 &&
                     (end.line > range.start.line ||
@@ -148,11 +145,8 @@ function parseBody(header: Header, body: string[]): SvelteCheckTs7CliDiagnostic 
             i++;
             continue;
         }
-        if (related || (inExcerpt && /^\s*(?:\.\.\.|[~^]+)\s*$/.test(line))) {
-            continue;
-        }
         // Plain output can contain empty lines inside a multiline message. Trim only its edges.
-        if (!inExcerpt) {
+        if (!related && !inExcerpt) {
             messages.push(line);
         }
     }
@@ -180,17 +174,4 @@ function resolvePath(file: string, cwd: string): string {
         return path.win32.normalize(file);
     }
     return path.resolve(cwd, file);
-}
-
-function severity(category: string): DiagnosticSeverity {
-    switch (category) {
-        case 'warning':
-            return DiagnosticSeverity.Warning;
-        case 'suggestion':
-            return DiagnosticSeverity.Hint;
-        case 'message':
-            return DiagnosticSeverity.Information;
-        default:
-            return DiagnosticSeverity.Error;
-    }
 }

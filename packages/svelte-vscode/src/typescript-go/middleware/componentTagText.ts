@@ -78,19 +78,72 @@ export function getTagNameContext(text: string, offset: number): TagNameContext 
 }
 
 /**
- * Right after `<script ...>` if the content starts with a line break (the usual formatting), else
- * the end of the content.
- * The start is preferred because TS7 only offers auto-imports if the position maps exactly to the
- * virtual code.
+ * Start of the first content line after `<script ...>` if the content starts with a line break
+ * (the usual formatting), else the end of the content.
+ * Landing after the leading line break (column 0 of the next line) maps cleanly both when the
+ * script has hoisted imports (whose leading `\n` right after `<script>` is unmapped so imports
+ * sorting before the first import work) and when it has none.
  */
 function getScriptQueryOffset(text: string, script: Block) {
-    return /^[ \t]*\r?\n/.test(text.slice(script.contentStart, script.contentEnd))
-        ? script.contentStart
-        : script.contentEnd;
+    const leadingBreak = /^[ \t]*\r?\n/.exec(text.slice(script.contentStart, script.contentEnd));
+    if (leadingBreak && script.contentStart + leadingBreak[0].length < script.contentEnd) {
+        return script.contentStart + leadingBreak[0].length;
+    }
+    return leadingBreak ? script.contentStart : script.contentEnd;
+}
+
+/**
+ * Whether `offset` is at the end of an identifier in the template (inside `{...}` or a Svelte
+ * directive like `transition:fa|`, `use:act|`) or right before `</script>`, where TS7 drops
+ * auto-imports because `offset` lands on the exclusive end of a non-last `Verbatim` span.
+ * Excludes member accesses (`foo.bar|`), strings, comments, HTML attribute names, and normal
+ * positions inside `<script>` (which already receive auto-imports directly).
+ */
+export function isAtTemplateIdentifierEnd(text: string, offset: number): boolean {
+    if (offset <= 0 || !/[\w$]/.test(text[offset - 1])) {
+        return false;
+    }
+    if (offset < text.length && /[\w$]/.test(text[offset])) {
+        return false;
+    }
+    let idStart = offset - 1;
+    while (idStart > 0 && /[\w$]/.test(text[idStart - 1])) {
+        idStart--;
+    }
+    if (idStart > 0 && text[idStart - 1] === '.') {
+        return false;
+    }
+
+    const blocks = findBlocks(text);
+    const block = blocks.find((b) => offset >= b.start && offset <= b.end);
+    if (block) {
+        return block.tag === 'script' && offset === block.contentEnd;
+    }
+
+    const templateState = getTemplateState(text, idStart, blocks);
+    if (templateState === 'expression') {
+        return true;
+    }
+    if (templateState === 'comment' || templateState === 'string') {
+        return false;
+    }
+
+    // Directives whose name is a JS identifier: `use:act|`, `transition:fa|`, `in:fa|`, `out:fa|`,
+    // `animate:fl|`
+    const beforeId = text.slice(Math.max(0, idStart - 20), idStart);
+    return /(?:^|[\s<])(?:use|transition|in|out|animate):$/.test(beforeId);
 }
 
 /** Scans the markup up to `offset`, skipping script/style blocks */
 function isInExpressionOrComment(text: string, offset: number, blocks: Block[]): boolean {
+    return getTemplateState(text, offset, blocks) !== 'markup';
+}
+
+function getTemplateState(
+    text: string,
+    offset: number,
+    blocks: Block[]
+): 'markup' | 'expression' | 'string' | 'comment' {
     let depth = 0;
     let i = 0;
     while (i < offset) {
@@ -102,7 +155,7 @@ function isInExpressionOrComment(text: string, offset: number, blocks: Block[]):
         if (depth === 0 && text.startsWith('<!--', i)) {
             const end = text.indexOf('-->', i + 4);
             if (end === -1 || end + 3 > offset) {
-                return true;
+                return 'comment';
             }
             i = end + 3;
             continue;
@@ -119,13 +172,25 @@ function isInExpressionOrComment(text: string, offset: number, blocks: Block[]):
                 j += text[j] === '\\' ? 2 : 1;
             }
             if (j >= offset) {
-                return true;
+                return 'string';
             }
             i = j;
         }
         i++;
     }
-    return depth > 0;
+    return depth > 0 ? 'expression' : 'markup';
+}
+
+/**
+ * Whether `offset` is in the attribute list of a start tag (outside `{...}` attribute values).
+ * Inside `{...}` (e.g. `<Child config={{ | }} />`), JS object literal method snippets are valid;
+ * in the start tag's own attribute list (`<Child | />`, `<div | />`) they are invalid Svelte.
+ */
+export function isInStartTagAttributeList(text: string, offset: number): boolean {
+    if (!isInStartTag(text, offset)) {
+        return false;
+    }
+    return getTemplateState(text, offset, findBlocks(text)) === 'markup';
 }
 
 /**

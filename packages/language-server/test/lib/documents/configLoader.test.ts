@@ -694,6 +694,24 @@ describe('ConfigLoader', () => {
         );
     });
 
+    it('applies an explicit config at the filesystem root to nested directories', async () => {
+        const root = path.parse(process.cwd()).root;
+        const explicit = path.join(root, 'svelte.custom.config.js');
+        const directory = path.join(root, 'project');
+        const own = path.join(directory, 'svelte.config.js');
+        const configLoader = createConfigLoader(
+            mockFdir([]),
+            { existsSync: (p) => p === explicit || p === own },
+            (module: URL) => Promise.resolve({ default: { preprocess: module.toString() } }),
+            process.features
+        );
+        configLoader.setExplicitConfigScope({ configPath: explicit, rootDirectory: root });
+        assert.deepStrictEqual(
+            await configLoader.loadConfigForDirectory(directory),
+            configFrom(explicit)
+        );
+    });
+
     it('uses explicit config only within the scoped root directory', async () => {
         const appRoot = normalizePath('/monorepo/packages/app');
         const libRoot = normalizePath('/monorepo/packages/lib');

@@ -24,37 +24,31 @@ export async function removeSvelteAmbientDeclarations(
     tsconfigPaths: readonly string[],
     programFiles: readonly string[] = []
 ): Promise<string[]> {
-    const packages = new Map<string, SveltePackage>();
+    const packages = new Set<string>();
     const candidates = new Set<string>();
-    const owners = new Map<string, Promise<SveltePackage | undefined>>();
+    const owners = new Map<string, SveltePackage | undefined>();
 
     async function findOwner(directory: string): Promise<SveltePackage | undefined> {
-        let owner = owners.get(directory);
-        if (!owner) {
-            owner = (async () => {
-                let json: Record<string, unknown>;
-                try {
-                    json = JSON.parse(
-                        await fs.readFile(path.join(directory, 'package.json'), 'utf8')
-                    );
-                } catch (error) {
-                    if (!isMissing(error)) {
-                        throw failure(`read package metadata in ${directory}`, error);
-                    }
-                    const parent = path.dirname(directory);
-                    return parent === directory ? undefined : findOwner(parent);
-                }
-                // Stop at the nearest package, not a containing Svelte package.
-                return json.name === 'svelte' ? { directory, json } : undefined;
-            })();
-            owners.set(directory, owner);
+        if (owners.has(directory)) return owners.get(directory);
+        let owner: SveltePackage | undefined;
+        try {
+            const json = JSON.parse(
+                await fs.readFile(path.join(directory, 'package.json'), 'utf8')
+            );
+            // Stop at the nearest package, not a containing Svelte package.
+            if (json.name === 'svelte') owner = { directory, json };
+        } catch (error) {
+            if (!isMissing(error)) throw failure(`read package metadata in ${directory}`, error);
+            const parent = path.dirname(directory);
+            if (parent !== directory) owner = await findOwner(parent);
         }
+        owners.set(directory, owner);
         return owner;
     }
 
     function addPackage(pkg: SveltePackage) {
         if (packages.has(pkg.directory)) return;
-        packages.set(pkg.directory, pkg);
+        packages.add(pkg.directory);
         const typePaths = new Set<string>();
         for (const field of [pkg.json.types, pkg.json.typings]) {
             if (typeof field === 'string') typePaths.add(field);
@@ -69,29 +63,25 @@ export async function removeSvelteAmbientDeclarations(
     }
 
     for (const config of tsconfigPaths) {
-        let packageJson: string;
+        const paths = [path.dirname(path.resolve(config))];
+        let resolved: string;
         try {
-            packageJson = require.resolve('svelte/package.json', {
-                paths: [path.dirname(path.resolve(config))]
-            });
+            resolved = require.resolve('svelte/package.json', { paths });
         } catch (error) {
-            if (errorCode(error) === 'MODULE_NOT_FOUND') continue;
-            if (errorCode(error) !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
+            const code = errorCode(error);
+            if (code === 'MODULE_NOT_FOUND') continue;
+            if (code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
                 throw failure(`resolve Svelte from ${config}`, error);
             }
             // Some package layouts do not export package.json. Resolve their runtime entry,
             // then verify the owner rather than guessing a node_modules path.
-            let entry: string;
             try {
-                entry = require.resolve('svelte', { paths: [path.dirname(path.resolve(config))] });
-            } catch (error) {
-                throw failure(`resolve Svelte from ${config}`, error);
+                resolved = require.resolve('svelte', { paths });
+            } catch (entryError) {
+                throw failure(`resolve Svelte from ${config}`, entryError);
             }
-            const owner = await findOwner(path.dirname(await fs.realpath(entry)));
-            if (owner) addPackage(owner);
-            continue;
         }
-        const owner = await findOwner(path.dirname(await fs.realpath(packageJson)));
+        const owner = await findOwner(path.dirname(await fs.realpath(resolved)));
         if (owner) addPackage(owner);
     }
 
@@ -115,9 +105,8 @@ export async function removeSvelteAmbientDeclarations(
     const patched: string[] = [];
     const seen = new Set<string>();
     for (const candidate of candidates) {
-        let filename: string;
         try {
-            filename = await fs.realpath(candidate);
+            const filename = await fs.realpath(candidate);
             if (seen.has(filename)) continue;
             seen.add(filename);
             // Do not follow a declaration symlink out of the owning Svelte package.
@@ -161,19 +150,9 @@ function collectExportTypes(value: unknown, paths: Set<string>, isTypes = false)
 }
 
 function blankAmbientDeclarations(text: string): string {
-    for (const marker of [`declare module '*.svelte' {`, `declare module "*.svelte" {`]) {
-        const startIdx = text.indexOf(marker);
-        if (startIdx === -1) continue;
-        const closeIdx = text.indexOf('\n}', startIdx + 1);
-        if (closeIdx !== -1) {
-            const endIdx = closeIdx + 2;
-            text =
-                text.substring(0, startIdx) +
-                text.substring(startIdx, endIdx).replace(/[^\r\n]/g, ' ') +
-                text.substring(endIdx);
-        }
-    }
-    return text;
+    return text.replace(/declare module (['"])\*\.svelte\1 \{[\s\S]*?\n\}/g, (match) =>
+        match.replace(/[^\r\n]/g, ' ')
+    );
 }
 
 async function replaceAtomically(filename: string, original: string, updated: string) {

@@ -1,7 +1,12 @@
 import { join } from 'path';
 import type { tsApiAsync, tsAst } from '../plugins/typescript-go/types';
 import type { ApiDiagnostic } from './convert';
-import { dedupeDiagnostics, isContentMapperFailure, SvelteCheckTs7Error } from './infrastructure';
+import {
+    dedupeDiagnostics,
+    isContentMapperFailure,
+    pushToMap,
+    SvelteCheckTs7Error
+} from './infrastructure';
 import { createSvelteImportCheck, SvelteCheckTs7ApiAccess } from './resolvedImports';
 
 export interface TypeScript7Modules {
@@ -10,9 +15,6 @@ export interface TypeScript7Modules {
     /** `typescript/ast` of the same installation */
     ast: typeof tsAst;
 }
-
-/** Files created, changed or deleted on disk since the last snapshot */
-export type FileNotifications = tsApiAsync.FileNotifications;
 
 /** The diagnostics of one file in one of the projects that contain it */
 export interface ProjectFileDiagnostics {
@@ -113,7 +115,7 @@ export class Ts7Project {
      * Applies changes on disk. TS7's API doesn't watch files itself, it only knows about the
      * changes it's told. The new snapshot is created from the current one, which is released.
      */
-    async update(changes: FileNotifications): Promise<void> {
+    async update(changes: tsApiAsync.FileNotifications): Promise<void> {
         // Without `ensurePrograms`, TS7 only marks the projects as dirty and keeps the old programs
         await this.replaceSnapshot({ fileNotifications: changes, ensurePrograms: true });
         await this.syncReferences();
@@ -127,20 +129,24 @@ export class Ts7Project {
         // TS7 drops a project when its tsconfig is deleted, and doesn't load it again when the
         // tsconfig is back, not even with `openProjects`. Closing it first does.
         await this.reopen(
-            this.graph.map((entry) => entry.tsconfig).filter((t) => !this.isLoaded(t))
+            this.graph
+                .map((entry) => entry.tsconfig)
+                .filter((t) => !this.snapshot.getConfiguredProject(t))
         );
 
         const graph: GraphEntry[] = [{ tsconfig: this.tsconfigPath }];
         const seen = new Set([this.key(this.tsconfigPath)]);
         for (let i = 0; i < graph.length; i++) {
-            const tsconfig = graph[i].tsconfig;
+            const { tsconfig } = graph[i];
             const references = (
                 this.snapshot.getConfiguredProject(tsconfig)?.parsedCommandLine.projectReferences ??
                 []
             )
                 .map((reference) => toTsconfigPath(reference.path))
                 .filter((reference) => !seen.has(this.key(reference)));
-            await this.reopen(references.filter((reference) => !this.isLoaded(reference)));
+            await this.reopen(
+                references.filter((reference) => !this.snapshot.getConfiguredProject(reference))
+            );
             for (const reference of references) {
                 seen.add(this.key(reference));
                 graph.push({ tsconfig: reference, referencedBy: tsconfig });
@@ -148,12 +154,11 @@ export class Ts7Project {
         }
         this.graph = graph;
 
-        const unreferenced: string[] = [];
-        for (const { configFileName } of this.snapshot.getProjects()) {
-            if (configFileName && !seen.has(this.key(configFileName))) {
-                unreferenced.push(configFileName);
-            }
-        }
+        const unreferenced = this.snapshot
+            .getProjects()
+            .flatMap(({ configFileName }) =>
+                configFileName && !seen.has(this.key(configFileName)) ? [configFileName] : []
+            );
         if (unreferenced.length) {
             await this.replaceSnapshot({ closeProjects: unreferenced });
         }
@@ -164,10 +169,6 @@ export class Ts7Project {
             await this.replaceSnapshot({ closeProjects: tsconfigs });
             await this.replaceSnapshot({ openProjects: tsconfigs });
         }
-    }
-
-    private isLoaded(tsconfig: string): boolean {
-        return !!this.snapshot.getConfiguredProject(tsconfig);
     }
 
     /** The path as TS7 writes it, if it's loaded */
@@ -188,15 +189,13 @@ export class Ts7Project {
      * tsconfigs can't be loaded: its files would silently not be checked.
      */
     get projects(): tsApiAsync.Project[] {
-        const projects: tsApiAsync.Project[] = [];
-        for (const { tsconfig, referencedBy } of this.graph) {
+        return this.graph.map(({ tsconfig, referencedBy }) => {
             const project = this.snapshot.getConfiguredProject(tsconfig);
             if (!project) {
                 throw couldNotLoad(tsconfig, referencedBy);
             }
-            projects.push(project);
-        }
-        return projects;
+            return project;
+        });
     }
 
     /** The tsconfigs as TS7 parsed them, `extends` resolved */
@@ -211,19 +210,14 @@ export class Ts7Project {
 
     /** The files of all programs, each with the projects that contain it */
     async getProgramFiles(): Promise<ProgramFile[]> {
-        const byName = new Map<string, ProgramFile>();
+        const byName = new Map<string, string[]>();
         for (const project of this.projects) {
-            const tsconfig = configFileName(project);
+            const tsconfig = project.configFileName ?? '';
             for (const fileName of await project.program.getSourceFileNames()) {
-                const file = byName.get(fileName);
-                if (file) {
-                    file.tsconfigs.push(tsconfig);
-                } else {
-                    byName.set(fileName, { fileName, tsconfigs: [tsconfig] });
-                }
+                pushToMap(byName, fileName, tsconfig);
             }
         }
-        return [...byName.values()];
+        return [...byName].map(([fileName, tsconfigs]) => ({ fileName, tsconfigs }));
     }
 
     /**
@@ -240,35 +234,38 @@ export class Ts7Project {
         files: readonly ProgramFile[],
         checkFiles: boolean
     ): Promise<ProjectDiagnostics> {
-        const projects = this.projects;
         const results = await Promise.all(
-            projects.map((project) =>
-                getProjectDiagnostics(project, filesOf(project, files), checkFiles)
-            )
+            this.projects.map(async (project) => {
+                const projectFiles = filesOf(project, files);
+                return {
+                    project,
+                    projectFiles,
+                    diagnostics: await getProjectDiagnostics(project, projectFiles, checkFiles)
+                };
+            })
         );
-        const result: ProjectDiagnostics = {
-            config: [],
-            program: [],
-            files: new Map(),
-            semanticallyChecked: new Map()
-        };
-        results.forEach((projectResult, index) => {
-            const program = this.programAccess(projects[index], filesOf(projects[index], files));
-            const tsconfig = configFileName(projects[index]);
+        const config: ApiDiagnostic[] = [];
+        const program: ApiDiagnostic[] = [];
+        const byFile = new Map<string, ProjectFileDiagnostics[]>();
+        const semanticallyChecked = new Map<string, SvelteCheckTs7ApiAccess>();
+        for (const { project, projectFiles, diagnostics: projectResult } of results) {
+            const access = this.programAccess(project, projectFiles);
+            const tsconfig = project.configFileName ?? '';
             if (projectResult.semanticallyChecked) {
-                result.semanticallyChecked.set(tsconfig, program);
+                semanticallyChecked.set(tsconfig, access);
             }
-            result.config.push(...projectResult.config);
-            result.program.push(...projectResult.program);
+            config.push(...projectResult.config);
+            program.push(...projectResult.program);
             for (const [fileName, diagnostics] of projectResult.files) {
-                const list = result.files.get(fileName) ?? [];
-                list.push({ program, tsconfig, diagnostics });
-                result.files.set(fileName, list);
+                pushToMap(byFile, fileName, { program: access, tsconfig, diagnostics });
             }
-        });
-        result.config = dedupeDiagnostics(result.config);
-        result.program = dedupeDiagnostics(result.program);
-        return result;
+        }
+        return {
+            config: dedupeDiagnostics(config),
+            program: dedupeDiagnostics(program),
+            files: byFile,
+            semanticallyChecked
+        };
     }
 
     /** Syntactic diagnostics only, e.g. to find failed transforms */
@@ -328,12 +325,7 @@ async function getProjectDiagnostics(
     project: tsApiAsync.Project,
     files: string[],
     checkFiles: boolean
-): Promise<{
-    config: ApiDiagnostic[];
-    program: ApiDiagnostic[];
-    files: Map<string, ApiDiagnostic[]>;
-    semanticallyChecked: boolean;
-}> {
+) {
     const program = project.program;
     const result = {
         config: [...(await program.getConfigFileParsingDiagnostics())],
@@ -368,7 +360,7 @@ async function getProjectDiagnostics(
     addByFile(result.files, semantic);
     result.semanticallyChecked = true;
     // global problems found while checking
-    result.program = dedupeDiagnostics([...(await program.getGlobalDiagnostics())]);
+    result.program = dedupeDiagnostics(await program.getGlobalDiagnostics());
 
     const options = project.parsedCommandLine.options;
     if (
@@ -382,12 +374,8 @@ async function getProjectDiagnostics(
     return result;
 }
 
-function configFileName(project: tsApiAsync.Project): string {
-    return project.configFileName ?? '';
-}
-
 function filesOf(project: tsApiAsync.Project, files: readonly ProgramFile[]): string[] {
-    const tsconfig = configFileName(project);
+    const tsconfig = project.configFileName ?? '';
     return files.filter((file) => file.tsconfigs.includes(tsconfig)).map((file) => file.fileName);
 }
 
@@ -407,14 +395,8 @@ function couldNotLoad(tsconfigPath: string, referencedBy?: string) {
 
 function addByFile(byFile: Map<string, ApiDiagnostic[]>, diagnostics: readonly ApiDiagnostic[]) {
     for (const diagnostic of diagnostics) {
-        if (!diagnostic.fileName) {
-            continue;
+        if (diagnostic.fileName) {
+            pushToMap(byFile, diagnostic.fileName, diagnostic);
         }
-        let list = byFile.get(diagnostic.fileName);
-        if (!list) {
-            list = [];
-            byFile.set(diagnostic.fileName, list);
-        }
-        list.push(diagnostic);
     }
 }

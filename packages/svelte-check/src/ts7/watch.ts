@@ -1,4 +1,4 @@
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6,7 +6,6 @@ import {
     SvelteCheckTs7,
     SvelteCheckTs7CliBackend,
     SvelteCheckTs7CliDiagnostic,
-    SvelteCheckTs7CliProject,
     SvelteCheckTs7Error
 } from 'svelte-language-server/svelte-check-ts7';
 import { SvelteCheckCliOptions } from '../options';
@@ -14,21 +13,20 @@ import { writeDiagnostics } from '../output';
 import { Writer } from '../writers';
 import { parseTypeScriptDiagnostics } from './diagnostics';
 import {
-    buildInfoPath,
+    checkCompilerArgs,
     collectExtendedConfigs,
-    compilerEnv,
-    Config,
     configKey,
     discoverProjectGraph,
-    hasCompilerCrash,
+    isCompilerFailure,
     isConfigFile,
-    isIncrementalProject,
     missingConfigError,
     patchSvelteAmbientDeclarations,
     programFiles,
     Project,
+    projectReferences,
     resolveCompiler,
     runShowConfig,
+    spawnCompiler,
     stripAnsi,
     toConfigPath
 } from './projects';
@@ -65,20 +63,11 @@ interface WatchedProject extends Project {
     configFingerprint: string;
     files: string[];
     diagnostics: SvelteCheckTs7CliDiagnostic[];
-    ready: boolean;
     compiling: boolean;
     missing: boolean;
     fatalError?: SvelteCheckTs7Error;
     child?: ChildProcess;
     stopping: boolean;
-    dispose(): Promise<void>;
-}
-
-interface EmittedState {
-    errorKey: string | undefined;
-    structureKey: string;
-    svelteHashes: Map<string, string>;
-    fileStats: Map<string, string>;
 }
 
 /**
@@ -105,85 +94,58 @@ export function createTypeScript7WatchBackend(
 
     let syncDepth = 0;
     let coalesceTimer: NodeJS.Timeout | undefined;
-    let lastEmitted: EmittedState | undefined;
-    const lastSvelteHashes = new Map<string, string>();
+    let lastStateKey: string | undefined;
+    let lastSvelteHashes = new Map<string, string>();
     let onUpdateCallback: (() => Promise<void> | void) | undefined;
-    let startupResolve: (() => void) | undefined;
-    let startupReject: ((error: unknown) => void) | undefined;
+    let startup: { resolve(): void; reject(error: unknown): void } | undefined;
     let cycleChain = Promise.resolve();
 
-    function spawnProjectWatcher(project: Project): WatchedProject {
-        const extendedConfigs = collectExtendedConfigs(project.tsconfig);
-        const entry: WatchedProject = {
+    function createProjectEntry(project: Project, missing = false): WatchedProject {
+        const extendedConfigs = missing ? [] : collectExtendedConfigs(project.tsconfig);
+        return {
             tsconfig: project.tsconfig,
             rawConfig: project.rawConfig,
             referencedBy: project.referencedBy,
             extendedConfigs,
-            configFingerprint: fingerprintConfigs(project.tsconfig, extendedConfigs),
+            configFingerprint: missing ? '' : fingerprintConfigs(project.tsconfig, extendedConfigs),
             files: [],
             diagnostics: [],
-            ready: false,
-            compiling: true,
-            missing: false,
-            stopping: false,
-            async dispose() {
-                if (entry.stopping) return;
-                entry.stopping = true;
-                const child = entry.child;
-                if (!child || child.exitCode !== null || child.signalCode !== null) {
-                    return;
-                }
-                await new Promise<void>((resolve) => {
-                    const timer = setTimeout(resolve, 1000);
-                    timer.unref?.();
-                    child.once('close', () => {
-                        clearTimeout(timer);
-                        resolve();
-                    });
-                    try {
-                        child.kill('SIGTERM');
-                    } catch {
-                        clearTimeout(timer);
-                        resolve();
-                    }
-                });
-            }
+            compiling: !missing,
+            missing,
+            stopping: false
         };
+    }
 
-        const args = [
-            '--project',
-            project.tsconfig,
-            '--watch',
-            '--preserveWatchOutput',
-            '--runExternalCode',
-            '--noEmit',
-            '--pretty',
-            'true',
-            '--noErrorTruncation',
-            '--locale',
-            'en',
-            '--listFiles',
-            '--explainFiles',
-            'false',
-            '--tsBuildInfoFile',
-            buildInfoPath(compiler, root, project.tsconfig, options.workspacePath)
-        ];
-        if (isIncrementalProject(project, options.incremental)) {
-            args.push('--incremental', 'true');
-        }
+    function markMissing(project: WatchedProject) {
+        project.missing = true;
+        project.files = [];
+        project.diagnostics = [];
+        project.fatalError = undefined;
+    }
 
-        const command = compiler.nodeScript ? process.execPath : compiler.bin;
-        const spawnArgs = compiler.nodeScript ? [compiler.bin, ...args] : args;
-        const child = spawn(command, spawnArgs, {
-            cwd: path.dirname(project.tsconfig),
-            env: compilerEnv(compiler),
-            stdio: ['ignore', 'pipe', 'pipe']
-        });
+    function failStartup(error: unknown) {
+        const pending = startup;
+        startup = undefined;
+        pending?.reject(error);
+    }
+
+    function spawnProjectWatcher(project: Project): WatchedProject {
+        const entry = createProjectEntry(project);
+        const args = checkCompilerArgs(compiler, root, project, { ...options, watch: true });
+        const { child, command } = spawnCompiler(compiler, project.tsconfig, args);
         entry.child = child;
 
         let stdoutBuf = '';
         let cycleStdout = '';
         let cycleStderr = '';
+
+        const finish = (fatalMessage?: string) => {
+            if (fatalMessage !== undefined) {
+                entry.fatalError = new SvelteCheckTs7Error(fatalMessage);
+            }
+            entry.compiling = false;
+            queueCycleComplete(entry);
+        };
 
         const handleLine = (rawLine: string) => {
             if (entry.stopping || disposed) return;
@@ -198,52 +160,35 @@ export function createTypeScript7WatchBackend(
             }
 
             const doneMatch = WATCH_DONE_REGEX.exec(plain);
-            if (doneMatch) {
-                const stdout = cycleStdout;
-                const stderr = cycleStderr;
-                cycleStdout = '';
-                cycleStderr = '';
-                const output = stdout + (stderr ? '\n' + stderr : '');
-                const reportedErrors =
-                    doneMatch[1] !== undefined ? Number(doneMatch[1]) : undefined;
-
-                if (!isConfigFile(entry.tsconfig)) {
-                    entry.missing = true;
-                    entry.files = [];
-                    entry.diagnostics = [];
-                    entry.fatalError = undefined;
-                } else {
-                    entry.missing = false;
-                    const parsed = parseTypeScriptDiagnostics(output, path.dirname(entry.tsconfig));
-                    if (
-                        hasCompilerCrash(output) ||
-                        (reportedErrors !== undefined &&
-                            reportedErrors > 0 &&
-                            parsed.length === 0) ||
-                        (parsed.length === 0 &&
-                            /(?:^|\n)[^\n]*\b(?:error|warning)\s+(?:TS|svelte-)\S*:/i.test(
-                                stripAnsi(output)
-                            ))
-                    ) {
-                        entry.fatalError = new SvelteCheckTs7Error(
-                            `TypeScript CLI watch failed for ${entry.tsconfig}:\n${output.trim()}`
-                        );
-                        entry.files = [];
-                        entry.diagnostics = [];
-                    } else {
-                        entry.fatalError = undefined;
-                        entry.diagnostics = parsed;
-                        entry.files = programFiles(stdout, path.dirname(entry.tsconfig));
-                    }
-                }
-
-                entry.compiling = false;
-                entry.ready = true;
-                queueCycleComplete(entry);
+            if (!doneMatch) {
+                cycleStdout += rawLine + '\n';
                 return;
             }
 
-            cycleStdout += rawLine + '\n';
+            const stdout = cycleStdout;
+            const output = stdout + (cycleStderr ? '\n' + cycleStderr : '');
+            cycleStdout = '';
+            cycleStderr = '';
+            const reportedErrors = doneMatch[1] !== undefined ? Number(doneMatch[1]) : 0;
+
+            if (!isConfigFile(entry.tsconfig)) {
+                markMissing(entry);
+            } else {
+                entry.missing = false;
+                const parsed = parseTypeScriptDiagnostics(output, path.dirname(entry.tsconfig));
+                if (isCompilerFailure(output, parsed, reportedErrors > 0)) {
+                    entry.fatalError = new SvelteCheckTs7Error(
+                        `TypeScript CLI watch failed for ${entry.tsconfig}:\n${output.trim()}`
+                    );
+                    entry.files = [];
+                    entry.diagnostics = [];
+                } else {
+                    entry.fatalError = undefined;
+                    entry.diagnostics = parsed;
+                    entry.files = programFiles(stdout, path.dirname(entry.tsconfig));
+                }
+            }
+            finish();
         };
 
         child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
@@ -251,24 +196,17 @@ export function createTypeScript7WatchBackend(
             stdoutBuf += chunk;
             const lines = stdoutBuf.split(/\r?\n/);
             stdoutBuf = lines.pop() ?? '';
-            for (const line of lines) {
-                handleLine(line);
-            }
+            for (const line of lines) handleLine(line);
         });
 
         child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-            if (entry.stopping || disposed) return;
-            cycleStderr += chunk;
+            if (!entry.stopping && !disposed) cycleStderr += chunk;
         });
 
         child.on('error', (error) => {
-            if (entry.stopping || disposed) return;
-            entry.fatalError = new SvelteCheckTs7Error(
-                `Cannot start TypeScript CLI ${command}: ${error.message}`
-            );
-            entry.compiling = false;
-            entry.ready = true;
-            queueCycleComplete(entry);
+            if (!entry.stopping && !disposed) {
+                finish(`Cannot start TypeScript CLI ${command}: ${error.message}`);
+            }
         });
 
         child.on('close', (code, signal) => {
@@ -278,43 +216,20 @@ export function createTypeScript7WatchBackend(
                 stdoutBuf +
                 (cycleStderr ? '\n' + cycleStderr : '')
             ).trim();
-            entry.fatalError = new SvelteCheckTs7Error(
+            finish(
                 `TypeScript CLI watch terminated for ${entry.tsconfig} (${signal ?? `exit ${code ?? 'unknown'}`}):\n${output}`
             );
-            entry.compiling = false;
-            entry.ready = true;
-            queueCycleComplete(entry);
         });
 
         return entry;
-    }
-
-    function createMissingProject(tsconfigPath: string, referencedBy?: string): WatchedProject {
-        return {
-            tsconfig: tsconfigPath,
-            rawConfig: {},
-            referencedBy,
-            extendedConfigs: [],
-            configFingerprint: '',
-            files: [],
-            diagnostics: [],
-            ready: true,
-            compiling: false,
-            missing: true,
-            stopping: false,
-            async dispose() {}
-        };
     }
 
     function queueCycleComplete(project: WatchedProject) {
         cycleChain = cycleChain
             .then(() => handleCycleComplete(project))
             .catch((error) => {
-                if (startupReject) {
-                    const reject = startupReject;
-                    startupResolve = undefined;
-                    startupReject = undefined;
-                    reject(error);
+                if (startup) {
+                    failStartup(error);
                 } else {
                     project.fatalError =
                         error instanceof SvelteCheckTs7Error
@@ -328,9 +243,9 @@ export function createTypeScript7WatchBackend(
     }
 
     async function handleCycleComplete(project: WatchedProject) {
-        if (disposed || project.stopping) return;
-        // Ignore events from watchers that have already been removed from the graph.
-        if (!graph.includes(project)) return;
+        if (disposed || project.stopping || !graph.includes(project)) {
+            return;
+        }
 
         syncDepth++;
         try {
@@ -344,10 +259,7 @@ export function createTypeScript7WatchBackend(
                         project.rawConfig = await runShowConfig(compiler, project);
                     } catch (error) {
                         if (!isConfigFile(project.tsconfig)) {
-                            project.missing = true;
-                            project.files = [];
-                            project.diagnostics = [];
-                            project.fatalError = undefined;
+                            markMissing(project);
                             return;
                         }
                         throw error;
@@ -361,9 +273,7 @@ export function createTypeScript7WatchBackend(
                 const newDeclarations = project.files.filter(
                     (file) => DECLARATION_FILE_REGEX.test(file) && !seenDeclarations.has(file)
                 );
-                for (const file of newDeclarations) {
-                    seenDeclarations.add(file);
-                }
+                for (const file of newDeclarations) seenDeclarations.add(file);
                 if (newDeclarations.length > 0) {
                     const patched = await patchSvelteAmbientDeclarations(
                         graph.filter((p) => !p.missing).map((p) => p.tsconfig),
@@ -381,18 +291,16 @@ export function createTypeScript7WatchBackend(
             syncDepth--;
         }
 
-        if (startupResolve) {
-            if (syncDepth === 0 && allReadyAndIdle()) {
+        if (startup) {
+            if (syncDepth === 0 && allIdle()) {
+                const pending = startup;
+                startup = undefined;
                 const firstFatal = graph.find((p) => p.fatalError)?.fatalError;
-                const resolve = startupResolve;
-                const reject = startupReject!;
-                startupResolve = undefined;
-                startupReject = undefined;
                 if (firstFatal) {
                     await dispose();
-                    reject(firstFatal);
+                    pending.reject(firstFatal);
                 } else {
-                    resolve();
+                    pending.resolve();
                 }
             }
             return;
@@ -409,12 +317,14 @@ export function createTypeScript7WatchBackend(
                 nextGraph.push(existing);
                 continue;
             }
-            await existing.dispose();
+            await disposeProject(existing);
             const replacement = spawnProjectWatcher(existing);
             byKey.set(key, replacement);
             nextGraph.push(replacement);
         }
-        graph = nextGraph;
+        if (!disposed) {
+            graph = nextGraph;
+        }
     }
 
     async function syncReferences() {
@@ -428,56 +338,37 @@ export function createTypeScript7WatchBackend(
         ];
         const queuedKeys = new Set([configKey(rootEntry.tsconfig)]);
 
-        for (let i = 0; i < queue.length; i++) {
-            const { tsconfig: currentTsconfig, referencedBy } = queue[i];
+        for (const { tsconfig: currentTsconfig, referencedBy } of queue) {
             const key = configKey(currentTsconfig);
             let entry = byKey.get(key);
 
-            if (!entry) {
+            if (!entry || (entry.missing && !entry.child && isConfigFile(currentTsconfig))) {
                 if (isConfigFile(currentTsconfig)) {
-                    const rawConfig = await runShowConfig(compiler, {
+                    const project: Project = {
                         tsconfig: currentTsconfig,
                         rawConfig: {},
                         referencedBy
-                    });
+                    };
+                    project.rawConfig = await runShowConfig(compiler, project);
                     await patchSvelteAmbientDeclarations([currentTsconfig]);
-                    entry = spawnProjectWatcher({
-                        tsconfig: currentTsconfig,
-                        rawConfig,
-                        referencedBy
-                    });
+                    entry = spawnProjectWatcher(project);
                 } else {
-                    entry = createMissingProject(currentTsconfig, referencedBy);
+                    entry = createProjectEntry(
+                        { tsconfig: currentTsconfig, rawConfig: {}, referencedBy },
+                        true
+                    );
                 }
+                // Register in byKey immediately so dispose() can clean up provisional children,
+                // while keeping graph committed only after the full sync succeeds.
                 byKey.set(key, entry);
             } else {
                 entry.referencedBy = referencedBy;
-                // A previously missing reference might now exist on disk.
-                if (entry.missing && !entry.child && isConfigFile(currentTsconfig)) {
-                    const rawConfig = await runShowConfig(compiler, {
-                        tsconfig: currentTsconfig,
-                        rawConfig: {},
-                        referencedBy
-                    });
-                    await patchSvelteAmbientDeclarations([currentTsconfig]);
-                    entry = spawnProjectWatcher({
-                        tsconfig: currentTsconfig,
-                        rawConfig,
-                        referencedBy
-                    });
-                    byKey.set(key, entry);
-                }
             }
 
             nextGraph.push(entry);
             nextKeys.add(key);
 
-            const references = entry.rawConfig.references;
-            for (const reference of Array.isArray(references) ? references : []) {
-                if (typeof reference?.path !== 'string') continue;
-                const referenced = toConfigPath(
-                    path.resolve(path.dirname(entry.tsconfig), reference.path)
-                );
+            for (const referenced of projectReferences(entry)) {
                 const refKey = configKey(referenced);
                 if (!queuedKeys.has(refKey)) {
                     queuedKeys.add(refKey);
@@ -490,26 +381,23 @@ export function createTypeScript7WatchBackend(
         for (const [key, entry] of [...byKey]) {
             if (!nextKeys.has(key)) {
                 byKey.delete(key);
-                await entry.dispose();
+                await disposeProject(entry);
             }
         }
-        graph = nextGraph;
+        if (!disposed) {
+            graph = nextGraph;
+        }
     }
 
-    function allReadyAndIdle(): boolean {
-        return graph.length > 0 && graph.every((project) => project.ready && !project.compiling);
+    function allIdle(): boolean {
+        return graph.length > 0 && graph.every((project) => !project.compiling);
     }
 
     function scheduleSettle(delayMs: number) {
         clearTimeout(coalesceTimer);
-        if (disposed || syncDepth > 0 || !allReadyAndIdle()) {
-            return;
-        }
+        if (disposed || syncDepth > 0 || !allIdle()) return;
         coalesceTimer = setTimeout(() => {
-            if (disposed || syncDepth > 0 || !allReadyAndIdle()) {
-                return;
-            }
-            if (recordSnapshotIfChanged()) {
+            if (!disposed && syncDepth === 0 && allIdle() && recordSnapshotIfChanged()) {
                 void onUpdateCallback?.();
             }
         }, delayMs);
@@ -530,22 +418,14 @@ export function createTypeScript7WatchBackend(
      */
     function recordSnapshotIfChanged(): boolean {
         const error = currentError();
-        const errorKey = error?.message;
-        const structureKey = errorKey
-            ? ''
-            : JSON.stringify(
-                  graph.map((project) => [project.tsconfig, project.files, project.diagnostics])
-              );
-
         const svelteHashes = new Map<string, string>();
         const fileStats = new Map<string, string>();
+        let svelteChanged = false;
 
-        if (!errorKey) {
+        if (!error) {
             for (const project of graph) {
                 recordStat(fileStats, project.tsconfig);
-                for (const base of project.extendedConfigs) {
-                    recordStat(fileStats, base);
-                }
+                for (const base of project.extendedConfigs) recordStat(fileStats, base);
                 for (const file of project.files) {
                     if (NODE_MODULES_REGEX.test(file)) continue;
                     recordStat(fileStats, file);
@@ -554,76 +434,56 @@ export function createTypeScript7WatchBackend(
                     }
                 }
             }
-        }
-
-        let svelteChanged = false;
-        if (!errorKey) {
-            for (const [file, hash] of svelteHashes) {
-                const previous = lastSvelteHashes.get(file);
-                if (previous !== undefined && previous !== hash) {
-                    pendingChangedSvelteFiles.add(file);
-                    svelteChanged = true;
-                }
-            }
-            for (const file of lastSvelteHashes.keys()) {
-                if (!svelteHashes.has(file)) {
+            for (const [file, previous] of lastSvelteHashes) {
+                if (svelteHashes.get(file) !== previous) {
                     pendingChangedSvelteFiles.add(file);
                     svelteChanged = true;
                 }
             }
         }
 
-        const changed =
-            !lastEmitted ||
-            errorKey !== lastEmitted.errorKey ||
-            structureKey !== lastEmitted.structureKey ||
-            svelteChanged ||
-            !mapsEqual(fileStats, lastEmitted.fileStats);
+        const stateKey = error
+            ? JSON.stringify({ error: error.message })
+            : JSON.stringify([
+                  graph.map((p) => [p.tsconfig, p.files, p.diagnostics]),
+                  [...fileStats].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              ]);
 
-        if (!changed) {
+        if (stateKey === lastStateKey && !svelteChanged) {
             return false;
         }
 
-        if (!errorKey) {
-            lastSvelteHashes.clear();
-            for (const [file, hash] of svelteHashes) {
-                lastSvelteHashes.set(file, hash);
-            }
+        if (!error) {
+            lastSvelteHashes = svelteHashes;
         }
-        lastEmitted = { errorKey, structureKey, svelteHashes, fileStats };
+        lastStateKey = stateKey;
         return true;
-    }
-
-    async function dispose() {
-        if (disposed) return;
-        disposed = true;
-        clearTimeout(coalesceTimer);
-        const reject = startupReject;
-        startupResolve = undefined;
-        startupReject = undefined;
-        reject?.(new SvelteCheckTs7Error('The TypeScript CLI watch backend has been disposed.'));
-        await Promise.all([...byKey.values()].map((project) => project.dispose()));
-        byKey.clear();
-        graph = [];
     }
 
     // Best-effort synchronous cleanup so abrupt process exit never orphans tsc --watch children.
     const killOnExit = () => {
         for (const project of byKey.values()) {
-            try {
-                if (
-                    project.child &&
-                    project.child.exitCode === null &&
-                    project.child.signalCode === null
-                ) {
+            if (isChildRunning(project.child)) {
+                try {
                     project.child.kill('SIGTERM');
+                } catch {
+                    // already exited
                 }
-            } catch {
-                // already exited
             }
         }
     };
     process.once('exit', killOnExit);
+
+    async function dispose() {
+        process.removeListener('exit', killOnExit);
+        if (disposed) return;
+        disposed = true;
+        clearTimeout(coalesceTimer);
+        failStartup(new SvelteCheckTs7Error('The TypeScript CLI watch backend has been disposed.'));
+        await Promise.all([...byKey.values()].map(disposeProject));
+        byKey.clear();
+        graph = [];
+    }
 
     return {
         async start(onUpdate) {
@@ -639,8 +499,7 @@ export function createTypeScript7WatchBackend(
                 await patchSvelteAmbientDeclarations(discovered.map((p) => p.tsconfig));
 
                 const initialReady = new Promise<void>((resolve, reject) => {
-                    startupResolve = resolve;
-                    startupReject = reject;
+                    startup = { resolve, reject };
                 });
 
                 for (const project of discovered) {
@@ -669,9 +528,7 @@ export function createTypeScript7WatchBackend(
                 );
             }
             const error = currentError();
-            if (error) {
-                throw error;
-            }
+            if (error) throw error;
             return graph.map((project) => ({
                 tsconfig: project.tsconfig,
                 rawConfig: project.rawConfig,
@@ -679,10 +536,7 @@ export function createTypeScript7WatchBackend(
                 diagnostics: [...project.diagnostics]
             }));
         },
-        async dispose() {
-            process.removeListener('exit', killOnExit);
-            await dispose();
-        }
+        dispose
     };
 }
 
@@ -743,6 +597,31 @@ export async function watch(
     await new Promise<void>(() => {});
 }
 
+function isChildRunning(child: ChildProcess | undefined): child is ChildProcess {
+    return !!child && child.exitCode === null && child.signalCode === null;
+}
+
+async function disposeProject(project: WatchedProject): Promise<void> {
+    if (project.stopping) return;
+    project.stopping = true;
+    const child = project.child;
+    if (!isChildRunning(child)) return;
+    await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1000);
+        timer.unref?.();
+        const done = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        child.once('close', done);
+        try {
+            child.kill('SIGTERM');
+        } catch {
+            done();
+        }
+    });
+}
+
 function hashFile(file: string): string {
     try {
         return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -752,11 +631,9 @@ function hashFile(file: string): string {
 }
 
 function fingerprintConfigs(tsconfig: string, extendedConfigs: readonly string[]): string {
-    const hash = createHash('sha256');
-    for (const file of [tsconfig, ...extendedConfigs]) {
-        hash.update(file).update('\0').update(hashFile(file)).update('\0');
-    }
-    return hash.digest('hex');
+    return createHash('sha256')
+        .update([tsconfig, ...extendedConfigs].map((f) => `${f}\0${hashFile(f)}`).join('\0'))
+        .digest('hex');
 }
 
 function recordStat(stats: Map<string, string>, file: string): void {
@@ -767,12 +644,4 @@ function recordStat(stats: Map<string, string>, file: string): void {
     } catch {
         stats.set(file, '<missing>');
     }
-}
-
-function mapsEqual(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-    if (a.size !== b.size) return false;
-    for (const [key, value] of a) {
-        if (b.get(key) !== value) return false;
-    }
-    return true;
 }

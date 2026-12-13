@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.65
+
+### Patch Changes
+
+-   feat: provide dts source mappings in content mapper mode ([#3246](https://github.com/sveltejs/language-tools/pull/3246))
+
+-   fix: adjust transformation for import statement completion ([#3273](https://github.com/sveltejs/language-tools/pull/3273))
+
+-   fix: deduplicate component names only when necessary, also for dts generation ([#3265](https://github.com/sveltejs/language-tools/pull/3265))
+
+-   fix: correct TypeScript output for each blocks with object type annotations. ([#3256](https://github.com/sveltejs/language-tools/pull/3256))
+
+-   fix: improve diagnostics mapping for bind/transition directive ([#3213](https://github.com/sveltejs/language-tools/pull/3213))
+
+-   feat: support tsrs ([#3214](https://github.com/sveltejs/language-tools/pull/3214))
+
+-   fix: don't split emoji in content mapper span maps ([#3209](https://github.com/sveltejs/language-tools/pull/3209))
+
+-   fix: support SvelteKit's `QUERY` handler in `+server` files ([#3239](https://github.com/sveltejs/language-tools/pull/3239))
+
+-   chore: support `--isolatedDeclarations` in content mapper mode ([#3259](https://github.com/sveltejs/language-tools/pull/3259))
+
 ## 0.7.64
 
 ### Patch Changes

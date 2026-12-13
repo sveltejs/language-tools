@@ -30,7 +30,10 @@ describe('sourcemaps', function () {
 
         if (process.env.CI) {
             sample.checkDirectory({
-                required: ['*.svelte', 'mappings.jsx', 'test.jsx', 'span_mapping.txt']
+                required: isSvelte5Plus
+                    ? ['*.svelte', 'mappings.jsx', 'test.jsx', 'span_mapping.txt']
+                    : ['*.svelte', 'mappings.jsx', 'test.jsx'],
+                allowed: isSvelte5Plus ? [] : ['span_mapping.txt']
             });
         } else {
             sample.checkDirectory({
@@ -78,11 +81,13 @@ describe('sourcemaps', function () {
                 `SourceMapping changed, run tests with --auto to update them`
             );
 
-            assert.strictEqual(
-                parsed.print_span_mappings(),
-                sample.get('span_mapping.txt'),
-                `SourceMapping changed, run tests with --auto to update them`
-            );
+            if (isSvelte5Plus) {
+                assert.strictEqual(
+                    parsed.print_span_mappings(),
+                    sample.get('span_mapping.txt'),
+                    `SourceMapping changed, run tests with --auto to update them`
+                );
+            }
         });
 
         function regenerate(generate: GenerateFn, skip = false) {
@@ -180,7 +185,9 @@ function maybe_generate(sample: Sample, regenerate: (generate: GenerateFn) => vo
 function generate_output_and_mappings_file(generate: GenerateFn, parsed: Parsed, skip = false) {
     generate('output.tsx', parsed.inline, false);
     generate('mappings.jsx', parsed.print_mappings(), skip);
-    generate('span_mapping.txt', parsed.print_span_mappings(), skip);
+    if (isSvelte5Plus) {
+        generate('span_mapping.txt', parsed.print_span_mappings(), skip);
+    }
 }
 
 type Parsed = ReturnType<typeof process_transformed_text> & {
@@ -205,28 +212,31 @@ function parse(sample: Sample): Parsed {
             sample.name
         );
         const { code, map } = svelte2tsx(original, config);
-        const content_mapper_result = svelte2tsx(original, {
-            ...config,
-            generateSpanMapping: true
-        });
-        const {
-            code: content_mapper_code,
-            spanMappings,
-            diagnosticDirectives
-        } = content_mapper_result;
-        assertValidSpanMap(original, content_mapper_result);
+        let print_span_mappings = () => '';
+        if (isSvelte5Plus) {
+            const content_mapper_result = svelte2tsx(original, {
+                ...config,
+                generateSpanMapping: true
+            });
+            const {
+                code: content_mapper_code,
+                spanMappings,
+                diagnosticDirectives
+            } = content_mapper_result;
+            assertValidSpanMap(original, content_mapper_result);
+            ({ print: print_span_mappings } = process_content_mapper(
+                original,
+                content_mapper_code,
+                spanMappings,
+                diagnosticDirectives?.directives ?? []
+            ));
+        }
 
         map.file = 'output.tsx';
         map.sources = [filename];
         map.sourcesContent = [original];
 
         const mapped = process_transformed_text(original, code, decode(map.mappings) as any);
-        const { print: print_span_mappings } = process_content_mapper(
-            original,
-            content_mapper_code,
-            spanMappings,
-            diagnosticDirectives?.directives ?? []
-        );
         cache.set(sample, {
             ...mapped,
             generated: code,

@@ -4,6 +4,7 @@ import {
     transformHover,
     transformInlayHints,
     transformLocations,
+    transformPrepareRename,
     transformSignatureHelp
 } from '../../../../src/plugins/typescript-go/middleware/languageFeatures';
 import { replaceGeneratedNames } from '../../../../src/plugins/typescript-go/middleware/generatedNames';
@@ -157,6 +158,36 @@ describe('TS7 middleware language feature transforms', () => {
                 targetSelectionRange: shim.range
             };
             assert.deepStrictEqual(transformLocations([link]), []);
+        });
+    });
+
+    describe('prepareRename', () => {
+        const range = Range.create(4, 11, 4, 14);
+
+        it('strips surrounding quotes from placeholders', () => {
+            assert.deepStrictEqual(transformPrepareRename({ range, placeholder: '"foo"' }, 'foo'), {
+                range,
+                placeholder: 'foo'
+            });
+            assert.deepStrictEqual(
+                transformPrepareRename({ range, placeholder: "'header'" }, 'header'),
+                { range, placeholder: 'header' }
+            );
+            assert.deepStrictEqual(
+                transformPrepareRename({ range, placeholder: '"foo-bar"' }, 'foo-bar'),
+                { range, placeholder: 'foo-bar' }
+            );
+        });
+
+        it('keeps placeholders that are unquoted or match the range text', () => {
+            const plain = { range, placeholder: 'foo' };
+            assert.strictEqual(transformPrepareRename(plain, 'foo'), plain);
+
+            const quotedRange = { range, placeholder: '"foo"' };
+            assert.strictEqual(transformPrepareRename(quotedRange, '"foo"'), quotedRange);
+
+            assert.strictEqual(transformPrepareRename(null), null);
+            assert.strictEqual(transformPrepareRename(range), range);
         });
     });
 });

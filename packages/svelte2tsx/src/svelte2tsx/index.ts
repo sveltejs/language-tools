@@ -12,10 +12,18 @@ import { processInstanceScriptContent } from './processInstanceScriptContent';
 import { createModuleAst, ModuleAst, processModuleScriptTag } from './processModuleScriptTag';
 import path from 'path';
 import { parse, VERSION } from 'svelte/compiler';
-import { getTopLevelImports } from './utils/tsAst';
+import {
+    createGenericsParseRequest,
+    createScriptParseRequest,
+    getGenericsAttr,
+    getTopLevelImports,
+    type ScriptParseRequest
+} from './utils/tsAst';
 import { RewriteExternalImportsOptions } from '../helpers/rewriteExternalImports';
 import { extractTsCheckComment } from './nodes/directiveComment';
 import type { TsFacade } from '../facade';
+
+export type { ScriptParseRequest };
 
 function processSvelteTemplate(
     ts: TsFacade,
@@ -56,6 +64,29 @@ function processSvelteTemplate(
     };
 }
 
+function collectScriptParseRequests(
+    ts: TsFacade,
+    htmlx: string,
+    moduleScriptTag: Node | undefined,
+    scriptTag: Node | undefined
+): ScriptParseRequest[] {
+    const requests: ScriptParseRequest[] = [];
+    const addTag = (tag: Node, isModule: boolean) => {
+        requests.push(createScriptParseRequest(ts, htmlx, tag, isModule));
+        const generics = getGenericsAttr(tag)?.value?.[0]?.raw as string | undefined;
+        if (generics) {
+            requests.push(createGenericsParseRequest(generics));
+        }
+    };
+    if (moduleScriptTag) {
+        addTag(moduleScriptTag, true);
+    }
+    if (scriptTag) {
+        addTag(scriptTag, false);
+    }
+    return requests;
+}
+
 export interface Svelte2TsxOptions {
     /**
      * The TypeScript API svelte2tsx parses the scripts with.
@@ -88,8 +119,25 @@ export interface Svelte2TsxOptions {
     isolatedDeclarations?: boolean;
 }
 
-export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
-    const ts = options.typescript;
+type Svelte2TsxResult =
+    ReturnType<typeof svelte2tsxSteps> extends Generator<any, infer R, any> ? R : never;
+
+export function svelte2tsx(svelte: string, options: Svelte2TsxOptions): Svelte2TsxResult {
+    const steps = svelte2tsxSteps(svelte, options);
+    let step = steps.next();
+    while (!step.done) {
+        step = steps.next();
+    }
+    return step.value as Svelte2TsxResult;
+}
+
+/**
+ * Generator version of `svelte2tsx` with a single pause right before script processing (only when
+ * the component has a `<script>` tag): yields a thunk returning the script parse requests and
+ * accepts an optional replacement `TsFacade` (serving pre-parsed ASTs from a batch).
+ */
+export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
+    let ts = options.typescript;
     if (!ts) {
         throw new Error('svelte2tsx: no TypeScript implementation (`typescript` option) given');
     }
@@ -135,6 +183,16 @@ export function svelte2tsx(svelte: string, options: Svelte2TsxOptions) {
         rewriteExternalImports: rewriteExternalImportsOptions,
         spanMapGenerator
     });
+
+    if (moduleScriptTag || scriptTag) {
+        const scriptTs = (yield () =>
+            collectScriptParseRequests(ts, str.original, moduleScriptTag, scriptTag)) as
+            | TsFacade
+            | undefined;
+        if (scriptTs) {
+            ts = scriptTs;
+        }
+    }
 
     /* Rearrange the script tags so that module is first, and instance second followed finally by the template
      * This is a bit convoluted due to some trouble I had with magic string. A simple str.move(start,end,0) for each script wasn't enough

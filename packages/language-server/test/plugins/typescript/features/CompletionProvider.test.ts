@@ -1238,7 +1238,7 @@ describe('CompletionProviderImpl', function () {
                 newText: '{ blubb$1 } from "../definitions";',
                 range: {
                     end: {
-                        character: 15,
+                        character: 14,
                         line: 1
                     },
                     start: {

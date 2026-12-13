@@ -58,7 +58,7 @@ import {
     isTextSpanInGeneratedCode,
     SnapshotMap
 } from './utils';
-import { Node } from 'vscode-html-languageservice';
+import { getAddLangTsCodeAction } from '../../typescript-go/features/AddLangTsCodeAction';
 
 /**
  * TODO change this to protocol constant if it's part of the protocol
@@ -770,12 +770,10 @@ export class CodeActionsProviderImpl implements CodeActionsProvider {
             lang
         );
 
-        const addLangCodeAction = this.getAddLangTSCodeAction(
-            document,
-            context,
-            tsDoc,
-            formatCodeBasis
-        );
+        const addLangCodeAction =
+            tsDoc.scriptKind === ts.ScriptKind.JS
+                ? getAddLangTsCodeAction(document, context, formatCodeBasis.newLine)
+                : undefined;
 
         // filter out empty code action
         const result = codeActionsNotFilteredOut
@@ -1267,123 +1265,6 @@ export class CodeActionsProviderImpl implements CodeActionsProvider {
                 })) ?? [];
 
         return completion.entries.filter((c) => c.name === storeIdentifier).flatMap(toFix);
-    }
-
-    private getAddLangTSCodeAction(
-        document: Document,
-        context: CodeActionContext,
-        tsDoc: DocumentSnapshot,
-        formatCodeBasis: FormatCodeBasis
-    ) {
-        if (tsDoc.scriptKind !== ts.ScriptKind.JS) {
-            return;
-        }
-
-        let hasTSOnlyDiagnostic = false;
-        for (const diagnostic of context.diagnostics) {
-            const num = Number(diagnostic.code);
-            const canOnlyBeUsedInTS = num >= 8004 && num <= 8017;
-            if (canOnlyBeUsedInTS) {
-                hasTSOnlyDiagnostic = true;
-                break;
-            }
-        }
-        if (!hasTSOnlyDiagnostic) {
-            return;
-        }
-
-        if (!document.scriptInfo && !document.moduleScriptInfo) {
-            const hasNonTopLevelLang = document.html.roots.some((node) =>
-                this.hasLangTsScriptTag(node)
-            );
-            // Might be because issue with parsing the script tag, so don't suggest adding a new one
-            if (hasNonTopLevelLang) {
-                return;
-            }
-
-            return CodeAction.create(
-                'Add <script lang="ts"> tag',
-                {
-                    documentChanges: [
-                        {
-                            textDocument: OptionalVersionedTextDocumentIdentifier.create(
-                                document.uri,
-                                null
-                            ),
-                            edits: [
-                                {
-                                    range: Range.create(
-                                        Position.create(0, 0),
-                                        Position.create(0, 0)
-                                    ),
-                                    newText: '<script lang="ts"></script>' + formatCodeBasis.newLine
-                                }
-                            ]
-                        }
-                    ]
-                },
-                CodeActionKind.QuickFix
-            );
-        }
-
-        const edits = [document.scriptInfo, document.moduleScriptInfo]
-            .map((info) => {
-                if (!info) {
-                    return;
-                }
-
-                const startTagNameEnd = document.positionAt(info.container.start + 7); // <script
-                const existingLangOffset = document
-                    .getText({
-                        start: startTagNameEnd,
-                        end: document.positionAt(info.start)
-                    })
-                    .indexOf('lang=');
-
-                if (existingLangOffset !== -1) {
-                    return;
-                }
-
-                return {
-                    range: Range.create(startTagNameEnd, startTagNameEnd),
-                    newText: ' lang="ts"'
-                };
-            })
-            .filter(isNotNullOrUndefined);
-
-        if (edits.length) {
-            return CodeAction.create(
-                'Add lang="ts" to <script> tag',
-                {
-                    documentChanges: [
-                        {
-                            textDocument: OptionalVersionedTextDocumentIdentifier.create(
-                                document.uri,
-                                null
-                            ),
-                            edits
-                        }
-                    ]
-                },
-                CodeActionKind.QuickFix
-            );
-        }
-    }
-
-    private hasLangTsScriptTag(node: Node): boolean {
-        if (
-            node.tag === 'script' &&
-            (node.attributes?.lang === '"ts"' || node.attributes?.lang === "'ts'") &&
-            node.parent
-        ) {
-            return true;
-        }
-        for (const element of node.children) {
-            if (this.hasLangTsScriptTag(element)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private async getApplicableRefactors(

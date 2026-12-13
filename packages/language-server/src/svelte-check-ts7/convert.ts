@@ -1,13 +1,15 @@
-import { Diagnostic, DiagnosticSeverity, DiagnosticTag, Range } from 'vscode-languageserver';
+import { Diagnostic, DiagnosticTag, Range } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
+import {
+    flattenMessage,
+    toSeverity
+} from '../plugins/typescript-go/middleware/virtualCodeDiagnostics';
 import type { tsApiAsync } from '../plugins/typescript-go/types';
 
 export type ApiDiagnostic = tsApiAsync.Diagnostic;
 
-/** "This location is in virtual code produced by the content mapper ..." */
-const IN_VIRTUAL_CODE = 18074;
-
-const unknownRange: Range = { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
+const UNKNOWN_VIRTUAL_SUFFIX =
+    '\n(in code generated for this Svelte file, without a corresponding location)';
 
 /**
  * A TS7 API diagnostic as svelte-check reports it. The API already maps diagnostics of
@@ -16,18 +18,21 @@ const unknownRange: Range = { start: { line: 0, character: 0 }, end: { line: 0, 
  */
 export function toDiagnostic(diagnostic: ApiDiagnostic, source: string | undefined): Diagnostic {
     const start = diagnostic.startPosition;
-    const range = start
-        ? { start, end: diagnostic.endPosition ?? start }
-        : structuredClone(unknownRange);
-    const result: Diagnostic = {
-        range,
+    const tags: DiagnosticTag[] = [];
+    if (diagnostic.reportsUnnecessary) {
+        tags.push(DiagnosticTag.Unnecessary);
+    }
+    if (diagnostic.reportsDeprecated) {
+        tags.push(DiagnosticTag.Deprecated);
+    }
+    return {
+        range: start ? { start, end: diagnostic.endPosition ?? start } : Range.create(0, 0, 0, 0),
         severity: toSeverity(diagnostic.category),
         source,
         message: flattenMessage(diagnostic),
         code: diagnostic.code,
-        tags: getTags(diagnostic)
+        tags
     };
-    return result;
 }
 
 /** Diagnostics of TS/JS files and of the tsconfig: like TS6 svelte-check, flag unknown positions */
@@ -41,40 +46,14 @@ export function toFileDiagnostic(diagnostic: ApiDiagnostic): Diagnostic {
     };
 }
 
-/** Like TS6's `flattenDiagnosticMessageText(_, '\n')`, without TS7's "in virtual code" notes */
-export function flattenMessage(diagnostic: ApiDiagnostic, level = 0): string {
-    let message = diagnostic.text;
-    for (const chained of diagnostic.messageChain ?? []) {
-        if (chained.code !== IN_VIRTUAL_CODE) {
-            message += '\n' + '  '.repeat(level + 1) + flattenMessage(chained, level + 1);
-        }
-    }
-    return message;
-}
-
-/** TS `DiagnosticCategory`: Warning, Error, Suggestion, Message */
-export function toSeverity(category: number): DiagnosticSeverity {
-    switch (category) {
-        case 0:
-            return DiagnosticSeverity.Warning;
-        case 2:
-            return DiagnosticSeverity.Hint;
-        case 3:
-            return DiagnosticSeverity.Information;
-        default:
-            return DiagnosticSeverity.Error;
-    }
-}
-
-function getTags(diagnostic: ApiDiagnostic): DiagnosticTag[] {
-    const tags: DiagnosticTag[] = [];
-    if (diagnostic.reportsUnnecessary) {
-        tags.push(DiagnosticTag.Unnecessary);
-    }
-    if (diagnostic.reportsDeprecated) {
-        tags.push(DiagnosticTag.Deprecated);
-    }
-    return tags;
+/** Unmapped virtual-code diagnostic placed at the start of the file with `positionUnknown`. */
+export function withUnknownVirtualPosition(diagnostic: Diagnostic): Diagnostic {
+    return {
+        ...diagnostic,
+        range: Range.create(0, 0, 0, 0),
+        message: diagnostic.message + UNKNOWN_VIRTUAL_SUFFIX,
+        data: { ...diagnostic.data, positionUnknown: true }
+    };
 }
 
 /**
@@ -83,13 +62,9 @@ function getTags(diagnostic: ApiDiagnostic): DiagnosticTag[] {
  * attribute (`text/typescript`) doesn't count.
  */
 export function getSvelteFileSource(document: Document): 'ts' | 'js' {
-    return [document.scriptInfo?.attributes, document.moduleScriptInfo?.attributes].some(
-        isTypeScriptScript
+    return [document.scriptInfo?.attributes.lang, document.moduleScriptInfo?.attributes.lang].some(
+        (lang) => lang === 'ts' || lang === 'typescript'
     )
         ? 'ts'
         : 'js';
-}
-
-function isTypeScriptScript(attributes: Record<string, string> | undefined) {
-    return attributes?.lang === 'ts' || attributes?.lang === 'typescript';
 }

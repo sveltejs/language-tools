@@ -1,6 +1,47 @@
 import MagicString from 'magic-string';
+import type { Node } from 'estree-walker';
 import type ts from 'typescript';
 import type { TsFacade } from '../../facade';
+
+export interface ScriptParseRequest {
+    fileName: string;
+    sourceText: string;
+    scriptKind?: number;
+}
+
+export function createScriptParseRequest(
+    ts: TsFacade,
+    htmlx: string,
+    script: Node,
+    isModule: boolean
+): ScriptParseRequest {
+    return {
+        fileName: isModule ? 'component.module.ts.svelte' : 'component.ts.svelte',
+        sourceText: htmlx.substring(script.content.start, script.content.end),
+        scriptKind: ts.ScriptKind.TS
+    };
+}
+
+export function getGenericsAttr(script: Node): Node | undefined {
+    return script.attributes?.find((attr: Node) => attr.name === 'generics');
+}
+
+export function createGenericsParseRequest(rawGenerics: string): ScriptParseRequest {
+    return {
+        fileName: 'index.ts',
+        sourceText: `<${rawGenerics}>() => {}`
+    };
+}
+
+export function parseScriptRequest(ts: TsFacade, request: ScriptParseRequest): ts.SourceFile {
+    return ts.createSourceFile(
+        request.fileName,
+        request.sourceText,
+        ts.ScriptTarget.Latest,
+        true,
+        request.scriptKind
+    );
+}
 
 export function isInterfaceOrTypeDeclaration(
     ts: TsFacade,

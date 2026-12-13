@@ -67,7 +67,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         )
         .option(
             '--config',
-            'Pass a path to a svelte.config or vite.config file. The path can be relative to the workspace path or absolute. Use this when your config file has a non-standard name or location. If there are any Svelte config files below this config file, they will be ignored.'
+            "Pass a path to a svelte.config or vite.config file. The path can be relative to the workspace path or absolute. Use this when your config file has a non-standard name or location. With TypeScript 5/6, Svelte config files below this config file are ignored. With TypeScript 7.1+, all projects in this config file's directory tree use it, ignoring nearer configs; projects outside that tree resolve their own/ancestor config normally."
         )
         .option(
             '--no-tsconfig',

@@ -3,9 +3,15 @@
 import { createRequire } from 'module';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { svelte2tsx as svelte2tsxWithFacade, type Svelte2TsxOptions } from './svelte2tsx';
+import {
+    svelte2tsx as svelte2tsxWithFacade,
+    svelte2tsxSteps,
+    type ScriptParseRequest,
+    type Svelte2TsxOptions
+} from './svelte2tsx';
 import {
     createTsgoFacade as createTsgoFacadeFromModules,
+    getBatchParser,
     type Ts7Modules,
     type TsgoFacade
 } from './tsgo-facade';
@@ -63,10 +69,34 @@ function getDefaultFacade(): Promise<TsgoFacade> {
 }
 
 export async function svelte2tsx(svelte: string, options: Svelte2TsxOptions = {}) {
-    return svelte2tsxWithFacade(svelte, {
-        ...options,
-        typescript: options.typescript ?? (await getDefaultFacade())
-    });
+    const typescript = options.typescript ?? (await getDefaultFacade());
+    const batch = getBatchParser(typescript);
+    if (!batch) {
+        return svelte2tsxWithFacade(svelte, { ...options, typescript });
+    }
+
+    const acquired = batch.acquire();
+    const slot = acquired instanceof Promise ? await acquired : acquired;
+    let steps: ReturnType<typeof svelte2tsxSteps> | undefined;
+
+    try {
+        slot.assertActive();
+        steps = svelte2tsxSteps(svelte, { ...options, typescript });
+        const paused = steps.next();
+        if (paused.done) {
+            return paused.value as ReturnType<typeof svelte2tsxWithFacade>;
+        }
+        const overlay = await batch.parse((paused.value as () => ScriptParseRequest[])());
+        slot.assertActive();
+        const done = steps.next(overlay);
+        if (!done.done) {
+            throw new Error('svelte2tsx: unexpected transform stage');
+        }
+        return done.value as ReturnType<typeof svelte2tsxWithFacade>;
+    } finally {
+        steps?.return(undefined as any);
+        slot.release();
+    }
 }
 
 /**

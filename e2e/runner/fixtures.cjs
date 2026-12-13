@@ -414,11 +414,10 @@ exports.run = async function run() {
                 ['open', 'TagComplete.svelte', '<', '<'],
                 ['partial', 'TagComplete.svelte', '<C', undefined],
                 ['lowercase', 'TagComplete.svelte', '<d', undefined],
-                // TS7 offers no auto-imports at all in files that already have imports
                 ['auto-import', 'TagComplete.svelte', '<Di', undefined],
                 ['auto-import-no-imports', 'TagCompleteNoImports.svelte', '<Di', undefined],
-                // for comparison: auto-imports in a template expression
-                ['expression', 'TagCompleteNoImports.svelte', '{mou}', undefined, 4]
+                ['expression', 'TagCompleteNoImports.svelte', '{mou}', undefined, 4],
+                ['expression-with-imports', 'TagComplete.svelte', '{mou}', undefined, 4]
             ]) {
                 const doc = docs[file];
                 const editor = await vscode.window.showTextDocument(doc, { preview: false });
@@ -500,7 +499,7 @@ exports.run = async function run() {
         // additional edits. Items are resolved (`itemResolveCount`), so this covers
         // `completionItem/resolve`, which recomputes the import edit, too.
         if (enabled('importEdits')) {
-            for (const [name, file, needle, delta, typed, label, module] of [
+            for (const [name, file, needle, delta, typed, label, module, cursor = typed.length] of [
                 ['no-script', 'TagNoScript.svelte', '<Child', 6, '', 'Child', './Child.svelte'],
                 [
                     'empty-script',
@@ -519,6 +518,34 @@ exports.run = async function run() {
                     '<Di',
                     'Diag',
                     './Diag.svelte'
+                ],
+                [
+                    'script-with-imports',
+                    'TagComplete.svelte',
+                    '<div>\n\t',
+                    7,
+                    '<Di',
+                    'Diag',
+                    './Diag.svelte'
+                ],
+                [
+                    'script-body-with-imports',
+                    'Diag.svelte',
+                    'const unused = 1;',
+                    17,
+                    '\n\tconst s = writ',
+                    'writable',
+                    'svelte/store'
+                ],
+                [
+                    'template-expr-with-imports',
+                    'TagComplete.svelte',
+                    '<div>\n\t',
+                    7,
+                    '{mou}',
+                    'mount',
+                    'svelte',
+                    4
                 ]
             ]) {
                 const doc = docs[file];
@@ -533,7 +560,7 @@ exports.run = async function run() {
                         const list = await vscode.commands.executeCommand(
                             'vscode.executeCompletionItemProvider',
                             doc.uri,
-                            start.translate(0, typed.length),
+                            doc.positionAt(doc.offsetAt(start) + cursor),
                             undefined,
                             1000
                         );

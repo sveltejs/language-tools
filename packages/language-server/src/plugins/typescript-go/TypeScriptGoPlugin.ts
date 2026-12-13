@@ -6,12 +6,12 @@ import {
     CodeLens,
     Hover,
     Location,
-    Range,
     Position,
-    TextDocumentIdentifier,
+    Range,
     WorkspaceEdit
 } from 'vscode-languageserver-types';
 import { Document } from '../../lib/documents';
+import { LSConfigManager } from '../../ls-config';
 import {
     CodeActionsProvider,
     CodeLensProvider,
@@ -23,13 +23,12 @@ import {
     UpdateImportsProvider
 } from '../interfaces';
 import { TsApiService } from './TsApiService';
-import { LSConfigManager } from '../../ls-config';
-import { TsGoComponentReferenceProvider } from './features/FindComponentReferencesProvider';
+import { getAddLangTsCodeAction } from './features/AddLangTsCodeAction';
 import { TsGoCodeLensProvider } from './features/CodeLensProvider';
 import { TsGoFileReferencesProvider } from './features/FileReferencesProvider';
-import { TsGoUpdateImportsProvider } from './features/UpdateImportsProvider';
-import { getAddLangTsCodeAction } from './features/AddLangTsCodeAction';
+import { findComponentReferences } from './features/FindComponentReferencesProvider';
 import { getFallbackHover } from './features/HoverProvider';
+import { TsGoUpdateImportsProvider } from './features/UpdateImportsProvider';
 
 export class TypeScriptGoPlugin
     implements
@@ -41,27 +40,18 @@ export class TypeScriptGoPlugin
         HoverProvider,
         UpdateImportsProvider
 {
+    __name = 'tsgo';
+
+    private readonly codelensProvider: CodeLensProvider;
+    private readonly fileReferencesProvider = new TsGoFileReferencesProvider(this.apiService);
+    private readonly updateImportsProvider = new TsGoUpdateImportsProvider(this.apiService);
+
     constructor(
         private readonly apiService: TsApiService,
         configManager: LSConfigManager
     ) {
-        const findComponentReferencesProvider = new TsGoComponentReferenceProvider(apiService);
-        this.findComponentReferencesProvider = findComponentReferencesProvider;
-        this.fileReferencesProvider = new TsGoFileReferencesProvider(apiService);
-        this.updateImportsProvider = new TsGoUpdateImportsProvider(apiService);
-        this.codelensProvider = new TsGoCodeLensProvider(
-            apiService,
-            configManager,
-            findComponentReferencesProvider
-        );
+        this.codelensProvider = new TsGoCodeLensProvider(apiService, configManager);
     }
-
-    __name = 'tsgo';
-
-    private readonly findComponentReferencesProvider: FindComponentReferencesProvider;
-    private readonly codelensProvider: CodeLensProvider;
-    private readonly fileReferencesProvider: FileReferencesProvider;
-    private readonly updateImportsProvider: TsGoUpdateImportsProvider;
 
     /** Edits in Svelte files only (TS7 does the rest), before the rename, see the provider */
     updateImports(fileRename: FileRename): Promise<WorkspaceEdit | null> {
@@ -106,27 +96,18 @@ export class TypeScriptGoPlugin
     }
 
     findComponentReferences(uri: string): Promise<Location[] | null> {
-        return this.findComponentReferencesProvider.findComponentReferences(uri);
+        return findComponentReferences(this.apiService, uri, true);
     }
 
     async findReferences(document: Document, position: Position): Promise<Location[] | null> {
-        if (this.isScriptStartOrEndTag(position, document)) {
-            return this.findComponentReferences(document.uri);
+        const container = document.scriptInfo?.container;
+        if (!container) {
+            return null;
         }
-
-        return null;
-    }
-
-    private isScriptStartOrEndTag(position: Position, document: Document) {
-        if (!document.scriptInfo) {
-            return false;
-        }
-        const { start, end } = document.scriptInfo.container;
-
         const offset = document.offsetAt(position);
-        return (
-            (offset >= start && offset <= start + '<script'.length) ||
-            (offset >= end - '</script>'.length && offset <= end)
-        );
+        const inScriptTag =
+            (offset >= container.start && offset <= container.start + '<script'.length) ||
+            (offset >= container.end - '</script>'.length && offset <= container.end);
+        return inScriptTag ? this.findComponentReferences(document.uri) : null;
     }
 }

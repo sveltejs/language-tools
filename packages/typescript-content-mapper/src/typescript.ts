@@ -65,31 +65,28 @@ export function findTypeScript(
 
     // Location by location (the project's first, then the mapper's), and each location with
     // both names: the mapper's own `typescript` must not win over the project's `@typescript/native`
-    const tooOld: string[] = [];
+    const tooOld = new Set<string>();
     for (const location of paths) {
         for (const name of TYPESCRIPT_PACKAGE_NAMES) {
             const found = readPackage(name, [location]);
             if (found && isAtLeast71(found.version)) {
                 return found;
             }
-            const description =
-                found && `'${name}' is TypeScript ${found.version} (${found.packageDir})`;
-            if (description && !tooOld.includes(description)) {
-                tooOld.push(description);
+            if (found) {
+                tooOld.add(`'${name}' is TypeScript ${found.version} (${found.packageDir})`);
             }
         }
     }
     throw new Error(
         'The Svelte content mapper needs TypeScript 7.1 or newer to parse the scripts of Svelte files, ' +
             `as 'typescript', as '@typescript/native' (npm:typescript@^7.1) or as 'tsrs', or the path in ${TYPESCRIPT_ENV}. ` +
-            (tooOld.length ? `Found: ${tooOld.join(', ')}.` : 'Found none.')
+            (tooOld.size ? `Found: ${[...tooOld].join(', ')}.` : 'Found none.')
     );
 }
 
 function readPackage(specifier: string, paths: string[]): FoundTypeScript | undefined {
-    let packageJsonPath: string;
     try {
-        packageJsonPath = path.isAbsolute(specifier)
+        const packageJsonPath = path.isAbsolute(specifier)
             ? path.join(specifier, 'package.json')
             : require.resolve(`${specifier}/package.json`, { paths });
         const { name, version } = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));

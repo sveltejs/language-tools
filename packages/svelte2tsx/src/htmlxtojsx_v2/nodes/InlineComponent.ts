@@ -2,6 +2,7 @@ import MagicString from 'magic-string';
 import { BaseNode } from '../../interfaces';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
 import {
+    mapStartTagWhitespace,
     sanitizePropName,
     surroundWith,
     transform,
@@ -247,6 +248,15 @@ export class InlineComponent {
             : '';
 
         if (this.isSelfclosing) {
+            const whitespaceProps = mapStartTagWhitespace(
+                this.str,
+                this.tagNameEnd,
+                this.startTagEnd,
+                true,
+                this.node.attributes,
+                this.spanMapGenerator,
+                this.node.expression?.end
+            );
             this.endTransformation.push('}');
             transform(
                 this.str,
@@ -259,6 +269,7 @@ export class InlineComponent {
                     ...namedSlotLetTransformation,
                     ...this.startTransformation,
                     ...this.propsTransformation,
+                    ...whitespaceProps,
                     ...this.startEndTransformation,
                     ...this.eventsTransformation,
                     ...defaultSlotLetTransformation,
@@ -286,6 +297,24 @@ export class InlineComponent {
             this.endTransformation.push('}');
 
             let transformationEnd = this.startTagEnd;
+            let whitespaceEnd = endStart === this.node.end ? this.node.end : this.startTagEnd;
+            if (endStart === this.node.end && this.str.original[whitespaceEnd - 1] !== '>') {
+                while (
+                    whitespaceEnd < this.str.original.length &&
+                    /[ \t]/.test(this.str.original[whitespaceEnd])
+                ) {
+                    whitespaceEnd++;
+                }
+            }
+            const whitespaceProps = mapStartTagWhitespace(
+                this.str,
+                this.tagNameEnd,
+                whitespaceEnd,
+                false,
+                this.node.attributes,
+                this.spanMapGenerator,
+                this.node.expression?.end
+            );
 
             // The transformation is the whole start tag + <, ex: <Comp
             // To avoid the "cannot move inside itself" error,
@@ -304,6 +333,7 @@ export class InlineComponent {
                     ...namedSlotLetTransformation,
                     ...this.startTransformation,
                     ...this.propsTransformation,
+                    ...whitespaceProps,
                     ...this.startEndTransformation,
                     ...this.eventsTransformation,
                     snippetPropVariablesDeclaration,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.54
+
+### Patch Changes
+
+-   fix: scan the project once per burst of `.svelte` file changes instead of once per file ([#3223](https://github.com/sveltejs/language-tools/pull/3223))
+
+-   fix: support SvelteKit's `QUERY` handler in `+server` files ([#3239](https://github.com/sveltejs/language-tools/pull/3239))
+
 ## 0.3.53
 
 ### Patch Changes

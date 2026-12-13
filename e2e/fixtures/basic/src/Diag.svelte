@@ -2,7 +2,7 @@
 	import Child from './Child.svelte';
 	import { fade } from 'svelte/transition';
 
-	let { a, b = $bindable() }: { a: string; b?: number } = $props();
+	let { a1: a, b = $bindable() }: { a1: string; b?: number } = $props();
 	let count = $state(0);
 	const unused = 1;
 	function handler(e: MouseEvent) {

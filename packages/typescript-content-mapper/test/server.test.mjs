@@ -92,6 +92,7 @@ function startMapper(env = {}) {
     );
     connection.listen();
     return {
+        child,
         request: (method, params) => connection.sendRequest(method, params),
         get stderr() {
             return stderr;
@@ -256,6 +257,121 @@ describe('mapper process', () => {
     });
 });
 
+describe('mapper process: --config directory scope', () => {
+    it('scopes configured projects and inferred or unopened per-file defaults independently', async () => {
+        const project = createTs7Project({
+            'tsconfig.json': '{}',
+            'scope/tsconfig.json': '{}',
+            'scope/tsconfig.other.json': '{}',
+            'scope/svelte.config.js': 'export default { compilerOptions: { accessors: false } };',
+            'scope/custom.config.js': 'export default { compilerOptions: { accessors: true } };',
+            'scope/nested/tsconfig.json': '{}',
+            'scope/nested/svelte.config.js':
+                'export default { compilerOptions: { accessors: false } };',
+            'outside/own/tsconfig.json': '{}',
+            'outside/own/svelte.config.js':
+                'export default { compilerOptions: { accessors: false } };',
+            'outside/ancestor/app/tsconfig.json': '{}',
+            'outside/ancestor/svelte.config.js':
+                'export default { compilerOptions: { accessors: false } };',
+            'outside/defaults/tsconfig.json': '{}',
+            'scope-sibling/tsconfig.json': '{}'
+        });
+        const explicit = path.join(project, 'scope/custom.config.js');
+        const mapper = startMapper({ SVELTE_TS_CONTENT_MAPPER_CONFIG: explicit });
+        const projects = [
+            ['outside-entry', 'tsconfig.json', false],
+            ['scoped', 'scope/tsconfig.json', true],
+            ['same-directory', 'scope/tsconfig.other.json', true],
+            ['nested', 'scope/nested/tsconfig.json', true],
+            ['outside-own', 'outside/own/tsconfig.json', false],
+            ['outside-ancestor', 'outside/ancestor/app/tsconfig.json', false],
+            ['outside-defaults', 'outside/defaults/tsconfig.json', false],
+            ['prefix-sibling', 'scope-sibling/tsconfig.json', false]
+        ];
+        async function assertAccessors(projectHandle, relativeFile, accessors) {
+            const result = await mapper.request('transform', {
+                projectHandle,
+                fileName: path.join(project, relativeFile),
+                content: '<script>export let value = 1;</script>'
+            });
+            const label = `${projectHandle}: ${relativeFile}`;
+            assert.deepEqual(result.diagnostics, [], label);
+            assert.match(result.text, accessors ? /exports: \/\*\* @type/ : /exports: \{\}/, label);
+        }
+        try {
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            let scopedIdentity;
+            for (const [projectHandle, relativeConfig, accessors] of projects) {
+                const configFileName = path.join(project, relativeConfig);
+                const opened = await mapper.request('openProject', {
+                    projectHandle,
+                    configFileName,
+                    compilerOptions: {}
+                });
+                if (accessors) {
+                    assert.deepEqual(opened.watchedFiles, [explicit], projectHandle);
+                    scopedIdentity ??= opened.configIdentity;
+                    assert.equal(opened.configIdentity, scopedIdentity, projectHandle);
+                } else {
+                    assert.ok(
+                        opened.watchedFiles.includes(
+                            path.join(path.dirname(configFileName), 'svelte.config.js')
+                        ),
+                        projectHandle
+                    );
+                    assert.ok(!opened.watchedFiles.includes(explicit), projectHandle);
+                }
+                await assertAccessors(
+                    projectHandle,
+                    path.join(path.dirname(relativeConfig), 'A.svelte'),
+                    accessors
+                );
+            }
+
+            // Configured projects use their tsconfig's scope, not the transformed file's directory.
+            await assertAccessors('scoped', 'outside/defaults/A.svelte', true);
+            await assertAccessors('outside-entry', 'scope/A.svelte', false);
+
+            const inferred = await mapper.request('openProject', {
+                projectHandle: 'inferred',
+                configFileName: '',
+                compilerOptions: {}
+            });
+            assert.equal(inferred.watchedFiles, undefined);
+            for (const projectHandle of ['inferred', 'unopened']) {
+                // Reuse the handle across directories: the first file's config must not leak.
+                for (const [relativeFile, accessors] of [
+                    ['scope/A.svelte', true],
+                    ['outside/own/A.svelte', false],
+                    ['scope/nested/A.svelte', true],
+                    ['outside/ancestor/app/A.svelte', false],
+                    ['outside/defaults/A.svelte', false],
+                    ['scope-sibling/A.svelte', false],
+                    ['scope/A.svelte', true]
+                ]) {
+                    await assertAccessors(projectHandle, relativeFile, accessors);
+                }
+            }
+
+            writeFile(explicit, 'export default { compilerOptions: { accessors: false } };');
+            const reopened = await mapper.request('openProject', {
+                projectHandle: 'scoped',
+                configFileName: path.join(project, 'scope/tsconfig.json'),
+                compilerOptions: {}
+            });
+            assert.notEqual(reopened.configIdentity, scopedIdentity);
+            assert.deepEqual(reopened.watchedFiles, [explicit]);
+            await assertAccessors('scoped', 'scope/A.svelte', false);
+        } finally {
+            mapper.dispose();
+        }
+    });
+});
+
 describe('which TypeScript parses the scripts', () => {
     it('TypeScript 7.1 in the project: only TypeScript 7 is loaded', async () => {
         const { results, stderr, loadedTypeScripts } = await transformIn(
@@ -349,6 +465,175 @@ describe('Svelte config output', () => {
             assert.equal(frames.length, 3);
             assert.match(mapper.stderr, /CONFIG_CONSOLE_LOG/);
             assert.match(mapper.stderr, /CONFIG_STDOUT_WRITE/);
+        }
+    );
+});
+
+describe('concurrent pipelined transforms', () => {
+    let mapper;
+    afterEach(() => mapper?.dispose());
+
+    it(
+        'matches sequential output across pipelined transforms with identical scripts, generics, modes, and errors',
+        { timeout: 20_000 },
+        async () => {
+            const tsProject = createTs7Project({ 'tsconfig.json': '{}' });
+            const dtsProject = createTs7Project({ 'tsconfig.json': '{}' });
+            mapper = startMapper();
+            let requests = 0;
+            const request = (method, params) => {
+                requests++;
+                return mapper.request(method, params);
+            };
+            await request('initialize', { protocolVersion: 1, positionEncodings: ['utf-16'] });
+            await Promise.all([
+                request('openProject', {
+                    configFileName: path.join(tsProject, 'tsconfig.json'),
+                    projectHandle: 'ts-mode',
+                    compilerOptions: {}
+                }),
+                request('openProject', {
+                    configFileName: path.join(dtsProject, 'tsconfig.json'),
+                    projectHandle: 'dts-mode',
+                    compilerOptions: {},
+                    options: { mode: 'dts' }
+                })
+            ]);
+
+            const sharedScript =
+                '<script module lang="ts">export type Entry = { id: string };</script><script lang="ts" generics="const T extends Entry">let { value }: { value: T } = $props();</script>';
+            const sources = [
+                { name: 'SharedA.svelte', content: `${sharedScript}<div>{value.id}</div>` },
+                { name: 'SharedB.svelte', content: `${sharedScript}<span>{value.id}</span>` },
+                { name: 'TemplateOnly.svelte', content: '<p>{1 + 2}</p>' },
+                {
+                    name: 'InvalidTemplate.svelte',
+                    content: '<script lang="ts">\nlet x = 1;\n</script><svelte:element />'
+                },
+                {
+                    name: 'InvalidGeneric.svelte',
+                    content: '<script lang="ts">type T = $$Generic<string, number>;</script>'
+                }
+            ];
+            const inputs = sources.flatMap((s) => [
+                {
+                    projectHandle: 'ts-mode',
+                    fileName: path.join(tsProject, s.name),
+                    content: s.content
+                },
+                {
+                    projectHandle: 'dts-mode',
+                    fileName: path.join(dtsProject, s.name),
+                    content: s.content
+                }
+            ]);
+
+            const expected = [];
+            for (const input of inputs) {
+                expected.push(await request('transform', input));
+            }
+            const actual = await Promise.all(inputs.map((input) => request('transform', input)));
+            assert.deepEqual(actual, expected);
+            assert.equal(parseFrames(mapper.rawStdout).length, requests);
+        }
+    );
+
+    it(
+        'disposes facades and exits promptly with no tsc --api child left when stdin closes mid-burst',
+        { timeout: 20_000 },
+        async () => {
+            const project = createTs7Project({ 'tsconfig.json': '{}' });
+            mapper = startMapper();
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            await mapper.request('openProject', {
+                configFileName: path.join(project, 'tsconfig.json'),
+                projectHandle: 'p',
+                compilerOptions: {}
+            });
+            // Warm up so the real `tsc --api` child process is spawned
+            const warm = await mapper.request('transform', {
+                projectHandle: 'p',
+                fileName: path.join(project, 'Warm.svelte'),
+                content: '<script lang="ts">export let warm = 1;</script>{warm}'
+            });
+            assert.deepEqual(warm.diagnostics, []);
+
+            const hasProc = fs.existsSync('/proc');
+            let apiChildPids = [];
+            if (hasProc) {
+                for (const entry of fs.readdirSync('/proc')) {
+                    if (!/^\d+$/.test(entry)) continue;
+                    try {
+                        const stat = fs.readFileSync(`/proc/${entry}/stat`, 'utf8');
+                        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+                        if (
+                            Number(fields[1]) === mapper.child.pid &&
+                            fields[0] !== 'Z' &&
+                            fields[0] !== 'X'
+                        ) {
+                            apiChildPids.push(Number(entry));
+                        }
+                    } catch {
+                        // process exited or unreadable
+                    }
+                }
+                assert.equal(
+                    apiChildPids.length,
+                    1,
+                    `expected 1 tsc --api child, got ${apiChildPids}`
+                );
+            }
+
+            // Write a burst of 80 transform requests directly to stdin, then close stdin
+            const frames = Array.from({ length: 80 }, (_, i) => {
+                const body = JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 1000 + i,
+                    method: 'transform',
+                    params: {
+                        projectHandle: 'p',
+                        fileName: path.join(project, `Burst${i}.svelte`),
+                        content: `<script lang="ts">export let x${i}: number = ${i};</script>{x${i}}`
+                    }
+                });
+                return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+            }).join('');
+
+            const exited = new Promise((resolve) =>
+                mapper.child.once('close', (code, signal) => resolve({ code, signal }))
+            );
+            mapper.child.stdin.end(frames);
+
+            const { code, signal } = await exited;
+            assert.equal(code, 0, `expected exit code 0, stderr:\n${mapper.stderr}`);
+            assert.equal(signal, null);
+            assert.doesNotMatch(mapper.stderr, /Unhandled|Error:/i);
+
+            if (hasProc) {
+                const isAlive = (pid) => {
+                    try {
+                        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+                        const state = stat.charAt(stat.lastIndexOf(')') + 2);
+                        return state !== 'Z' && state !== 'X';
+                    } catch (error) {
+                        return error?.code !== 'ENOENT';
+                    }
+                };
+                const deadline = Date.now() + 5000;
+                for (const pid of apiChildPids) {
+                    while (isAlive(pid) && Date.now() < deadline) {
+                        await new Promise((r) => setTimeout(r, 20));
+                    }
+                    assert.equal(
+                        isAlive(pid),
+                        false,
+                        `tsc --api child ${pid} still alive after mapper exit`
+                    );
+                }
+            }
         }
     );
 });

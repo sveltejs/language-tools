@@ -1,15 +1,14 @@
 import type ts from 'typescript';
 
 /**
- * The type guards of the TypeScript API that svelte2tsx uses.
+ * The functions (type guards and helpers) and enums of the TypeScript API that svelte2tsx uses.
  * This is a runtime list so that an implementation can check that it provides all of them.
  */
-export const facadeGuards = [
+export const facadeMembers = [
     'isArrayBindingPattern',
     'isArrayLiteralExpression',
     'isArrowFunction',
     'isAsExpression',
-    'isAwaitExpression',
     'isBinaryExpression',
     'isBindingElement',
     'isBlock',
@@ -68,14 +67,7 @@ export const facadeGuards = [
     'isVariableDeclaration',
     'isVariableDeclarationList',
     'isVariableStatement',
-    'isWhileStatement'
-] as const;
-
-/**
- * The other functions and the enums of the TypeScript API that svelte2tsx uses.
- */
-export const facadeMembers = [
-    ...facadeGuards,
+    'isWhileStatement',
     'SyntaxKind',
     'NodeFlags',
     'ScriptKind',

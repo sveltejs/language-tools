@@ -35,33 +35,21 @@ export const INSTALL_TYPESCRIPT_7 =
     'Install a TypeScript 7.1 or higher\n' +
     `or, to keep TypeScript 6 as \`typescript\`, next to it: npm install --save-dev ${TS7_ALIAS}@npm:typescript@^7.1`;
 
-/**
- * The version of the `typescript` package svelte-check resolves from its own location, which its
- * default mode (TypeScript 5 or 6) loads with `require('typescript')`
- */
-function findTypeScript(): { version: string; packageJsonPath: string } | undefined {
-    try {
-        const packageJsonPath = require.resolve('typescript/package.json');
-        const version: string = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).version ?? '';
-        return { version, packageJsonPath };
-    } catch {
-        return undefined;
-    }
-}
-
-/** The version of a package resolved from `directory` (Node's resolution), if it's installed */
+/** The version of a package resolved from `directory` (or from svelte-check if omitted), if installed */
 export function findPackage(
     moduleName: string,
-    directory: string
-): { version: string; packageJsonPath: string } | undefined {
-    let packageJsonPath: string;
+    directory?: string
+): { name: string; version: string; packageJsonPath: string } | undefined {
     try {
-        packageJsonPath = require.resolve(`${moduleName}/package.json`, { paths: [directory] });
+        const packageJsonPath = require.resolve(
+            `${moduleName}/package.json`,
+            directory ? { paths: [directory] } : undefined
+        );
+        const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
+        return { name: pkg.name ?? '', version: pkg.version ?? '', packageJsonPath };
     } catch {
         return undefined;
     }
-    const version: string = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).version ?? '';
-    return { version, packageJsonPath };
 }
 
 export interface ImpliedTypeScript7 {
@@ -76,15 +64,14 @@ export interface ImpliedTypeScript7 {
  * select the backend automatically when no TypeScript 5/6 is installed alongside it.
  */
 export function getImpliedTypeScript7(projectDirectory: string): ImpliedTypeScript7 | undefined {
-    const typescript = findPackage('typescript', projectDirectory) ?? findTypeScript();
-    if (typescript && isSupportedTypeScript7(parseVersion(typescript.version))) {
-        return { moduleName: 'typescript', version: typescript.version };
-    }
     // The legacy chunk resolves its compiler from svelte-check. If that is TS7, loading it
     // would fail even when another TypeScript is visible from the project.
-    const ownTypeScript = findTypeScript();
-    if (ownTypeScript && isSupportedTypeScript7(parseVersion(ownTypeScript.version))) {
-        return { moduleName: 'typescript', version: ownTypeScript.version };
+    const ownTypeScript = findPackage('typescript');
+    const typescript = findPackage('typescript', projectDirectory) ?? ownTypeScript;
+    for (const candidate of [typescript, ownTypeScript]) {
+        if (candidate && isSupportedTypeScript7(parseVersion(candidate.version))) {
+            return { moduleName: 'typescript', version: candidate.version };
+        }
     }
     if (typescript && parseVersion(typescript.version).major < 7) {
         return undefined;
@@ -104,10 +91,16 @@ export function getTsgoTypeScript(
     for (const directory of new Set([projectDirectory, __dirname])) {
         for (const moduleName of [TS7_ALIAS, '@typescript/native-preview', TSRS]) {
             const found = findPackage(moduleName, directory);
-            if (!found || parseVersion(found.version).major < 7) continue;
-            const { name } = JSON.parse(fs.readFileSync(found.packageJsonPath, 'utf8'));
-            if (['typescript', '@typescript/native-preview', TSRS].includes(name)) {
-                return { moduleName, ...found };
+            if (
+                found &&
+                parseVersion(found.version).major >= 7 &&
+                ['typescript', '@typescript/native-preview', TSRS].includes(found.name)
+            ) {
+                return {
+                    moduleName,
+                    version: found.version,
+                    packageJsonPath: found.packageJsonPath
+                };
             }
         }
     }
@@ -121,7 +114,7 @@ export function getTsgoTypeScript(
  * `getImpliedTypeScript7`), but TypeScript 7.0 does.
  */
 export function getTypeScript6Problem(): string | undefined {
-    const typescript = findTypeScript();
+    const typescript = findPackage('typescript');
     if (!typescript) {
         return (
             'svelte-check requires TypeScript, but it could not find the `typescript` package. ' +

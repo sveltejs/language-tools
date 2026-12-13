@@ -790,17 +790,12 @@ function isExpressionEndToken(ts: TsFacade, token: number): boolean {
 function classNameFromFilename(filename: string, appendSuffix: boolean): string | undefined {
     try {
         const withoutExtensions = path.parse(filename).name?.split('.')[0];
-        const withoutInvalidCharacters = withoutExtensions
-            .split('')
-            // Although "-" is invalid, we leave it in, pascal-case-handling will throw it out later
-            .filter((char) => /[A-Za-z_\d-]/.test(char))
-            .join('');
-        const firstValidCharIdx = withoutInvalidCharacters
-            .split('')
-            // Although _ and $ are valid first characters for classes, they are invalid first characters
-            // for tag names. For a better import autocompletion experience, we therefore throw them out.
-            .findIndex((char) => /[A-Za-z]/.test(char));
-        const withoutLeadingInvalidCharacters = withoutInvalidCharacters.substr(firstValidCharIdx);
+        // Although "-" is invalid, we leave it in, pascal-case-handling will throw it out later
+        const withoutInvalidCharacters = withoutExtensions.replace(/[^A-Za-z_\d-]/g, '');
+        // Although _ and $ are valid first characters for classes, they are invalid first characters
+        // for tag names. For a better import autocompletion experience, we therefore throw them out.
+        const firstValidCharIdx = withoutInvalidCharacters.search(/[A-Za-z]/);
+        const withoutLeadingInvalidCharacters = withoutInvalidCharacters.slice(firstValidCharIdx);
         const inPascalCase = pascalCase(withoutLeadingInvalidCharacters);
         const finalName = firstValidCharIdx === -1 ? `A${inPascalCase}` : inPascalCase;
         return `${finalName}${appendSuffix ? COMPONENT_SUFFIX : ''}`;

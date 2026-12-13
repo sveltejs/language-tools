@@ -23,7 +23,8 @@ export interface ProjectSvelteConfig {
     /**
      * `watchedFiles` for TS: the config files `loadConfig` would find, from the tsconfig's directory
      * up to the directory of the config in use (or the root): the one in use, and the ones that would
-     * take precedence if they were created. When one of them changes, TS opens the project again.
+     * take precedence if they were created. With an explicit config in scope, only that file is
+     * watched. When one of them changes, TS opens the project again.
      */
     watchedFiles: string[];
 }
@@ -34,10 +35,7 @@ const CONFIG_FILE_NAMES = [
     ...['js', 'cjs', 'mjs', 'ts', 'mts'].map((ext) => `svelte.config.${ext}`)
 ];
 
-/**
- * A Svelte config file to use for all projects instead of the one found for each project. svelte-check
- * sets it for its TypeScript 7 API session when it's given `--config` (see `SvelteCheckTs7.ts`).
- */
+/** The Svelte config passed to svelte-check with `--config` (see `SvelteCheckTs7.ts`). */
 export const EXPLICIT_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
 
 /**
@@ -52,33 +50,36 @@ export const EXPLICIT_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
  * Limits (documented in the README): files a config imports are not watched or evaluated again, and
  * every evaluated version of an ES module config stays in memory (config edits are rare).
  *
- * With `EXPLICIT_CONFIG_ENV`, that file instead, for every project.
+ * With `EXPLICIT_CONFIG_ENV`, projects in that file's directory subtree use only that config,
+ * without discovery. Projects outside that subtree discover configs normally, with no fallback.
  */
 export async function loadProjectSvelteConfig(
     dir: string,
     env: Record<string, string | undefined> = process.env
 ): Promise<ProjectSvelteConfig> {
-    const explicitConfig = env[EXPLICIT_CONFIG_ENV];
-    if (explicitConfig) {
-        const configFile = path.resolve(explicitConfig);
-        const contents = readConfigContents([configFile]);
-        const { compilerOptions } = await load(configFile, hash(contents));
-        return {
-            compilerOptions,
-            configFilePath: configFile,
-            identity: hash(contents),
-            watchedFiles: [configFile]
-        };
-    }
-
     const searchDir = path.resolve(dir);
-    const version = hash(readConfigContents(getWatchedFiles(searchDir)));
-    const { compilerOptions, configFilePath } = await load(searchDir, version);
-    const watchedFiles = getWatchedFiles(searchDir, configFilePath);
+    const explicitConfig = env[EXPLICIT_CONFIG_ENV]
+        ? path.resolve(env[EXPLICIT_CONFIG_ENV])
+        : undefined;
+    const relativeDir = explicitConfig
+        ? path.relative(path.dirname(explicitConfig), searchDir)
+        : '';
+    const inScope =
+        explicitConfig !== undefined &&
+        !path.isAbsolute(relativeDir) &&
+        relativeDir !== '..' &&
+        !relativeDir.startsWith(`..${path.sep}`);
+
+    const version = hashConfigs(inScope ? [explicitConfig] : getWatchedFiles(searchDir));
+    const { compilerOptions, configFilePath } = await load(
+        inScope ? explicitConfig : searchDir,
+        version
+    );
+    const watchedFiles = inScope ? [explicitConfig] : getWatchedFiles(searchDir, configFilePath);
     return {
         compilerOptions,
-        configFilePath,
-        identity: hash(readConfigContents(watchedFiles)),
+        configFilePath: inScope ? explicitConfig : configFilePath,
+        identity: inScope ? version : hashConfigs(watchedFiles),
         watchedFiles
     };
 }
@@ -121,35 +122,35 @@ function pickCompilerOptions(options: Record<string, unknown>): SvelteCompilerOp
     return picked;
 }
 
-function hash(text: string): string {
-    return createHash('sha256').update(text).digest('hex');
-}
-
-/** The contents of the files that exist, with their names */
-function readConfigContents(files: string[]): string {
-    let contents = '';
+/** Hashes the names and contents of the files that exist */
+function hashConfigs(files: string[]): string {
+    const hasher = createHash('sha256');
     for (const file of files) {
-        let text: string;
         try {
-            text = fs.readFileSync(file, 'utf-8');
+            hasher.update(`${file}\0${fs.readFileSync(file, 'utf-8')}\0`);
         } catch {
             continue;
         }
-        contents += `${file}\0${text}\0`;
     }
-    return contents;
+    return hasher.digest('hex');
 }
 
 export function getWatchedFiles(dir: string, configFilePath?: string): string[] {
-    const lastDir = configFilePath ? path.dirname(configFilePath) : undefined;
+    const configFile = configFilePath ? path.resolve(configFilePath) : undefined;
+    const lastDir = configFile ? path.dirname(configFile) : undefined;
     const files: string[] = [];
     let current = path.resolve(dir);
     while (true) {
         files.push(...CONFIG_FILE_NAMES.map((name) => path.join(current, name)));
         const parent = path.dirname(current);
         if (current === lastDir || parent === current) {
-            return files;
+            break;
         }
         current = parent;
     }
+    // A selected config may have a nonstandard name or be outside the ancestor search path.
+    if (configFile && !files.includes(configFile)) {
+        files.push(configFile);
+    }
+    return files;
 }

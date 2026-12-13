@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     getTagNameContext,
+    isAtTemplateIdentifierEnd,
     isComponentTagCandidate
 } from '../src/typescript-go/middleware/componentTagText';
 
@@ -17,7 +18,7 @@ describe('getTagNameContext', () => {
     it('finds a tag name position after `<`', () => {
         const { text, result } = context(script + '<div>\n\t<|\n</div>');
         expect(result?.word).toBe('');
-        expect(text.slice(0, result!.scriptQueryOffset)).toBe('<script lang="ts">');
+        expect(text.slice(0, result!.scriptQueryOffset)).toBe('<script lang="ts">\n');
     });
 
     it('queries at the end of the script if it does not start with a line break', () => {
@@ -34,18 +35,20 @@ describe('getTagNameContext', () => {
         const { text, result } = context(
             '<script module>\n\texport const a = 1;\n</script>\n' + script + '<|'
         );
-        expect(text.slice(0, result!.scriptQueryOffset)).toMatch(/<\/script>\n<script lang="ts">$/);
+        expect(text.slice(0, result!.scriptQueryOffset)).toMatch(
+            /<\/script>\n<script lang="ts">\n$/
+        );
         const legacy = context(
             '<script context="module">\n\texport const a = 1;\n</script>\n' + script + '<|'
         );
         expect(legacy.text.slice(0, legacy.result!.scriptQueryOffset)).toMatch(
-            /<\/script>\n<script lang="ts">$/
+            /<\/script>\n<script lang="ts">\n$/
         );
     });
 
     it('falls back to the module script', () => {
         const { text, result } = context('<script module>\n\tlet a;\n</script>\n<|');
-        expect(text.slice(0, result!.scriptQueryOffset)).toBe('<script module>');
+        expect(text.slice(0, result!.scriptQueryOffset)).toBe('<script module>\n');
     });
 
     it('works without a script', () => {
@@ -92,5 +95,35 @@ describe('isComponentTagCandidate', () => {
         expect(isComponentTagCandidate('Child')).toBe(true);
         expect(isComponentTagCandidate('child')).toBe(false);
         expect(isComponentTagCandidate('$state')).toBe(false);
+    });
+});
+
+describe('isAtTemplateIdentifierEnd', () => {
+    function check(textWithCursor: string) {
+        const offset = textWithCursor.indexOf('|');
+        const text = textWithCursor.slice(0, offset) + textWithCursor.slice(offset + 1);
+        return isAtTemplateIdentifierEnd(text, offset);
+    }
+
+    it('matches identifier ends in template expressions and directives', () => {
+        expect(check(script + '<div>{foo|}</div>')).toBe(true);
+        expect(check(script + '<div>{v|}</div>')).toBe(true);
+        expect(check(script + '<div onclick={() => foo|}></div>')).toBe(true);
+        expect(check(script + '<Child prop={foo|} />')).toBe(true);
+        expect(check(script + '{#if foo|}{/if}')).toBe(true);
+        expect(check(script + '<div transition:fa|></div>')).toBe(true);
+        expect(check(script + '<div use:act|></div>')).toBe(true);
+        expect(check('<script>let x = foo|</script>')).toBe(true);
+    });
+
+    it('ignores non-end positions, member accesses, script interiors, strings, comments and HTML attributes', () => {
+        expect(check(script + '<div>{fo|o}</div>')).toBe(false);
+        expect(check(script + '<div>{foo.bar|}</div>')).toBe(false);
+        expect(check('<script lang="ts">\n\tlet x = foo|\n</script>')).toBe(false);
+        expect(check('<style>\n\t.foo|\n</style>')).toBe(false);
+        expect(check(script + "<div>{'foo|'}</div>")).toBe(false);
+        expect(check(script + '<!-- {foo|} -->')).toBe(false);
+        expect(check(script + '<div cla|></div>')).toBe(false);
+        expect(check(script + '<div>hello|</div>')).toBe(false);
     });
 });

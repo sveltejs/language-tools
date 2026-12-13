@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.8.0
+
+### Minor Changes
+
+-   feat: experimental TypeScript 7.1 support in svelte-check ([#3219](https://github.com/sveltejs/language-tools/pull/3219))
+
+### Patch Changes
+
+-   fix: use the Svelte config above a vite config without a Svelte plugin instead of reporting an error ([#3242](https://github.com/sveltejs/language-tools/pull/3242))
+
+-   feat: support tsrs as TypeScript 7: svelte-check uses its TypeScript 7 support with tsrs 7.1 automatically when there's no TypeScript 5 or 6 (`--tsgo` next to TypeScript 5 or 6), and accepts tsrs for `--tsgo` and `--tsgo-experimental-api` ([#3214](https://github.com/sveltejs/language-tools/pull/3214))
+
+-   fix: keep all piped output when running under Bun ([#3180](https://github.com/sveltejs/language-tools/pull/3180))
+
+-   fix: with TypeScript 7, report program-wide and global errors (like a referenced project without `composite`) as errors, like `tsc` ([#3244](https://github.com/sveltejs/language-tools/pull/3244))
+
+-   feat: with TypeScript 7, use the Svelte config of each TypeScript project (the one next to or above its tsconfig, or `--config`) instead of the one nearest to each Svelte file ([#3244](https://github.com/sveltejs/language-tools/pull/3244))
+
+-   chore: support `--isolatedDeclarations` in content mapper mode ([#3259](https://github.com/sveltejs/language-tools/pull/3259))
+
 ## 4.7.9
 
 ### Patch Changes
