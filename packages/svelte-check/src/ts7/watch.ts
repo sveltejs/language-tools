@@ -30,6 +30,7 @@ import {
     stripAnsi,
     toConfigPath
 } from './projects';
+import { SVELTE_TYPES_PATTERN } from './svelteTypes';
 import type { TypeScript7Package } from './typescript';
 
 /**
@@ -42,7 +43,6 @@ const WATCH_START_REGEX =
 const WATCH_DONE_REGEX = /(?:\bFound (\d+) errors?\.\s*)?Watching for file changes\.\s*$/;
 
 const SVELTE_FILE_REGEX = /\.svelte$/i;
-const DECLARATION_FILE_REGEX = /\.d\.[cm]?ts$/i;
 const NODE_MODULES_REGEX = /[\\/]node_modules[\\/]/;
 
 /** Short window to coalesce multi-project watch cycles triggered by a shared file edit. */
@@ -271,14 +271,11 @@ export function createTypeScript7WatchBackend(
 
                 // Patch any newly discovered private Svelte installs (e.g. a dependency's copy).
                 const newDeclarations = project.files.filter(
-                    (file) => DECLARATION_FILE_REGEX.test(file) && !seenDeclarations.has(file)
+                    (file) => SVELTE_TYPES_PATTERN.test(file) && !seenDeclarations.has(file)
                 );
                 for (const file of newDeclarations) seenDeclarations.add(file);
                 if (newDeclarations.length > 0) {
-                    const patched = await patchSvelteAmbientDeclarations(
-                        graph.filter((p) => !p.missing).map((p) => p.tsconfig),
-                        newDeclarations
-                    );
+                    const patched = await patchSvelteAmbientDeclarations([], newDeclarations);
                     if (patched.length > 0) {
                         // tsc --watch may not watch inside node_modules; restart active watchers
                         // so they pick up the patched declaration immediately.
