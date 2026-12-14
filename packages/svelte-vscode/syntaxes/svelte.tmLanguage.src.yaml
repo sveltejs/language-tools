@@ -298,7 +298,7 @@ repository:
       patterns:
       # Start expression.
       - begin: \G\s*?(?=\S)
-        end: (?=(?:^\s*|\s+)as[\s\x{FEFF}]|\s*[},])
+        end: (?=(?:^\s*|\s+)as\s|\s*[},])
         contentName: meta.embedded.expression.svelte source.ts
         patterns: [ include: source.ts ]
       # 'as' token and onwards.
