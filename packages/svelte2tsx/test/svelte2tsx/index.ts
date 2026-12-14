@@ -56,13 +56,14 @@ describe('svelte2tsx', () => {
             assert.match(code, pattern, message);
         }
 
-        it('preserves legacy suffix behavior when generateSpanMapping is not enabled', () => {
+        it('without generateSpanMapping, keeps the suffix in checking mode and adds it in dts mode on a conflict', () => {
             const tsMode = svelte2tsx(`<script lang="ts">let x = 1;</script>{x}`, {
                 filename: 'MyInput.svelte',
                 isTsFile: true
             });
             assertDefaultExport(tsMode.code, 'MyInput__SvelteComponent_');
 
+            // the declarations would conflict with the import (TS2440)
             const dtsMode = svelte2tsx(
                 `<script lang="ts">import type Input from './types'; export let a: Input;</script>{a}`,
                 {
@@ -71,8 +72,21 @@ describe('svelte2tsx', () => {
                     mode: 'dts'
                 }
             );
-            assertDefaultExport(dtsMode.code, 'Input');
-            assert.ok(!dtsMode.code.includes('__SvelteComponent_'), dtsMode.code);
+            assertDefaultExport(dtsMode.code, 'Input__SvelteComponent_');
+
+            const dtsModeWithoutConflict = svelte2tsx(
+                `<script lang="ts">export let a: string;</script>{a}`,
+                {
+                    filename: 'Input.svelte',
+                    isTsFile: true,
+                    mode: 'dts'
+                }
+            );
+            assertDefaultExport(dtsModeWithoutConflict.code, 'Input');
+            assert.ok(
+                !dtsModeWithoutConflict.code.includes('__SvelteComponent_'),
+                dtsModeWithoutConflict.code
+            );
         });
 
         it('omits __SvelteComponent_ when no identifier matches the filename', () => {
