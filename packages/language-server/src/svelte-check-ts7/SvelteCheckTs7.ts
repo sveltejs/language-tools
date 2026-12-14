@@ -268,6 +268,8 @@ export class SvelteCheckTs7 {
     }
 
     private setContentMapperConfig(): void {
+        // The API subprocess and CLI backend must report template parse errors, like TS6.
+        process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR = 'false';
         if (this.options.configPath) {
             process.env[CONTENT_MAPPER_CONFIG_ENV] = this.options.configPath;
         } else {

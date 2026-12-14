@@ -77,6 +77,7 @@ function startMapper(env = {}) {
     fs.writeFileSync(loadLog, '');
     const childEnv = { ...process.env, TS_LOAD_LOG: loadLog };
     delete childEnv.SVELTE_CONTENT_MAPPER_TYPESCRIPT;
+    delete childEnv.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR;
     Object.assign(childEnv, env);
     const child = spawn(process.execPath, ['--import', loadHook, server], {
         env: childEnv,
@@ -243,7 +244,7 @@ describe('mapper process', () => {
         }
     });
 
-    it('reports a template error in declaration mode, where checking mode emits what it can', async () => {
+    it('reports a template error in declaration mode, while editors recover what they can', async () => {
         await open('broken-declarations', tsconfig, { mode: 'dts' });
         await open('broken-checking');
         const file = path.join(project, 'Broken.svelte');
@@ -255,6 +256,40 @@ describe('mapper process', () => {
             ['Unexpected block closing tag']
         );
         assert.deepEqual((await transform('broken-checking', file, content)).diagnostics, []);
+    });
+
+    it('reports template errors in every mode when svelte-check disables recovery', async () => {
+        const mapper = startMapper({ SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR: 'false' });
+        const script = 'export let open = false;';
+        const content = `<script lang="ts">${script}</script>{#if open}<div>{/if}`;
+        try {
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            for (const mode of [undefined, 'ts', 'dts']) {
+                await mapper.request('openProject', {
+                    configFileName: tsconfig,
+                    projectHandle: 'svelte-check',
+                    compilerOptions: {},
+                    options: mode ? { mode } : undefined
+                });
+                const result = await mapper.request('transform', {
+                    projectHandle: 'svelte-check',
+                    fileName: path.join(project, 'Broken.svelte'),
+                    content
+                });
+                assert.deepEqual(
+                    result.diagnostics.map((d) => d.messageText.split('\n')[0]),
+                    ['Unexpected block closing tag']
+                );
+                assert.equal(result.text, script);
+                assert.equal(result.extension, '.ts');
+                assert.ok(result.diagnosticDirectives.directives.length > 0);
+            }
+        } finally {
+            mapper.dispose();
+        }
     });
 
     it('updates declaration mode when a project is reopened', async () => {

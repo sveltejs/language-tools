@@ -116,9 +116,11 @@ function startServer() {
                 filename: fileName,
                 isTsFile: 'infer',
                 mode,
-                // declarations of a component that doesn't compile would be wrong: report the error,
-                // like emitDts throws it, where checking goes on with what it can make of the file
-                emitOnTemplateError: mode === 'ts',
+                // Editors recover incomplete templates, but svelte-check and declaration emit
+                // report the parse error instead.
+                emitOnTemplateError:
+                    mode === 'ts' &&
+                    process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR !== 'false',
                 emitJsDoc: true,
                 namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,
