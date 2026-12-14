@@ -110,12 +110,17 @@ function startServer() {
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
             }
+            const mode = project?.params.options?.mode === 'dts' ? 'dts' : 'ts';
             const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
                 isTsFile: 'infer',
-                mode: project?.params.options?.mode === 'dts' ? 'dts' : 'ts',
-                emitOnTemplateError: true,
+                mode,
+                // Editors recover incomplete templates, but svelte-check and declaration emit
+                // report the parse error instead.
+                emitOnTemplateError:
+                    mode === 'ts' &&
+                    process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR !== 'false',
                 emitJsDoc: true,
                 namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,
