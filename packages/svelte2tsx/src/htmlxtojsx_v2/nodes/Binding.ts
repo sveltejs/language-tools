@@ -4,7 +4,8 @@ import {
     getEnd,
     isTypescriptNode,
     rangeWithTrailingPropertyAccess,
-    TransformationArray
+    TransformationArray,
+    unwrapTypescriptNode
 } from '../utils/node-utils';
 import { BaseDirective, BaseNode } from '../../interfaces';
 import { Element } from './Element';
@@ -80,7 +81,7 @@ export function handleBinding(
             element.appendToStartEnd([
                 ...leadingComments,
                 '(',
-                [set.start, getEnd(set)],
+                [set.start, set.end],
                 `)(${element.name});`,
                 ...trailingComments
             ]);
@@ -129,9 +130,10 @@ export function handleBinding(
             const bindingValue = useTypescriptSyntax
                 ? `null as ${bindingType}`
                 : `/** @type {${bindingType}} */ (null)`;
+            const unwrapped = unwrapTypescriptNode(attr.expression);
             element.appendToStartEnd([
                 ...leadingComments,
-                [attr.expression.start, getEnd(attr.expression)],
+                [unwrapped.start, getEnd(unwrapped)],
                 `= ${surroundWithIgnoreComments(bindingValue)};`,
                 ...trailingComments
             ]);
@@ -139,10 +141,8 @@ export function handleBinding(
         }
 
         // add reassignment to force TS to widen the type of the declaration (in case it's never reassigned anywhere else)
-        const expressionStr = str.original.substring(
-            attr.expression.start,
-            getEnd(attr.expression)
-        );
+        const unwrapped = unwrapTypescriptNode(attr.expression);
+        const expressionStr = str.original.substring(unwrapped.start, getEnd(unwrapped));
         element.appendToStartEnd([
             surroundWithIgnoreComments(`() => ${expressionStr} = __sveltets_2_any(null);`)
         ]);
@@ -226,14 +226,21 @@ function appendOneWayBinding(
     trailingComments: TransformationArray
 ) {
     const expression = attr.expression;
-    const end = getEnd(expression);
+    const unwrapped = unwrapTypescriptNode(expression);
+    const end = getEnd(unwrapped);
     const hasTypeAnnotation = expression.typeAnnotation || isTypescriptNode(expression);
-    const array: TransformationArray = [
-        ...leadingComments,
-        [expression.start, end],
-        assignment + (hasTypeAnnotation ? '' : ';'),
-        ...trailingComments
-    ];
+    const array: TransformationArray = [...leadingComments, [unwrapped.start, end]];
+    if (hasTypeAnnotation && unwrapped.start > expression.start) {
+        const match = assignment.match(/^(\s*=\s*)(.*)$/);
+        if (match) {
+            array.push(match[1], [expression.start, unwrapped.start], match[2]);
+        } else {
+            array.push(assignment);
+        }
+    } else {
+        array.push(assignment + (hasTypeAnnotation ? '' : ';'));
+    }
+    array.push(...trailingComments);
     if (hasTypeAnnotation) {
         array.push([end, expression.end], ';');
     }
