@@ -775,11 +775,11 @@
         "@types/node": "^18.0.0",
         "@types/semver": "^7.7.0",
         "@types/vscode": "^1.67",
-        "js-yaml": "^3.14.0",
+        "js-yaml": "^3.15.3",
         "semver": "^7.7.2",
         "textmate-grammar-test": "^0.6.0",
         "tslib": "^2.4.0",
-        "vitest": "^3.2.4"
+        "vitest": "^3.2.7"
     },
     "dependencies": {
         "@typescript/native": "npm:typescript@7.1.1-rc",
