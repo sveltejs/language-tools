@@ -56,37 +56,12 @@ describe('svelte2tsx', () => {
             assert.match(code, pattern, message);
         }
 
-        it('without generateSpanMapping, keeps the suffix in checking mode and adds it in dts mode on a conflict', () => {
+        it('preserves legacy suffix behavior in checking mode when generateSpanMapping is not enabled', () => {
             const tsMode = svelte2tsx(`<script lang="ts">let x = 1;</script>{x}`, {
                 filename: 'MyInput.svelte',
                 isTsFile: true
             });
             assertDefaultExport(tsMode.code, 'MyInput__SvelteComponent_');
-
-            // the declarations would conflict with the import (TS2440)
-            const dtsMode = svelte2tsx(
-                `<script lang="ts">import type Input from './types'; export let a: Input;</script>{a}`,
-                {
-                    filename: 'Input.svelte',
-                    isTsFile: true,
-                    mode: 'dts'
-                }
-            );
-            assertDefaultExport(dtsMode.code, 'Input__SvelteComponent_');
-
-            const dtsModeWithoutConflict = svelte2tsx(
-                `<script lang="ts">export let a: string;</script>{a}`,
-                {
-                    filename: 'Input.svelte',
-                    isTsFile: true,
-                    mode: 'dts'
-                }
-            );
-            assertDefaultExport(dtsModeWithoutConflict.code, 'Input');
-            assert.ok(
-                !dtsModeWithoutConflict.code.includes('__SvelteComponent_'),
-                dtsModeWithoutConflict.code
-            );
         });
 
         it('omits __SvelteComponent_ when no identifier matches the filename', () => {
@@ -291,25 +266,26 @@ describe('svelte2tsx', () => {
             }
         });
 
-        it('handles conflicts in dts mode without breaking non-conflicting files', () => {
-            const clean = svelte2tsx(`<script lang="ts">export let a: number;</script>{a}`, {
-                filename: 'Input.svelte',
-                isTsFile: true,
-                mode: 'dts',
-                generateSpanMapping: true
-            });
-            assertDefaultExport(clean.code, 'Input');
-
-            const conflicted = svelte2tsx(
-                `<script lang="ts">import type Input from './types'; export let a: Input;</script>{a}`,
-                {
+        it('handles conflicts in dts mode with and without span maps (emitDts) without breaking non-conflicting files', () => {
+            for (const generateSpanMapping of [true, false]) {
+                const options = {
                     filename: 'Input.svelte',
                     isTsFile: true,
-                    mode: 'dts',
-                    generateSpanMapping: true
-                }
-            );
-            assertDefaultExport(conflicted.code, 'Input__SvelteComponent_');
+                    mode: 'dts' as const,
+                    generateSpanMapping
+                };
+                const clean = svelte2tsx(
+                    `<script lang="ts">export let a: number;</script>{a}`,
+                    options
+                );
+                assertDefaultExport(clean.code, 'Input');
+
+                const conflicted = svelte2tsx(
+                    `<script lang="ts">import type Input from './types'; export let a: Input;</script>{a}`,
+                    options
+                );
+                assertDefaultExport(conflicted.code, 'Input__SvelteComponent_');
+            }
         });
     });
 

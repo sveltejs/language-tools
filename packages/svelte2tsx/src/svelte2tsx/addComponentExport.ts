@@ -632,10 +632,9 @@ function resolveComponentClassName(
         return { baseClassName: undefined, className: undefined };
     }
     const needsSuffix =
-        spanMapGenerator || mode === 'dts'
-            ? RESERVED_COMPONENT_NAMES.has(baseClassName) ||
-              containsIdentifier(ts, str.toString(), baseClassName)
-            : true;
+        (!spanMapGenerator && mode !== 'dts') ||
+        RESERVED_COMPONENT_NAMES.has(baseClassName) ||
+        containsIdentifier(ts, str.toString(), baseClassName);
     return {
         baseClassName,
         className: needsSuffix ? `${baseClassName}${COMPONENT_SUFFIX}` : baseClassName
