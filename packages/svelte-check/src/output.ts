@@ -109,11 +109,21 @@ export function getExitCode(result: Result | null, opts: SvelteCheckCliOptions):
         : 1;
 }
 
-// `process.stdout.write` is asynchronous on non-TTY pipes, and `process.exit`
-// does not wait for queued writes to drain. Under heavy diagnostic load this
-// caused the output to be cut short when using `--output machine-verbose`.
-// Let the event loop finish naturally: empty-write callbacks can run too
-// early in Bun, and a forced-exit timeout still truncates slow pipes.
 export function exitAfterFlush(code: number): void {
-    process.exitCode = code;
+    // Preprocessors like sass-embedded can keep the event loop alive. Wait only for
+    // our output, without a timeout that could truncate a slow pipe.
+    let pending = 2;
+    const onFlush = () => {
+        if (--pending === 0) process.exit(code);
+    };
+    for (const stream of [process.stdout, process.stderr]) {
+        if (process.versions.bun) {
+            // Bun can complete an empty write ahead of queued writes. end() flushes its sink.
+            stream.end(onFlush);
+        } else {
+            // Node orders write callbacks. Don't end the stream: with 2>&1, ending one
+            // side can shut down the shared socket while the other still has data queued.
+            stream.write('', onFlush);
+        }
+    }
 }
