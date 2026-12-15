@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.1
+
+### Patch Changes
+
+-   fix: better surface svelte-check fatal errors in content mapper mode ([#3293](https://github.com/sveltejs/language-tools/pull/3293))
+
+-   fix: report template errors in `dts` mode and TypeScript 7 svelte-check instead of recovering invalid templates ([#3284](https://github.com/sveltejs/language-tools/pull/3284))
+
 ## 0.19.0
 
 ### Minor Changes
