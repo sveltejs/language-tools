@@ -10,7 +10,7 @@
         "build": "npm run build:ts && npm run build:grammar",
         "vscode:prepublish": "npm install && npm run build && npm prune --production",
         "watch": "npm run build:grammar && tsc -w -p ./",
-        "test": "npm run build:grammar && node test/grammar/test.js && vitest --run"
+        "test": "npm run build:grammar && node test/grammar/test.js && vitest --run --dir test"
     },
     "repository": {
         "type": "git",
@@ -772,14 +772,14 @@
         ]
     },
     "devDependencies": {
-        "@types/node": "^18.0.0",
+        "@types/node": "^22.12.0",
         "@types/semver": "^7.7.0",
         "@types/vscode": "^1.67",
         "js-yaml": "^3.15.3",
         "semver": "^7.7.2",
         "textmate-grammar-test": "^0.6.0",
         "tslib": "^2.4.0",
-        "vitest": "^3.2.7"
+        "vitest": "^4.1.12"
     },
     "dependencies": {
         "@typescript/native": "npm:typescript@7.1.1-rc",
