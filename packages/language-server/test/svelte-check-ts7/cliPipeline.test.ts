@@ -202,6 +202,101 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         assert.deepStrictEqual(updated[0].diagnostics, []);
     });
 
+    for (const diagnosticSources of [undefined, ['js'] as const]) {
+        for (const content of ['<p>valid</p>', '<img src="test.png">', '<svelte:element />']) {
+            it(`retains unmatched mapper source errors with sources ${diagnosticSources ?? 'default'} and ${content}`, async () => {
+                const component = file('app/App.svelte', content);
+                const mapperError = {
+                    ...diagnostic(-1, 'Mapper-only source error'),
+                    source: 'svelte'
+                };
+                check = new SvelteCheckTs7(dirname(tsconfig), {
+                    tsconfig,
+                    cli: {
+                        async getDiagnostics() {
+                            return [
+                                project(
+                                    [component],
+                                    [{ filePath: component, diagnostic: mapperError }]
+                                )
+                            ];
+                        }
+                    },
+                    diagnosticSources: diagnosticSources ? [...diagnosticSources] : undefined
+                });
+                const result = await check.getDiagnostics();
+                assert.ok(
+                    result[0].diagnostics.some(
+                        (entry) =>
+                            entry.code === -1 &&
+                            entry.message === mapperError.message &&
+                            entry.severity === 1
+                    )
+                );
+            });
+        }
+    }
+
+    it('only reports a mapper error on files for which the mapper emitted it', async () => {
+        const first = file('app/First.svelte', '<p>First</p>');
+        const second = file('app/Second.svelte', '<p>Second</p>');
+        const affected = [first];
+        const mapperError = { ...diagnostic(-1, 'Mapper-only source error'), source: 'svelte' };
+        check = new SvelteCheckTs7(dirname(tsconfig), {
+            tsconfig,
+            cli: {
+                async getDiagnostics() {
+                    return [
+                        project(
+                            [first, second],
+                            affected.map((filePath) => ({
+                                filePath,
+                                diagnostic: mapperError
+                            }))
+                        )
+                    ];
+                }
+            }
+        });
+        const initial = await check.getDiagnostics();
+        assert.deepStrictEqual(
+            initial.map(({ diagnostics }) => diagnostics.map((entry) => entry.message)),
+            [[mapperError.message], []]
+        );
+        affected.push(second);
+        const updated = await check.getDiagnostics();
+        assert.deepStrictEqual(
+            updated.map(({ diagnostics }) => diagnostics.map((entry) => entry.message)),
+            [[mapperError.message], [mapperError.message]]
+        );
+    });
+
+    it('suppresses only a matching local Svelte error, not a different mapper error', async () => {
+        const component = file('app/App.svelte', '<svelte:element />');
+        let mapperDiagnostics: SvelteCheckTs7CliDiagnostic[] = [];
+        check = new SvelteCheckTs7(dirname(tsconfig), {
+            tsconfig,
+            cli: {
+                async getDiagnostics() {
+                    return [project([component], mapperDiagnostics)];
+                }
+            }
+        });
+        const [initial] = await check.getDiagnostics();
+        const localError = initial.diagnostics.find((entry) => entry.severity === 1)!;
+        assert.ok(localError);
+        const unmatched = { ...diagnostic(-1, 'Unexpected mapper exception'), source: 'svelte' };
+        mapperDiagnostics = [
+            { filePath: component, diagnostic: { ...localError, code: -1 } },
+            { filePath: component, diagnostic: unmatched }
+        ];
+        const [result] = await check.getDiagnostics();
+        assert.deepStrictEqual(result.diagnostics, [
+            ...initial.diagnostics,
+            { ...unmatched, source: 'js' }
+        ]);
+    });
+
     it('uses each containing project’s Svelte config for shared files', async () => {
         const component = file('shared/App.svelte', '<script>export let value;</script>{value}');
         file('app/svelte.config.js', 'module.exports = { compilerOptions: { runes: false } };');

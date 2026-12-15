@@ -437,12 +437,13 @@ describe('which TypeScript parses the scripts', () => {
         );
     });
 
-    it('nothing usable (no TypeScript, TypeScript 6 or 7.0): a diagnostic that says what is missing', async () => {
+    it('rejects transforms when no usable TypeScript can be loaded instead of reporting a parse error', async () => {
         for (const packages of [{}, { typescript: '6.0.3' }, { typescript: '7.0.2' }]) {
             const dir = createProjectWith(undefined, packages);
-            const { results } = await transformIn(dir, '<script lang="ts">let a = 1;</script>');
-            assert.equal(results[0].diagnostics.length, 1);
-            assert.match(results[0].diagnostics[0].messageText, /needs TypeScript 7\.1 or newer/);
+            await assert.rejects(
+                transformIn(dir, '<script lang="ts">let a = 1;</script>'),
+                /needs TypeScript 7\.1 or newer/
+            );
         }
     });
 
@@ -579,9 +580,16 @@ describe('concurrent pipelined transforms', () => {
 
             const expected = [];
             for (const input of inputs) {
-                expected.push(await request('transform', input));
+                expected.push(...(await Promise.allSettled([request('transform', input)])));
             }
-            const actual = await Promise.all(inputs.map((input) => request('transform', input)));
+            const actual = await Promise.allSettled(
+                inputs.map((input) => request('transform', input))
+            );
+            const rejected = actual.filter((result) => result.status === 'rejected');
+            assert.equal(rejected.length, 2);
+            for (const result of rejected) {
+                assert.match(result.reason.message, /Invalid \$\$Generic declaration/);
+            }
             assert.deepEqual(actual, expected);
             assert.equal(parseFrames(mapper.rawStdout).length, requests);
         }

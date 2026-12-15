@@ -152,6 +152,12 @@ function startServer() {
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
             }
+            // Only located source errors can use the script-only fallback. Reject unlocated
+            // errors so TypeScript reports a failed transform (TS18069), rather than treating
+            // an incomplete transform as successful with an ordinary source diagnostic.
+            if (error?.start == null) {
+                throw error;
+            }
             const scriptTags = internalHelpers.extractScriptTags(
                 content,
                 context && {

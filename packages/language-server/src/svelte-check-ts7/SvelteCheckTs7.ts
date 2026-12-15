@@ -22,7 +22,6 @@ import type { SvelteCheckTs7CliBackend, SvelteCheckTs7CliDiagnostic } from './cl
 import { isSvelteFile, shouldCheckFile } from './files';
 import {
     hasContentMappers,
-    isContentMapperFailure,
     missingContentMapperError,
     pushToMap,
     throwIfContentMapperFailed
@@ -415,14 +414,22 @@ export class SvelteCheckTs7 {
                     fileName,
                     tsconfigs,
                     groupsByTsconfig,
-                    () =>
-                        tsconfigs.flatMap((tsconfig) =>
-                            postProcessCliSvelteDiagnostics(
-                                this.getDocument(groupsByTsconfig.get(tsconfig)!, fileName),
-                                byProject?.get(tsconfig) ?? [],
-                                { keepMapperDiagnostics: !this.sources.has('svelte') }
+                    async () =>
+                        (
+                            await Promise.all(
+                                tsconfigs.map(async (tsconfig) => {
+                                    const group = groupsByTsconfig.get(tsconfig)!;
+                                    return postProcessCliSvelteDiagnostics(
+                                        this.getDocument(group, fileName),
+                                        byProject?.get(tsconfig) ?? [],
+                                        {
+                                            svelteDiagnostics:
+                                                (await group.diagnostics.get(key)) ?? []
+                                        }
+                                    );
+                                })
                             )
-                        )
+                        ).flat()
                 );
             })
         );
@@ -463,16 +470,13 @@ export class SvelteCheckTs7 {
             semanticallyChecked
         } = await typeScriptDiagnostics;
 
-        const fileDiagnostics = [...diagnosticsByFile.values()]
-            .flat()
-            .flatMap((entry) => entry.diagnostics);
-        if ([...config, ...program, ...fileDiagnostics].some(isContentMapperFailure)) {
-            // TS7 reports failed transforms per file, as syntax errors. The failure message names them.
-            const failedTransforms = this.sources.has('js')
-                ? fileDiagnostics
-                : await project.getSyntacticDiagnostics(svelteFiles).catch(() => []);
+        if (this.sources.has('js')) {
             throwIfContentMapperFailed(
-                [...config, ...program, ...failedTransforms],
+                [
+                    ...config,
+                    ...program,
+                    ...[...diagnosticsByFile.values()].flat().flatMap((entry) => entry.diagnostics)
+                ],
                 this.tsconfigDirectory
             );
         }
@@ -597,11 +601,13 @@ export class SvelteCheckTs7 {
                     if (!raw.length && !semanticallyChecked) {
                         continue;
                     }
-                    const document = this.getDocument(groupsByTsconfig.get(tsconfig)!, filePath);
+                    const group = groupsByTsconfig.get(tsconfig)!;
+                    const document = this.getDocument(group, filePath);
                     diagnostics.push(
                         ...(await postProcessSvelteDiagnostics(document, raw, program, {
                             source: getSvelteFileSource(document),
-                            keepMapperDiagnostics: !this.sources.has('svelte'),
+                            svelteDiagnostics:
+                                (await group.diagnostics.get(normalizePath(filePath))) ?? [],
                             unresolvedSvelteImports: semanticallyChecked
                         }))
                     );
