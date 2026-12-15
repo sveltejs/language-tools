@@ -306,9 +306,10 @@ export function createTypeScript7CliBackend(
                     diagnostics: parseDiagnosticsOrThrow(checked, project)
                 });
             }
-            const patched = await patchSvelteAmbientDeclarations(configs, [
-                ...new Set(results.flatMap((project) => project.files))
-            ]);
+            const patched = await patchSvelteAmbientDeclarations(
+                [], // no need to search package.json next to tsconfig.json again
+                [...new Set(results.flatMap((project) => project.files))]
+            );
             if (patched.length === 0) {
                 return results;
             }
