@@ -289,7 +289,7 @@ describe('virtual code diagnostic relocation', () => {
             document,
             [diagnostic(TsgoDiagnosticCode.DEPRECATED), unknown],
             api,
-            { source: 'js', keepMapperDiagnostics: false, unresolvedSvelteImports: false }
+            { source: 'js', svelteDiagnostics: [], unresolvedSvelteImports: false }
         );
         assert.deepStrictEqual(fetched, []);
         assert.deepStrictEqual(result, [
