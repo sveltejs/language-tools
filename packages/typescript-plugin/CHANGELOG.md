@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.55
+
+### Patch Changes
+
+-   fix: add peerDependency on typescript ([`90785ca`](https://github.com/sveltejs/language-tools/commit/90785ca10a99774b1d0140fd68e06922ca074a60))
+
 ## 0.3.54
 
 ### Patch Changes
