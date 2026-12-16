@@ -62,27 +62,6 @@ export function moveAllInstanceImports(
     }
 }
 
-/** Adds a missing semicolon to the last import, or TS ends it at the one before a hoisted type. */
-export function terminateLastImport(
-    ts: TsFacade,
-    tsAst: ts.SourceFile,
-    astOffset: number,
-    str: MagicString
-) {
-    const imports = tsAst.statements.filter(
-        (node) => ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node)
-    );
-    if (!imports.length) {
-        return;
-    }
-
-    const end = imports[imports.length - 1].end + astOffset;
-    if (str.original[end - 1] !== ';') {
-        // prepend, since moveAllInstanceImports may have added a line break here already
-        str.prependLeft(end, ';');
-    }
-}
-
 function moveImportGroup(
     ts: TsFacade,
     imports: Array<ts.ImportDeclaration | ts.ImportEqualsDeclaration>,

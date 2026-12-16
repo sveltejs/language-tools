@@ -17,7 +17,7 @@ import { handleTypeAssertion } from './nodes/handleTypeAssertion';
 import { ImplicitStoreValues } from './nodes/ImplicitStoreValues';
 import { Generics } from './nodes/Generics';
 import { is$$SlotsDeclaration } from './nodes/slot';
-import { moveAllInstanceImports, terminateLastImport } from './nodes/handleImportDeclaration';
+import { moveAllInstanceImports } from './nodes/handleImportDeclaration';
 import { InterfacesAndTypes } from './nodes/InterfacesAndTypes';
 import { ModuleAst } from './processModuleScriptTag';
 import {
@@ -424,9 +424,6 @@ export function processInstanceScriptContent(
     );
     if (spanMapGenerator) {
         exportedNames.finalizeUntypedPropsType(script.start + 1);
-    }
-    if (hoisted) {
-        terminateLastImport(ts, tsAst, astOffset, str);
     }
 
     if (mode === 'dts') {
