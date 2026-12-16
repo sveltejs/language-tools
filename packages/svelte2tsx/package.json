@@ -1,6 +1,6 @@
 {
     "name": "svelte2tsx",
-    "version": "0.7.65",
+    "version": "0.7.66",
     "description": "Convert Svelte components to TSX for type checking",
     "author": "The Svelte Community",
     "license": "MIT",
@@ -34,7 +34,7 @@
     "devDependencies": {
         "@jridgewell/sourcemap-codec": "^1.5.0",
         "@jridgewell/trace-mapping": "^0.3.25",
-        "@rollup/plugin-commonjs": "^24.0.0",
+        "@rollup/plugin-commonjs": "^29.1.2",
         "@rollup/plugin-json": "^6.0.0",
         "@rollup/plugin-node-resolve": "^15.0.0",
         "@rollup/plugin-typescript": "^10.0.0",
@@ -46,9 +46,9 @@
         "@typescript/native": "npm:typescript@7.1.1-rc",
         "estree-walker": "^2.0.1",
         "magic-string": "0.30.11",
-        "mocha": "^11.7.6",
+        "mocha": "^12.0.3",
         "periscopic": "^2.0.2",
-        "rollup": "3.7.5",
+        "rollup": "3.30.0",
         "rollup-plugin-delete": "^2.0.0",
         "source-map-support": "^0.5.16",
         "svelte": "^5.57.0",

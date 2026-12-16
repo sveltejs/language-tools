@@ -90,7 +90,9 @@ function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
         ...process.env,
         PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH ?? ''),
         SVELTE_CONTENT_MAPPER_TYPESCRIPT:
-            process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ?? compiler.packageDirectory
+            process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ?? compiler.packageDirectory,
+        // Unlike editors, svelte-check must report template parse errors, just like its TS6 path.
+        SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR: 'false'
     };
 }
 
@@ -304,9 +306,10 @@ export function createTypeScript7CliBackend(
                     diagnostics: parseDiagnosticsOrThrow(checked, project)
                 });
             }
-            const patched = await patchSvelteAmbientDeclarations(configs, [
-                ...new Set(results.flatMap((project) => project.files))
-            ]);
+            const patched = await patchSvelteAmbientDeclarations(
+                [], // no need to search package.json next to tsconfig.json again
+                [...new Set(results.flatMap((project) => project.files))]
+            );
             if (patched.length === 0) {
                 return results;
             }

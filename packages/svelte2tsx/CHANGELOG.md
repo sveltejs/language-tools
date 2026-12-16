@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.66
+
+### Patch Changes
+
+-   fix: unwrap nested type assertions in `bind:` directives ([#3282](https://github.com/sveltejs/language-tools/pull/3282))
+
 ## 0.7.65
 
 ### Patch Changes

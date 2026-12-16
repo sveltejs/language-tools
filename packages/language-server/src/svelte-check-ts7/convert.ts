@@ -1,4 +1,4 @@
-import { Diagnostic, DiagnosticTag, Range } from 'vscode-languageserver';
+import { Diagnostic, DiagnosticSeverity, DiagnosticTag, Range } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
 import {
     flattenMessage,
@@ -44,6 +44,25 @@ export function toFileDiagnostic(diagnostic: ApiDiagnostic): Diagnostic {
                 !diagnostic.fileName || !diagnostic.pos || diagnostic.pos === diagnostic.end
         }
     };
+}
+
+/** Only suppress a mapper error when the local compiler actually reports the same problem. */
+export function isDuplicateSvelteError(
+    diagnostic: Diagnostic,
+    svelteDiagnostics: readonly Diagnostic[]
+): boolean {
+    const message = diagnostic.message.trimEnd();
+    return svelteDiagnostics.some(
+        (local) =>
+            local.source === 'svelte' &&
+            local.severity === DiagnosticSeverity.Error &&
+            (diagnostic.severity ?? DiagnosticSeverity.Error) === DiagnosticSeverity.Error &&
+            local.range.start.line === diagnostic.range.start.line &&
+            local.range.start.character === diagnostic.range.start.character &&
+            // The local compiler can append preprocessing advice. The CLI's fallback end range
+            // can also differ, so neither the advice nor the end position identifies a new error.
+            (local.message.trimEnd() === message || local.message.startsWith(message + '\n'))
+    );
 }
 
 /** Unmapped virtual-code diagnostic placed at the start of the file with `positionUnknown`. */

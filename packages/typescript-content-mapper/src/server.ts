@@ -110,12 +110,17 @@ function startServer() {
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
             }
+            const mode = project?.params.options?.mode === 'dts' ? 'dts' : 'ts';
             const res = await svelte2tsx(content, {
                 typescript,
                 filename: fileName,
                 isTsFile: 'infer',
-                mode: project?.params.options?.mode === 'dts' ? 'dts' : 'ts',
-                emitOnTemplateError: true,
+                mode,
+                // Editors recover incomplete templates, but svelte-check and declaration emit
+                // report the parse error instead.
+                emitOnTemplateError:
+                    mode === 'ts' &&
+                    process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR !== 'false',
                 emitJsDoc: true,
                 namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,
@@ -146,6 +151,12 @@ function startServer() {
         } catch (error: any) {
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
+            }
+            // Only located source errors can use the script-only fallback. Reject unlocated
+            // errors so TypeScript reports a failed transform (TS18069), rather than treating
+            // an incomplete transform as successful with an ordinary source diagnostic.
+            if (error?.start == null) {
+                throw error;
             }
             const scriptTags = internalHelpers.extractScriptTags(
                 content,

@@ -77,6 +77,7 @@ function startMapper(env = {}) {
     fs.writeFileSync(loadLog, '');
     const childEnv = { ...process.env, TS_LOAD_LOG: loadLog };
     delete childEnv.SVELTE_CONTENT_MAPPER_TYPESCRIPT;
+    delete childEnv.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR;
     Object.assign(childEnv, env);
     const child = spawn(process.execPath, ['--import', loadHook, server], {
         env: childEnv,
@@ -243,6 +244,54 @@ describe('mapper process', () => {
         }
     });
 
+    it('reports a template error in declaration mode, while editors recover what they can', async () => {
+        await open('broken-declarations', tsconfig, { mode: 'dts' });
+        await open('broken-checking');
+        const file = path.join(project, 'Broken.svelte');
+        const content = '<script lang="ts">export let open = false;</script>{#if open}<div>{/if}';
+
+        const declaration = await transform('broken-declarations', file, content);
+        assert.deepEqual(
+            declaration.diagnostics.map((d) => d.messageText.split('\n')[0]),
+            ['Unexpected block closing tag']
+        );
+        assert.deepEqual((await transform('broken-checking', file, content)).diagnostics, []);
+    });
+
+    it('reports template errors in every mode when svelte-check disables recovery', async () => {
+        const mapper = startMapper({ SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR: 'false' });
+        const script = 'export let open = false;';
+        const content = `<script lang="ts">${script}</script>{#if open}<div>{/if}`;
+        try {
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            for (const mode of [undefined, 'ts', 'dts']) {
+                await mapper.request('openProject', {
+                    configFileName: tsconfig,
+                    projectHandle: 'svelte-check',
+                    compilerOptions: {},
+                    options: mode ? { mode } : undefined
+                });
+                const result = await mapper.request('transform', {
+                    projectHandle: 'svelte-check',
+                    fileName: path.join(project, 'Broken.svelte'),
+                    content
+                });
+                assert.deepEqual(
+                    result.diagnostics.map((d) => d.messageText.split('\n')[0]),
+                    ['Unexpected block closing tag']
+                );
+                assert.equal(result.text, script);
+                assert.equal(result.extension, '.ts');
+                assert.ok(result.diagnosticDirectives.directives.length > 0);
+            }
+        } finally {
+            mapper.dispose();
+        }
+    });
+
     it('updates declaration mode when a project is reopened', async () => {
         const file = path.join(project, 'Reopened.svelte');
         const content = '<script lang="ts">export let name: string;</script>{name}';
@@ -388,12 +437,13 @@ describe('which TypeScript parses the scripts', () => {
         );
     });
 
-    it('nothing usable (no TypeScript, TypeScript 6 or 7.0): a diagnostic that says what is missing', async () => {
+    it('rejects transforms when no usable TypeScript can be loaded instead of reporting a parse error', async () => {
         for (const packages of [{}, { typescript: '6.0.3' }, { typescript: '7.0.2' }]) {
             const dir = createProjectWith(undefined, packages);
-            const { results } = await transformIn(dir, '<script lang="ts">let a = 1;</script>');
-            assert.equal(results[0].diagnostics.length, 1);
-            assert.match(results[0].diagnostics[0].messageText, /needs TypeScript 7\.1 or newer/);
+            await assert.rejects(
+                transformIn(dir, '<script lang="ts">let a = 1;</script>'),
+                /needs TypeScript 7\.1 or newer/
+            );
         }
     });
 
@@ -530,9 +580,16 @@ describe('concurrent pipelined transforms', () => {
 
             const expected = [];
             for (const input of inputs) {
-                expected.push(await request('transform', input));
+                expected.push(...(await Promise.allSettled([request('transform', input)])));
             }
-            const actual = await Promise.all(inputs.map((input) => request('transform', input)));
+            const actual = await Promise.allSettled(
+                inputs.map((input) => request('transform', input))
+            );
+            const rejected = actual.filter((result) => result.status === 'rejected');
+            assert.equal(rejected.length, 2);
+            for (const result of rejected) {
+                assert.match(result.reason.message, /Invalid \$\$Generic declaration/);
+            }
             assert.deepEqual(actual, expected);
             assert.equal(parseFrames(mapper.rawStdout).length, requests);
         }

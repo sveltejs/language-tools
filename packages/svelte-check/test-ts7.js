@@ -1901,6 +1901,35 @@ Module._resolveFilename = function (request, ...rest) {
                 /svelte-check-ts7-missing-command/
             ]
         ));
+
+    for (const sources of [undefined, 'js', 'svelte', 'css']) {
+        test(`content mapper runtime failure is fatal with diagnostic sources ${sources ?? 'default'}`, () =>
+            expectFailure(
+                runSvelteCheck(
+                    createWorkspace({
+                        tsconfig: simpleTsconfig,
+                        typescript: packages.typescript6,
+                        links: { '@typescript/native': packages.typescript71 },
+                        files: {
+                            'App.svelte':
+                                '<script lang="ts">let n: number = "oops";</script><p>{n}</p>',
+                            'test.ts': 'export const n: number = "oops";'
+                        }
+                    }),
+                    {
+                        args: ['--tsgo', ...(sources ? ['--diagnostic-sources', sources] : [])],
+                        // Fail inside the real mapper's transform handler, as Bun's unsupported
+                        // sync API does, without requiring Bun in CI.
+                        env: {
+                            ...process.env,
+                            SVELTE_CONTENT_MAPPER_TYPESCRIPT: packages.typescript6
+                        }
+                    }
+                ),
+                [/TypeScript could not use the Svelte content mapper/, /error TS18069:/]
+            ));
+    }
+
     test('content mapper disabled after failed transforms', () => {
         /** @type {Record<string, string>} */
         const files = {};
