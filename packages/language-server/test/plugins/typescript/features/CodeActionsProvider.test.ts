@@ -1961,6 +1961,29 @@ describe('CodeActionsProvider', function () {
         ]);
     });
 
+    for (const [filename, description] of [
+        ['organize-imports-no-imports.svelte', 'a document with no imports'],
+        ['organize-imports-already-sorted.svelte', 'already organized imports']
+    ]) {
+        it(`returns no import actions for ${description}`, async () => {
+            const { provider, document } = setup(filename);
+
+            for (const kind of [
+                CodeActionKind.SourceOrganizeImports,
+                SORT_IMPORT_CODE_ACTION_KIND,
+                REMOVE_UNUSED_IMPORTS_CODE_ACTION_KIND
+            ]) {
+                const codeActions = await provider.getCodeActions(
+                    document,
+                    Range.create(Position.create(1, 0), Position.create(1, 0)),
+                    { diagnostics: [], only: [kind] }
+                );
+
+                assert.deepStrictEqual(codeActions, [], kind);
+            }
+        });
+    }
+
     it('organize imports should do nothing if there is a parser error', async () => {
         const { provider, document } = setup('organize-imports-error.svelte');
 
