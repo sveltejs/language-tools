@@ -4,7 +4,7 @@
 ;;
 
     import { readable } from 'svelte/store';
-;
+
  
     /** I should not be sandwitched between the imports */
     interface Props {

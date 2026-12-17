@@ -3,7 +3,8 @@
     let a = '';
 ;;function $$render() {
 
-    let a = true;;type $$ComponentProps =  { someProp: typeof a };
+    let a = true;
+ type $$ComponentProps =  { someProp: typeof a };
     let { someProp }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();
 ;
 async () => {

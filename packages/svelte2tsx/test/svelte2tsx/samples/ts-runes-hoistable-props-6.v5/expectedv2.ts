@@ -1,8 +1,8 @@
 ///<reference types="svelte" />
-;;
+;
     interface A {
         type: string;
-    };;
+    };
 
     interface Props extends A {
         a: string;

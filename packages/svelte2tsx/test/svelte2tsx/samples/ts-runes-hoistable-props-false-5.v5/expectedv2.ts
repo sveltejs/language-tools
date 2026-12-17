@@ -3,7 +3,8 @@
     type Shadowed = string;
 ;;function $$render() {
 
-    type Shadowed = boolean;;type $$ComponentProps =  { someProp: Shadowed };
+    type Shadowed = boolean;
+ type $$ComponentProps =  { someProp: Shadowed };
     let { someProp }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();
 ;
 async () => {
