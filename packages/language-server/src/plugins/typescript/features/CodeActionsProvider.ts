@@ -1,5 +1,6 @@
 import { internalHelpers } from 'svelte2tsx';
 import ts, { OrganizeImportsMode } from 'typescript';
+import { TextDocument } from 'vscode-html-languageservice';
 import {
     CancellationToken,
     CodeAction,
@@ -487,6 +488,24 @@ export class CodeActionsProviderImpl implements CodeActionsProvider {
 
         for (const change of documentChanges) {
             this.checkIndentLeftover(change, document);
+        }
+
+        const originalText = document.getText();
+        const hasChanges = documentChanges.some(({ edits }) => {
+            if (!edits.length) {
+                return false;
+            }
+
+            // A TS replacement and subsequent deletions can cancel each other out.
+            try {
+                return TextDocument.applyEdits(document, [...edits]) !== originalText;
+            } catch {
+                // Don't suppress existing actions if their mapped edits overlap.
+                return true;
+            }
+        });
+        if (!hasChanges) {
+            return [];
         }
 
         let kind: CodeActionKind;
