@@ -100,6 +100,10 @@ function init(modules: { typescript: typeof ts }): ts.server.PluginModule {
                     const originalText = snapshot.getText(0, snapshot.getLength());
                     const startIdx = originalText.indexOf(`declare module '*.svelte' {`);
                     const endIdx = originalText.indexOf(`\n}`, startIdx + 1) + 2;
+                    // Native svelte-check may already have removed the wildcard declaration.
+                    if (startIdx === -1 || endIdx <= startIdx) {
+                        return snapshot;
+                    }
                     return modules.typescript.ScriptSnapshot.fromString(
                         originalText.substring(0, startIdx) +
                             ' '.repeat(endIdx - startIdx) +
