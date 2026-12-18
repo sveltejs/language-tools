@@ -269,7 +269,7 @@ describe('CompletionProviderImpl', function () {
             commitCharacters: ['.', ',', ';', '('],
             label: 'on:touchend',
             labelDetails: undefined,
-            sortText: '11',
+            sortText: isSvelte5Plus ? 'z11' : '11',
             kind: CompletionItemKind.Field,
             textEdit: {
                 range: { start: { line: 0, character: 8 }, end: { line: 0, character: 14 } },
