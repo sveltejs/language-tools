@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.56
+
+### Patch Changes
+
+-   fix: gracefully handle missing ambient Svelte module declaration ([#3297](https://github.com/sveltejs/language-tools/pull/3297))
+
 ## 0.3.55
 
 ### Patch Changes

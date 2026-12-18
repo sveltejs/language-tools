@@ -1,8 +1,8 @@
 ///<reference types="svelte" />
 ;
-;;;
+;;
 
-interface B<T> {};;
+interface B<T> {};
 interface A extends B<A> {
     Abc: A
     [key: string]: A

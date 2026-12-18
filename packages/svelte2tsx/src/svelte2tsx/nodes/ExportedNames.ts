@@ -1129,8 +1129,10 @@ export class ExportedNames {
         preprendStr(
             this.str,
             props_type.pos + this.astOffset,
-            `;type ${this.$props.type}${defGenerics} = `
+            ` type ${this.$props.type}${defGenerics} = `
         );
+        // not a `;`, TS would see it as the end of an import without a semicolon
+        this.str.prependRight(props_type.pos + this.astOffset, '\n');
         this.str.appendLeft(props_type.end + this.astOffset, ';');
         this.str.move(
             props_type.pos + this.astOffset,

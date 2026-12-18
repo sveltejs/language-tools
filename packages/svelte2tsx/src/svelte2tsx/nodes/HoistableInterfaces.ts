@@ -568,10 +568,7 @@ export class HoistableInterfaces {
             }
             let pos = node.pos + astOffset;
 
-            if (name === '$$ComponentProps') {
-                // So that organize imports doesn't mess with the types
-                str.prependRight(pos, '\n');
-            } else {
+            if (name !== '$$ComponentProps') {
                 // node.pos includes preceeding whitespace, which could mean we accidentally also move stuff appended to a previous node
                 if (str.original[pos] === '\r') {
                     pos++;
@@ -580,9 +577,8 @@ export class HoistableInterfaces {
                     pos++;
                 }
 
-                // jsdoc comments would be ignored if they are on the same line as the ;, so we add a newline, too.
-                // Also helps with organize imports not messing with the types
-                str.prependRight(pos, ';\n');
+                // not a `;`, TS would see it as the end of an import without a semicolon
+                str.prependRight(pos, '\n');
                 str.appendLeft(node.end + astOffset, ';');
             }
 

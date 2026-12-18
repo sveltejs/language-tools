@@ -1,7 +1,8 @@
 ///<reference types="svelte" />
 ;function $$render() {
 
-    let store = null/*Ωignore_startΩ*/;let $store = __sveltets_2_store_get(store);/*Ωignore_endΩ*/;;type $$ComponentProps =  { someProp: typeof $store };
+    let store = null/*Ωignore_startΩ*/;let $store = __sveltets_2_store_get(store);/*Ωignore_endΩ*/;
+ type $$ComponentProps =  { someProp: typeof $store };
     let { someProp }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();
 ;
 async () => {};

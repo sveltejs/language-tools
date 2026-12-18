@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.2
+
+### Patch Changes
+
+-   fix: stop organize imports and auto-imports from breaking scripts without semicolons ([#3296](https://github.com/sveltejs/language-tools/pull/3296))
+
 ## 0.19.1
 
 ### Patch Changes

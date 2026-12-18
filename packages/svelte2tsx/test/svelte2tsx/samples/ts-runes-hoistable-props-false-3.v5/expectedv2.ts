@@ -3,7 +3,8 @@
     type SomeType<T extends boolean> = T;
     type T = unknown;
 ;;function $$render<T extends boolean>() {
-;type $$ComponentProps =  { someProp: SomeType<T>; };
+
+ type $$ComponentProps =  { someProp: SomeType<T>; };
     let { someProp }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();
 ;
 async () => {
