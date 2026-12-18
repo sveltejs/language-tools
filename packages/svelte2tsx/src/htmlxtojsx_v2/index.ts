@@ -657,7 +657,11 @@ export function convertHtmlxToJsx(
                             onTemplateScopeLeave();
                         }
                         if (node.name !== '!DOCTYPE') {
-                            element.performTransformation();
+                            // In loose mode an unclosed block can attach its closing code
+                            // to the same `>` as its last child, e.g. `{#if ok}<input on:x>`.
+                            element.performTransformation(
+                                parent !== ast && parent.end === node.end
+                            );
                             element = element.parent;
                         }
                         break;

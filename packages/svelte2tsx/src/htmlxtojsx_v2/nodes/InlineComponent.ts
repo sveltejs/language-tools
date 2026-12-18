@@ -4,7 +4,6 @@ import { surroundWithIgnoreComments } from '../../utils/ignore';
 import {
     mapStartTagWhitespace,
     sanitizePropName,
-    surroundWith,
     transform,
     TransformationArray
 } from '../utils/node-utils';
@@ -52,7 +51,7 @@ export class InlineComponent {
     private snippetPropsTransformation: TransformationArray = [];
     private endTransformation: TransformationArray = [];
     private startTagStart: number;
-    private startTagEnd: number;
+    readonly startTagEnd: number;
     private isSelfclosing: boolean;
     private tagNameEnd: number;
     public child?: any;
@@ -163,16 +162,15 @@ export class InlineComponent {
      * @param expression Event handler, if present
      */
     addEvent(
-        [nameStart, nameEnd]: [number, number],
+        name: TransformationArray,
         expression?: [number, number],
         leadingComments: TransformationArray = [],
-        trailingComments: TransformationArray = [],
-        openingQuote = '"'
+        trailingComments: TransformationArray = []
     ): void {
         this.eventsTransformation.push(
             ...leadingComments,
             `${this.name}.$on(`,
-            surroundWith(this.str, [nameStart, nameEnd], openingQuote, '"'),
+            ...name,
             ', ',
             expression ? expression : '() => {}',
             ');',
@@ -282,10 +280,11 @@ export class InlineComponent {
             let endStart = this.str.original
                 .substring(this.node.start, this.node.end)
                 .lastIndexOf(`</${this.node.name}`);
+            let transformationEnd = this.startTagEnd;
             if (endStart === -1) {
                 // Can happen in loose parsing mode when there's no closing tag
                 endStart = this.node.end;
-                this.startTagEnd = Math.max(this.node.end - 1, this.tagNameEnd);
+                transformationEnd = Math.max(this.node.end - 1, this.tagNameEnd);
             } else {
                 endStart += this.node.start;
             }
@@ -296,7 +295,6 @@ export class InlineComponent {
             }
             this.endTransformation.push('}');
 
-            let transformationEnd = this.startTagEnd;
             let whitespaceEnd = endStart === this.node.end ? this.node.end : this.startTagEnd;
             if (endStart === this.node.end && this.str.original[whitespaceEnd - 1] !== '>') {
                 while (

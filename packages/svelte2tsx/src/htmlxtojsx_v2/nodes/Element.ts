@@ -45,7 +45,7 @@ export class Element {
     private actionIdentifiers: string[] = [];
     private endTransformation: TransformationArray = [];
     private startTagStart: number;
-    private startTagEnd: number;
+    readonly startTagEnd: number;
     private isSelfclosing: boolean;
     public tagName: string;
     public child?: any;
@@ -211,7 +211,7 @@ export class Element {
         this.startEndTransformation.push(...value);
     }
 
-    performTransformation(): void {
+    performTransformation(sharesEndWithParent: boolean): void {
         this.endTransformation.push('}');
         if (this.repeatedAttributesTransformation.length) {
             // right after the element's `createElement(...});`
@@ -289,7 +289,8 @@ export class Element {
                     ...this.startEndTransformation,
                     ...this.endTransformation
                 ],
-                this.spanMapGenerator
+                this.spanMapGenerator,
+                sharesEndWithParent
             );
         } else {
             transform(

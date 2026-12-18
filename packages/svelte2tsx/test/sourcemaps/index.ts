@@ -1,6 +1,7 @@
 import { svelte2tsx } from '../build';
 import assert from 'assert';
 import { decode } from '@jridgewell/sourcemap-codec';
+import { generatedPositionFor, originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { each_sample, GenerateFn, get_svelte2tsx_config, Sample } from '../helpers';
 import { print_string } from './helpers';
 import {
@@ -19,6 +20,35 @@ import { assertValidSpanMap } from '../span-map/check';
 
 const isSvelte5Plus = Number(VERSION[0]) >= 5;
 describe('sourcemaps', function () {
+    // Unlike the inclusive ranges in the samples, diagnostics have an exclusive end.
+    for (const [source, generated, start, end] of [
+        ['<p on:click></p>', '"on:click"', 6, 11],
+        ['<p on:click ></p>', '"on:click"', 6, 11],
+        ['<input disabled on:x>', '"on:x"', 19, 20],
+        ['<Component on:click></Component>', '"click"', 14, 19],
+        ['<p use:foo></p>', 'foo', 7, 10]
+    ] as const) {
+        it(`maps the full directive name in ${source}`, () => {
+            const { code, map } = svelte2tsx(source, { filename: 'App.svelte', isTsFile: true });
+            const lines = code.split('\n');
+            const line = lines.findIndex((line) => line.includes(generated));
+            const column = lines[line].indexOf(generated);
+            const tracer = new TraceMap(map);
+            const original = (column: number) =>
+                originalPositionFor(tracer, { line: line + 1, column });
+            assert.strictEqual(original(column).column, start);
+            assert.strictEqual(original(column + generated.length).column, end);
+            if (source[end] !== '>') return;
+            assert.deepStrictEqual(
+                generatedPositionFor(tracer, { source: 'App.svelte', line: 1, column: end }),
+                {
+                    line: line + 1,
+                    column: column + generated.length - (generated.endsWith('"') ? 1 : 0)
+                }
+            );
+        });
+    }
+
     for (const sample of each_sample(__dirname)) {
         const svelte5PlusOnly = sample.name.includes('.v5');
         if (svelte5PlusOnly && !isSvelte5Plus) {

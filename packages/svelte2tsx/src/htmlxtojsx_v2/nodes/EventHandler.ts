@@ -1,6 +1,10 @@
 import MagicString from 'magic-string';
 import { BaseDirective } from '../../interfaces';
-import { rangeWithTrailingPropertyAccess, surroundWith } from '../utils/node-utils';
+import {
+    rangeWithTrailingPropertyAccess,
+    surroundWith,
+    TransformationArray
+} from '../utils/node-utils';
 import { Element } from './Element';
 import { InlineComponent } from './InlineComponent';
 import { getLeadingCommentTransformation, getTrailingCommentTransformation } from './Comment';
@@ -31,21 +35,24 @@ export function handleEventHandler(
     const leadingComments = getLeadingCommentTransformation(attr);
     const trailingComments = getTrailingCommentTransformation(attr);
     spanMapGenerator?.addSourceSpan(nameStart, nameEnd);
-    // the generated prefix of the name maps to its start
-    const prefix = (text: string) =>
-        mapGenerated(
-            spanMapGenerator,
-            text,
-            [nameStart, nameStart],
-            element instanceof InlineComponent ? componentNameFeatures : eventNameFeatures
-        );
+    // Quote event names because they can contain invalid property characters.
+    const prefix = mapGenerated(
+        spanMapGenerator,
+        element instanceof Element ? '"on:' : '"',
+        [nameStart, nameStart],
+        element instanceof InlineComponent ? componentNameFeatures : eventNameFeatures
+    );
+    // Map `>` to the closing quote so completion at `on:tou|>` lands inside
+    // the string (`"on:tou|"`). In an unfinished tag keep the quote on the name.
+    const atTagEnd = nameEnd + 1 === element.startTagEnd && str.original[nameEnd] === '>';
+    const name: TransformationArray = [
+        surroundWith(str, [nameStart, nameEnd], prefix, atTagEnd ? '' : '"')
+    ];
+    if (atTagEnd) name.push('"');
 
     if (element instanceof Element) {
-        // Prefix with "on:" for better mapping.
-        // Surround with quotes because event name could contain invalid prop chars.
-        surroundWith(str, [nameStart, nameEnd], prefix('"on:'), '"');
         element.addAttribute(
-            [...leadingComments, [nameStart, nameEnd]],
+            [...leadingComments, ...name],
             attr.expression
                 ? [
                       rangeWithTrailingPropertyAccess(str.original, attr.expression),
@@ -56,13 +63,12 @@ export function handleEventHandler(
         );
     } else {
         element.addEvent(
-            [nameStart, nameEnd],
+            name,
             attr.expression
                 ? rangeWithTrailingPropertyAccess(str.original, attr.expression)
                 : undefined,
             leadingComments,
-            trailingComments,
-            prefix('"')
+            trailingComments
         );
     }
 }

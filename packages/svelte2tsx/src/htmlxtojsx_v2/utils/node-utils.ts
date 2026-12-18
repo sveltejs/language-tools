@@ -29,10 +29,25 @@ export function transform(
     start: number,
     end: number,
     transformations: TransformationArray,
-    spanMapGenerator: SpanMapGenerator | undefined
+    spanMapGenerator: SpanMapGenerator | undefined,
+    sharesEndWithParent = false
 ) {
     const moves: Array<[number, number]> = [];
-    let appendPosition = end;
+    // For a directive ending right before `>`, use its discarded `:` as a move target
+    // so we can include `>` in the range. Keep the generated prefix on `<` instead of
+    // `>` in that case, since `>` will carry the text following the directive name.
+    const directive =
+        !sharesEndWithParent &&
+        str.original[end - 1] === '>' &&
+        transformations.find(
+            (t) =>
+                Array.isArray(t) &&
+                t[1] === end - 1 &&
+                t[0] < t[1] &&
+                str.original[t[0] - 1] === ':'
+        );
+    let directiveColon: number | undefined;
+    let appendPosition = directive ? start + 1 : end;
     let ignoreNextString = false;
     let deletePos: number | undefined;
     let deleteDest: number | undefined;
@@ -56,7 +71,7 @@ export function transform(
             }
 
             if (
-                tEnd < end - 1 &&
+                (tEnd < end - 1 || transformation === directive) &&
                 // TODO can we somehow make this more performant?
                 !transformations.some((t) => typeof t !== 'string' && t[0] === tEnd)
             ) {
@@ -74,7 +89,15 @@ export function transform(
             }
 
             appendPosition = tEnd;
-            moves.push([tStart, tEnd]);
+            if (transformation === directive && tEnd === end) {
+                // MagicString cannot move a range to its own end. Move the name and
+                // an empty `:` in order, then insert the overwritten `>` between them.
+                directiveColon = tStart - 1;
+                str.overwrite(directiveColon, tStart, '');
+                moves.push([tStart, tEnd - 1], [directiveColon, tStart]);
+            } else {
+                moves.push([tStart, tEnd]);
+            }
         }
     }
 
@@ -111,6 +134,9 @@ export function transform(
         removeStart = sortedMoves[idx]?.[1] ?? end;
     }
 
+    if (directiveColon !== undefined) {
+        removeStart = end;
+    }
     if (removeStart < end) {
         // Completely delete the first character afterwards. This makes the mapping more correct,
         // so that autocompletion triggered on the last character works correctly.
@@ -135,6 +161,10 @@ export function transform(
         if (moves[i][1] >= end && moves[i][0] <= end) break;
 
         str.move(moves[i][0], moves[i][1], end);
+    }
+
+    if (directiveColon !== undefined) {
+        str.move(end - 1, end, directiveColon);
     }
 }
 

@@ -10,3 +10,5 @@
 <Component>
     {#snippet f}
 </Component>
+
+{#if ok}<input on:click>
