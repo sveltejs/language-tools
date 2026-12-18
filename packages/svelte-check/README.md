@@ -79,8 +79,6 @@ Or with [tsrs](https://www.npmjs.com/package/tsrs):
 npm install --save-dev svelte-check tsrs @sveltejs/ts-content-mapper
 ```
 
-> `tsrs` currently requires `"extensions": [".svelte"]` in the `contentMappers` entry in `tsconfig.json`.
-
 Or alongside TypeScript 5 or 6 under the `@typescript/native` alias (run with `svelte-check --tsgo`):
 
 ```sh
