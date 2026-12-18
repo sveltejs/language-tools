@@ -426,6 +426,7 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
                                 : [project([], [], entryConfig), project([component])];
                         }
                     },
+                    compilerWarnings: { legacy_mode_deprecated: 'ignore' },
                     diagnosticSources: ['svelte']
                 });
                 const result = await check.getDiagnostics();
@@ -455,6 +456,7 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
                     return [project([scoped]), project([sibling], [], siblingConfig)];
                 }
             },
+            compilerWarnings: { legacy_mode_deprecated: 'ignore' },
             diagnosticSources: ['svelte']
         });
         const result = await check.getDiagnostics();
@@ -492,6 +494,7 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
                         return [project([component]), project([component], [], otherConfig)];
                     }
                 },
+                compilerWarnings: { legacy_mode_deprecated: 'ignore' },
                 diagnosticSources: ['svelte'],
                 diagnosticCache: {
                     get() {
