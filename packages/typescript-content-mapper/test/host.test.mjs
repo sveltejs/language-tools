@@ -75,6 +75,36 @@ describe('with TypeScript 7', () => {
         assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
     });
 
+    it('accepts generics whose constraint is `never` for `any`', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'Picker.svelte'),
+            '<script lang="ts" generics="T, K extends (unknown extends T ? never : keyof T)">\n    let { key }: { item: T; key: K } = $props();\n</script>\n\n<p>{String(key)}</p>\n'
+        );
+        let output = '';
+        try {
+            execFileSync(
+                process.execPath,
+                [
+                    path.join(typescript7, 'bin', 'tsc'),
+                    '-p',
+                    dir,
+                    '--runExternalCode',
+                    '--pretty',
+                    'false'
+                ],
+                {
+                    encoding: 'utf-8',
+                    env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
+                }
+            );
+        } catch (error) {
+            output = error.stdout;
+        }
+        assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
+        assert.doesNotMatch(output, /Picker\.svelte/);
+    });
+
     it('gives custom elements accessors with `customElement` as a function of the file name', () => {
         const dir = createHostProject({
             package: '@sveltejs/ts-content-mapper',

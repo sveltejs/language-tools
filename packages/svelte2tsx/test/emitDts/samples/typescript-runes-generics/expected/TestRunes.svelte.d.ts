@@ -24,7 +24,7 @@ interface $$IsomorphicComponent {
         $$bindings?: ReturnType<__sveltets_Render<T, K>['bindings']>;
     } & ReturnType<__sveltets_Render<T, K>['exports']>;
     <T extends Record<string, any>, K extends keyof T>(internal: unknown, props: ReturnType<__sveltets_Render<T, K>['props']> & {}): ReturnType<__sveltets_Render<T, K>['exports']>;
-    z_$$bindings?: ReturnType<__sveltets_Render<any, any>['bindings']>;
+    z_$$bindings?: ReturnType<__sveltets_Render<never, never>['bindings']>;
 }
 declare const TestRunes: $$IsomorphicComponent;
 type TestRunes<T extends Record<string, any>, K extends keyof T> = InstanceType<typeof TestRunes<T, K>>;

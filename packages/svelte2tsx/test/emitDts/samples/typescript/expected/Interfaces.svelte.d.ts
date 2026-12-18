@@ -20,7 +20,7 @@ interface $$IsomorphicComponent {
     <T extends boolean>(internal: unknown, props: {
         $$events?: ReturnType<__sveltets_Render<T>['events']>;
     }): ReturnType<__sveltets_Render<T>['exports']>;
-    z_$$bindings?: ReturnType<__sveltets_Render<any>['bindings']>;
+    z_$$bindings?: ReturnType<__sveltets_Render<never>['bindings']>;
 }
 declare const Interfaces: $$IsomorphicComponent;
 type Interfaces<T extends boolean> = InstanceType<typeof Interfaces<T>>;
