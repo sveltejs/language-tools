@@ -10,20 +10,12 @@ import {
 } from '../../../typescript/test-utils';
 import { Document } from '../../../../../src/lib/documents';
 import ts from 'typescript';
-import { getPackageInfo } from '../../../../../src/importPackage';
+import { expectedFiles } from './expected-files';
 import assert from 'assert';
 
 const isSvelte5Plus = Number(VERSION.split('.')[0]) >= 5;
 
 const root = path.join(__dirname, '../../../typescript/features/diagnostics');
-
-const {
-    version: { major }
-} = getPackageInfo('svelte', __dirname);
-const expected = 'expectedv2.json';
-const newSvelteMajorExpected = `expected_svelte_${major}.json`;
-const expectedTsGo = 'expected_tsgo.json';
-const newSvelteMajorExpectedTsGo = `expected_tsgo_svelte_${major}.json`;
 
 const skips = [
     // Has to do with project assignment so not related to svelte-check --tsconfig support.
@@ -94,13 +86,7 @@ async function executeTest(
     const document = new Document(pathToUrl(inputFile), ts.sys.readFile(inputFile) || '');
     const diagnostics = await plugin.getDiagnostics(document);
 
-    const defaultExpectedFile = path.join(dir, expected);
-    const expectedFileVariants = [
-        path.join(dir, newSvelteMajorExpectedTsGo),
-        path.join(dir, newSvelteMajorExpected),
-        path.join(dir, expectedTsGo)
-    ];
-    const expectedFile = expectedFileVariants.find(existsSync) ?? defaultExpectedFile;
+    const { shared: expectedFile } = expectedFiles(dir);
     const snapshotFormatter = await createJsonSnapshotFormatter(dir);
 
     await updateSnapshotIfFailedOrEmpty({

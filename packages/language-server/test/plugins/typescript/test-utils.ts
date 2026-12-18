@@ -1,5 +1,5 @@
 import path, { dirname, isAbsolute, join } from 'path';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import ts from 'typescript';
 import { resolveConfig, format } from 'prettier';
 import { DocumentManager, Document } from '../../../src/lib/documents';
@@ -16,6 +16,12 @@ import { VERSION } from 'svelte/compiler';
 import { findTsConfigPath } from '../../../src/plugins/typescript/utils';
 
 const isSvelte5Plus = Number(VERSION.split('.')[0]) >= 5;
+
+// The compiler version can be the same for a release and a build from Svelte's main branch.
+export const deprecatedEventDirectives = readFileSync(
+    join(dirname(require.resolve('svelte/package.json')), 'elements.d.ts'),
+    'utf8'
+).includes('@deprecated Use `onclick` instead.');
 
 export function createVirtualTsSystem(currentDirectory: string): ts.System {
     const virtualFs = new FileMap<string>();

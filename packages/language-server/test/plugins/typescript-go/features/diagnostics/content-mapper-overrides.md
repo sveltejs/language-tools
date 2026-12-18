@@ -4,10 +4,13 @@
 
 `expected_tsgo.json` / `expected_tsgo_svelte_N.json` are differences that come from TS7 itself (messages, DOM types). They're shared with `svelte-check --tsgo` (`index.test.ts`) and aren't listed here.
 
+When `svelte/elements` marks `on:` directives as deprecated, fixtures with an `expected_tsgo_deprecated_events.json` use it and the corresponding `expected_tsgo_content_mapper_deprecated_events.json` override instead.
+
 ## By design
 
 -   `fixtures/bindings`: in content mapper mode, generic inline `$props()` is hoisted as `type $$ComponentProps<T> = ...` (for `--isolatedDeclarations`), so TypeScript prints `$$ComponentProps<unknown>` instead of `$$ComponentProps` when `T` is uninferred. (For `bind:` on a non-bindable prop, svelte2tsx places the error on the directive with TypeScript's message and the middleware gives it TS6's `withNonBindableMessage`.)
 -   `fixtures/parser-error`, `fixtures/svelte-element-error`: the Svelte plugin reports the compiler error, the middleware drops the mapper's duplicate. TS6 reported it as a TS diagnostic, too.
+-   `fixtures/$$events`, `fixtures/ignore-false-positives`: the deprecation of a valueless `on:click` that is directly followed by the `>` of its tag. The mapper's span covers `click`; the range mapped through svelte2tsx's source map ends one character early.
 
 ## Need a TypeScript change or a mapper workaround
 
