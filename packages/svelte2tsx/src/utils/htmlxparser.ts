@@ -1,4 +1,4 @@
-import { Node } from 'estree-walker';
+import { Node, walk } from 'estree-walker';
 import { parse, VERSION } from 'svelte/compiler';
 
 function parseAttributes(str: string, start: number) {
@@ -216,7 +216,7 @@ export function parseHtmlx(
 ) {
     //Svelte tries to parse style and script tags which doesn't play well with typescript, so we blank them out.
     //HTMLx spec says they should just be retained after processing as is, so this is fine
-    const verbatimElements = findVerbatimElements(htmlx);
+    let verbatimElements = findVerbatimElements(htmlx);
     const deconstructed = blankVerbatimContent(htmlx, verbatimElements);
 
     //extract the html content parsed as htmlx this excludes our script and style tags
@@ -224,10 +224,39 @@ export function parseHtmlx(
         options.emitOnTemplateError && !options.svelte5Plus
             ? blankPossiblyErrorOperatorOrPropertyAccess(deconstructed)
             : deconstructed;
-    const parsed = parse(
-        parsingCode,
-        options.svelte5Plus ? ({ loose: options.emitOnTemplateError } as any) : undefined
-    ) as any;
+    const parseOptions = options.svelte5Plus
+        ? ({ loose: options.emitOnTemplateError } as any)
+        : undefined;
+    let parsed: any;
+    try {
+        parsed = parse(parsingCode, parseOptions);
+    } catch (error) {
+        if (!verbatimElements.length) {
+            throw error;
+        }
+
+        // A script/style-like string inside an expression may have been blanked out,
+        // changing the expression's syntax. Retry without masking those strings.
+        try {
+            parsed = parse(htmlx, parseOptions);
+        } catch {
+            throw error;
+        }
+
+        const tagStarts = new Set([
+            parsed.instance?.start,
+            parsed.module?.start,
+            parsed.css?.start
+        ]);
+        walk(parsed.html, {
+            enter(node: Node) {
+                if (node.type === 'Element' && (node.name === 'script' || node.name === 'style')) {
+                    tagStarts.add(node.start);
+                }
+            }
+        });
+        verbatimElements = verbatimElements.filter((tag) => tagStarts.has(tag.start));
+    }
     const htmlxAst = parsed.html;
 
     htmlxAst._comments = parsed._comments ?? parsed.comments ?? [];
