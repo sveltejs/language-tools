@@ -134,21 +134,81 @@ function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
     };
 }
 
+/**
+ * Svelte's declarations and svelte2tsx's shims (which the content mapper references from every
+ * Svelte file) are global declarations. When one changes, TypeScript rechecks every file, and an
+ * incremental build also computes the declaration signature of every file, which costs more than
+ * starting over (tsrs 7.1: ~40% more CPU). So another install of either, a new version or a new
+ * pnpm directory, starts a new buildinfo instead, and the one it replaces is deleted.
+ */
+function globalDeclarationsKey(project: Project): string {
+    const identify = (name: string, directory: string) => {
+        try {
+            const packageJson = fs.realpathSync(
+                require.resolve(`${name}/package.json`, { paths: [directory] })
+            );
+            const { version } = JSON.parse(fs.readFileSync(packageJson, 'utf8'));
+            return { packageJson, version };
+        } catch {
+            return undefined; // not installed, or not resolvable like this: key unaffected
+        }
+    };
+    const directory = path.dirname(project.tsconfig);
+    const mappers = Array.isArray(project.rawConfig.contentMappers)
+        ? project.rawConfig.contentMappers
+        : [];
+    const svelte2tsx = mappers.map((mapper) => {
+        const name = (mapper as { package?: unknown } | undefined)?.package;
+        const mapperPackage = typeof name === 'string' ? identify(name, directory) : undefined;
+        return mapperPackage && identify('svelte2tsx', path.dirname(mapperPackage.packageJson));
+    });
+    return createHash('sha256')
+        .update(JSON.stringify([identify('svelte', directory), svelte2tsx]))
+        .digest('hex')
+        .slice(0, 16);
+}
+
 function buildInfoPath(
     compiler: ResolvedCompiler,
     root: string,
-    tsconfig: string,
+    project: Project,
     workspacePath?: string
 ): string {
     // Stable across processes, but never collide with another config or compiler install.
     // TypeScript only creates this file/directory when incremental checking is enabled.
-    return path.join(
-        getCacheDir(workspacePath ?? path.dirname(root)),
-        'ts7',
-        createHash('sha256')
-            .update(JSON.stringify([tsconfig, compiler.pkg.packageJsonPath, compiler.pkg.version]))
-            .digest('hex') + '.tsbuildinfo'
-    );
+    const directory = path.join(getCacheDir(workspacePath ?? path.dirname(root)), 'ts7');
+    const prefix = createHash('sha256')
+        .update(
+            JSON.stringify([project.tsconfig, compiler.pkg.packageJsonPath, compiler.pkg.version])
+        )
+        .digest('hex');
+    const name = `${prefix}.${globalDeclarationsKey(project)}.tsbuildinfo`;
+    removeReplacedBuildInfo(directory, prefix, name);
+    return path.join(directory, name);
+}
+
+/** Deletes this config's buildinfo files for other global declarations (and the unkeyed name) */
+function removeReplacedBuildInfo(directory: string, prefix: string, current: string): void {
+    let files: string[];
+    try {
+        files = fs.readdirSync(directory);
+    } catch {
+        return;
+    }
+    for (const file of files) {
+        if (
+            file !== current &&
+            file.startsWith(prefix + '.') &&
+            file.endsWith('.tsbuildinfo') &&
+            /^[0-9a-f]*$/.test(file.slice(prefix.length + 1, -'.tsbuildinfo'.length))
+        ) {
+            try {
+                fs.unlinkSync(path.join(directory, file));
+            } catch {
+                // Another check may have replaced it already.
+            }
+        }
+    }
 }
 
 export function checkCompilerArgs(
@@ -170,7 +230,7 @@ export function checkCompilerArgs(
         // Even an inherited incremental/composite setting on an invalid config must never
         // write buildinfo into the project. The CLI accepts this path without enabling caching.
         '--tsBuildInfoFile',
-        buildInfoPath(compiler, root, project.tsconfig, options.workspacePath)
+        buildInfoPath(compiler, root, project, options.workspacePath)
     ];
     if (
         options.incremental ||

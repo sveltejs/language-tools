@@ -231,6 +231,27 @@ test('incremental checking isolates buildinfo and returns current errors on repe
     assert.ok(!fs.existsSync(path.join(dir, 'main.js')));
 });
 
+test('another Svelte install starts a new buildinfo and deletes the replaced one', async (t) => {
+    const dir = workspace(t);
+    const svelte = { name: 'svelte', version: '5.0.0' };
+    write(dir, 'node_modules/svelte/package.json', svelte);
+    const root = write(dir, 'tsconfig.json', { compilerOptions, files: ['main.ts'] });
+    write(dir, 'main.ts', 'export const value: number = "wrong";');
+    const cache = path.join(dir, 'node_modules/.svelte-check/ts7');
+    const check = async () => {
+        const projects = await backend(t, root, { incremental: true }).getDiagnostics();
+        assert.ok(projects[0].diagnostics.some((entry) => entry.diagnostic.code === 2322));
+        return fs.readdirSync(cache);
+    };
+    const first = await check();
+    assert.equal(first.length, 1);
+    assert.deepEqual(await check(), first);
+    write(dir, 'node_modules/svelte/package.json', { ...svelte, version: '5.0.1' });
+    const second = await check();
+    assert.equal(second.length, 1);
+    assert.notDeepEqual(second, first);
+});
+
 test('incremental buildinfo prefers .svelte-kit, then node_modules/.svelte-check, over root .svelte-check', async (t) => {
     const dir = workspace(t);
     fs.mkdirSync(path.join(dir, 'node_modules'));
