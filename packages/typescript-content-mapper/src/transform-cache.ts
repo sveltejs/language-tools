@@ -21,17 +21,21 @@ export interface TransformCache {
 }
 
 /**
- * One file per key (everything a transform depends on except the content: the code of the mapper
- * and svelte2tsx, the Svelte and TypeScript versions, the options and the file name), holding the
- * hash of the content it was made for and the result. An edit of a file replaces its entry, so the
- * cache doesn't grow with edits; entries of deleted files stay until the directory is removed.
+ * One file per key (everything a transform depends on except the content: the Svelte and
+ * TypeScript versions, the options and the file name), holding the hash of the content it was made
+ * for and the result. An edit of a file replaces its entry, so the cache doesn't grow with edits;
+ * entries of deleted files stay. The entries are in a directory per `codeFingerprint` (the code of
+ * the mapper and svelte2tsx): the directories of other code are removed, in the background.
  *
  * Writes go to a temporary file that is renamed, so a reader (another process, or this one after
  * TS killed it mid-write) sees a whole entry or none. Anything unreadable is a miss.
  */
-export function createTransformCache(dir: string, codeFingerprint: string): TransformCache {
+export function createTransformCache(root: string, codeFingerprint: string): TransformCache {
+    const name = codeFingerprint.slice(0, 16);
+    const dir = path.join(root, name);
     try {
         fs.mkdirSync(dir, { recursive: true });
+        removeOtherVersions(root, name);
     } catch {
         // a miss on every read, failed writes are ignored
     }
@@ -73,6 +77,17 @@ export function createTransformCache(dir: string, codeFingerprint: string): Tran
 }
 
 let tempCounter = 0;
+
+/** Removes the entries of other versions of the mapper or svelte2tsx (nothing to wait for) */
+function removeOtherVersions(root: string, keep: string) {
+    fs.readdir(root, (error, names) => {
+        for (const other of error ? [] : names) {
+            if (other !== keep && /^[0-9a-f]{16}$/.test(other)) {
+                fs.rm(path.join(root, other), { recursive: true, force: true }, () => {});
+            }
+        }
+    });
+}
 
 /** Hashes the parts, unambiguously (each one is length-prefixed) */
 export function hash(...parts: string[]): string {

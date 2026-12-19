@@ -424,15 +424,25 @@ describe('mapper process: --config directory scope', () => {
 describe('transform cache (SVELTE_TS_CONTENT_MAPPER_CACHE)', () => {
     const content = '<script lang="ts">let { a }: { a: string } = $props();</script>{a}';
 
-    /** Waits until the mapper's asynchronous cache writes are done: `count` entries, no temp file */
+    /** The directory of the entries (one per version of the mapper and svelte2tsx) */
+    function entryDir(cache) {
+        const dirs = fs.existsSync(cache) ? fs.readdirSync(cache) : [];
+        return dirs.length === 1 ? path.join(cache, dirs[0]) : undefined;
+    }
+
+    /**
+     * Waits until the mapper's asynchronous cache writes are done: `count` entries, no temp file.
+     * Returns the entry files.
+     */
     async function waitForEntries(cache, count) {
         for (let i = 0; i < 200; i++) {
-            const names = fs.existsSync(cache) ? fs.readdirSync(cache) : [];
+            const dir = entryDir(cache);
+            const names = dir ? fs.readdirSync(dir) : [];
             if (
                 names.filter((n) => n.endsWith('.json')).length >= count &&
                 !names.some((n) => n.endsWith('.tmp'))
             ) {
-                return names.filter((n) => n.endsWith('.json'));
+                return names.filter((n) => n.endsWith('.json')).map((n) => path.join(dir, n));
             }
             await new Promise((resolve) => setTimeout(resolve, 25));
         }
@@ -514,11 +524,29 @@ describe('transform cache (SVELTE_TS_CONTENT_MAPPER_CACHE)', () => {
 
             // An unreadable entry is a miss
             for (const entry of entries) {
-                fs.writeFileSync(path.join(cache, entry), 'garbage');
+                fs.writeFileSync(entry, 'garbage');
             }
             const corrupted = await run(project, variants.slice(1), env);
             assert.deepEqual(corrupted.results, uncached.results.slice(1));
             assert.ok(corrupted.loadedTypeScripts.length > 0);
+        }
+    );
+
+    it(
+        'removes the entries of other versions of the mapper or svelte2tsx',
+        { timeout: 60_000 },
+        async () => {
+            const project = createTs7Project({ 'tsconfig.json': '{}' });
+            const cache = path.join(createProject({}), 'cache');
+            const other = path.join(cache, '0123456789abcdef');
+            writeFile(path.join(other, 'entry.json'), 'x');
+            writeFile(path.join(cache, 'not-a-version', 'entry.json'), 'x');
+            await run(project, [{}], { SVELTE_TS_CONTENT_MAPPER_CACHE: cache });
+            for (let i = 0; i < 200 && fs.existsSync(other); i++) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            assert.equal(fs.existsSync(other), false);
+            assert.ok(fs.existsSync(path.join(cache, 'not-a-version', 'entry.json')));
         }
     );
 
