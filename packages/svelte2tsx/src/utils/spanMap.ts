@@ -12,7 +12,7 @@ const DEFAULT_MARKER_REGEX = /\/\*Ω#(\d+)Ω\*\//g;
  * Generates TypeScript 7's span map and diagnostic directives for the svelte2tsx output.
  *
  * - The base are the `Verbatim` runs (and 1-character atoms for edited chunks) derived from
- *   MagicString's mappings (`getHiresSegments`). Hints keyed by original offset (`addSourceSpan`,
+ *   MagicString's mappings (`getHiresRuns`). Hints keyed by original offset (`addSourceSpan`,
  *   `ignoreMappingForPosition`) adjust them. That's fine for original text, which appears once.
  * - Generated code gets explicit segments where it's created: `mapGenerated` wraps it in marker
  *   comments with an id into a side table. The markers travel with the text through all `str.move`s
@@ -243,114 +243,181 @@ export class SpanMapGenerator {
      */
     private deriveMappings(str: MagicString, generatedCode: string): SpanMapping[] {
         const mappings: SpanMapping[] = [];
-        const { generated, original } = getHiresSegments(str);
+        const runs = getHiresRuns(str);
+        const runCount = runs.length.length;
+        const ignored = [...this.ignoreMappings].sort((a, b) => a - b);
 
         let current: SpanMapping | undefined;
-        for (let segmentIndex = 0; segmentIndex < generated.length; segmentIndex++) {
-            const originalStart = original[segmentIndex];
-            const generatedStart = generated[segmentIndex];
-            if (this.ignoreMappings.has(originalStart)) {
-                current = undefined;
-                continue;
+        // The position in the hires segments: segment `offset` of run `run`
+        let run = 0;
+        let offset = 0;
+        // The segment before it, if any
+        let hasPrevious = false;
+        let previousOriginal = 0;
+        let previousGenerated = 0;
+        while (run < runCount) {
+            const runLength = runs.length[run];
+            const originalStart = runs.original[run] + offset;
+            const generatedStart = runs.generated[run] + offset;
+
+            // Inside an unedited chunk, each character after the first one extends a Verbatim
+            // `current` (see below: the same character, right after the previous one) up to the
+            // next ignored position. Do that at once instead of character by character.
+            if (offset > 0 && current && current[4] === SpanMapKind.Verbatim) {
+                const end = Math.min(
+                    firstAtOrAfter(ignored, originalStart),
+                    runs.original[run] + runLength
+                );
+                const count = end - originalStart;
+                if (count > 0) {
+                    current[GENERATE_LENGTH] += count;
+                    current[ORIGINAL_LENGTH] += count;
+                    hasPrevious = true;
+                    previousOriginal = end - 1;
+                    previousGenerated = generatedStart + count - 1;
+                    offset += count;
+                    if (offset === runLength) {
+                        run++;
+                        offset = 0;
+                    }
+                    continue;
+                }
             }
-            const sourceSpan = this.spans.get(originalStart);
 
-            const sourceChar = str.original.charCodeAt(originalStart);
-            const sameChar = generatedCode.charCodeAt(generatedStart) === sourceChar;
+            // How many segments this step handles (the next one, too, for a prepended edit)
+            let handled = 1;
+            step: {
+                if (this.ignoreMappings.has(originalStart)) {
+                    current = undefined;
+                    break step;
+                }
+                const sourceSpan = this.spans.get(originalStart);
 
-            if (sourceSpan && !sameChar) {
-                // An edited first character with something prepended (`"on:click`): the
-                // prepended text becomes an atom, the rest of the span stays verbatim
-                if (segmentIndex + 1 < generated.length) {
-                    const nextOriginalStart = original[segmentIndex + 1];
-                    const nextGeneratedStart = generated[segmentIndex + 1];
-                    if (
-                        nextOriginalStart === originalStart + 1 &&
-                        generatedCode.charCodeAt(nextGeneratedStart - 1) === sourceChar &&
-                        generatedCode.charCodeAt(nextGeneratedStart) ===
-                            str.original.charCodeAt(nextOriginalStart)
-                    ) {
-                        const prependLength = nextGeneratedStart - generatedStart - 1;
-                        if (prependLength > 0) {
-                            mappings.push([
-                                generatedStart,
-                                prependLength,
+                const sourceChar = str.original.charCodeAt(originalStart);
+                const sameChar = generatedCode.charCodeAt(generatedStart) === sourceChar;
+
+                if (sourceSpan && !sameChar) {
+                    // An edited first character with something prepended (`"on:click`): the
+                    // prepended text becomes an atom, the rest of the span stays verbatim
+                    const hasNext = offset + 1 < runLength || run + 1 < runCount;
+                    if (hasNext) {
+                        const nextOriginalStart =
+                            offset + 1 < runLength ? originalStart + 1 : runs.original[run + 1];
+                        const nextGeneratedStart =
+                            offset + 1 < runLength ? generatedStart + 1 : runs.generated[run + 1];
+                        if (
+                            nextOriginalStart === originalStart + 1 &&
+                            generatedCode.charCodeAt(nextGeneratedStart - 1) === sourceChar &&
+                            generatedCode.charCodeAt(nextGeneratedStart) ===
+                                str.original.charCodeAt(nextOriginalStart)
+                        ) {
+                            const prependLength = nextGeneratedStart - generatedStart - 1;
+                            if (prependLength > 0) {
+                                mappings.push([
+                                    generatedStart,
+                                    prependLength,
+                                    originalStart,
+                                    0,
+                                    SpanMapKind.Atom
+                                ]);
+                            }
+                            current = [
+                                nextGeneratedStart - 1,
+                                2,
                                 originalStart,
-                                0,
-                                SpanMapKind.Atom
-                            ]);
+                                2,
+                                SpanMapKind.Verbatim
+                            ];
+                            addFlag(current, sourceSpan.features);
+                            handled = 2;
+                            mappings.push(current);
+                            break step;
                         }
-                        current = [
-                            nextGeneratedStart - 1,
-                            2,
-                            originalStart,
-                            2,
-                            SpanMapKind.Verbatim
-                        ];
+                    }
+                    // The same for a one-character span (`"v` for the attribute `v`, where the next
+                    // segment follows generated text): without it the whole `"v` is one atom, and the
+                    // position after `v` has no exact mapping (no completions at `<Child v|`)
+                    if (
+                        sourceSpan.end === originalStart + 1 &&
+                        generatedCode.charCodeAt(generatedStart) === QUOTE &&
+                        generatedCode.charCodeAt(generatedStart + 1) === sourceChar
+                    ) {
+                        mappings.push([generatedStart, 1, originalStart, 0, SpanMapKind.Atom]);
+                        current = [generatedStart + 1, 1, originalStart, 1, SpanMapKind.Verbatim];
                         addFlag(current, sourceSpan.features);
-                        segmentIndex++;
                         mappings.push(current);
-                        continue;
+                        break step;
                     }
                 }
-                // The same for a one-character span (`"v` for the attribute `v`, where the next
-                // segment follows generated text): without it the whole `"v` is one atom, and the
-                // position after `v` has no exact mapping (no completions at `<Child v|`)
+
                 if (
-                    sourceSpan.end === originalStart + 1 &&
-                    generatedCode.charCodeAt(generatedStart) === QUOTE &&
-                    generatedCode.charCodeAt(generatedStart + 1) === sourceChar
+                    current &&
+                    sameChar &&
+                    hasPrevious &&
+                    originalStart === previousOriginal + 1 &&
+                    generatedStart === previousGenerated + 1
                 ) {
-                    mappings.push([generatedStart, 1, originalStart, 0, SpanMapKind.Atom]);
-                    current = [generatedStart + 1, 1, originalStart, 1, SpanMapKind.Verbatim];
-                    addFlag(current, sourceSpan.features);
-                    mappings.push(current);
-                    continue;
+                    if (!isAfterAtom(current, generatedStart, originalStart)) {
+                        current[GENERATE_LENGTH]++;
+                        current[ORIGINAL_LENGTH]++;
+                        break step;
+                    }
+                    // The authored text after a one-character edit (`"` → `<` before the generics)
+                    // becomes its own Verbatim segment below; as part of the atom, a position in it
+                    // would map to the start of the atom (no completions, hover, rename there).
+                    // Declaration mode drops the edit's atom (`current`): TS's declaration maps reject
+                    // a Verbatim position that touches an atom as ambiguous, which would drop the first
+                    // token (`T`). Elsewhere the atom stays, for diagnostics on the edit.
+                    if (
+                        this.declarationMode &&
+                        mappings[mappings.length - 1] === current &&
+                        current[0] + current[GENERATE_LENGTH] === generatedStart
+                    ) {
+                        mappings.pop();
+                    }
                 }
+
+                // An atom covers the whole first code point on each side, so that it doesn't end inside
+                // a surrogate pair (text that starts with an emoji)
+                current = [
+                    generatedStart,
+                    sameChar ? 1 : codePointLength(generatedCode, generatedStart),
+                    originalStart,
+                    sameChar ? 1 : codePointLength(str.original, originalStart),
+                    sameChar ? SpanMapKind.Verbatim : SpanMapKind.Atom
+                ];
+                addFlag(current, sourceSpan?.features);
+                mappings.push(current);
             }
 
-            if (
-                current &&
-                sameChar &&
-                segmentIndex > 0 &&
-                originalStart === original[segmentIndex - 1] + 1 &&
-                generatedStart === generated[segmentIndex - 1] + 1
-            ) {
-                if (!isAfterAtom(current, generatedStart, originalStart)) {
-                    current[GENERATE_LENGTH]++;
-                    current[ORIGINAL_LENGTH]++;
-                    continue;
-                }
-                // The authored text after a one-character edit (`"` → `<` before the generics)
-                // becomes its own Verbatim segment below; as part of the atom, a position in it
-                // would map to the start of the atom (no completions, hover, rename there).
-                // Declaration mode drops the edit's atom (`current`): TS's declaration maps reject
-                // a Verbatim position that touches an atom as ambiguous, which would drop the first
-                // token (`T`). Elsewhere the atom stays, for diagnostics on the edit.
-                if (
-                    this.declarationMode &&
-                    mappings[mappings.length - 1] === current &&
-                    current[0] + current[GENERATE_LENGTH] === generatedStart
-                ) {
-                    mappings.pop();
+            for (let i = 0; i < handled && run < runCount; i++) {
+                hasPrevious = true;
+                previousOriginal = runs.original[run] + offset;
+                previousGenerated = runs.generated[run] + offset;
+                if (++offset === runs.length[run]) {
+                    run++;
+                    offset = 0;
                 }
             }
-
-            // An atom covers the whole first code point on each side, so that it doesn't end inside
-            // a surrogate pair (text that starts with an emoji)
-            current = [
-                generatedStart,
-                sameChar ? 1 : codePointLength(generatedCode, generatedStart),
-                originalStart,
-                sameChar ? 1 : codePointLength(str.original, originalStart),
-                sameChar ? SpanMapKind.Verbatim : SpanMapKind.Atom
-            ];
-            addFlag(current, sourceSpan?.features);
-            mappings.push(current);
         }
 
         return mappings;
     }
+}
+
+/** The first of the sorted `values` that is at least `value`, or `Infinity` */
+function firstAtOrAfter(values: number[], value: number): number {
+    let low = 0;
+    let high = values.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (values[mid] < value) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    return low < values.length ? values[low] : Infinity;
 }
 
 /**
@@ -369,12 +436,15 @@ function isAfterAtom(current: SpanMapping, generatedStart: number, originalStart
 /**
  * The segments of MagicString's `hires` source map as offsets, without computing the map: per
  * character (line breaks included) for unedited chunks, at the start and at each further line
- * start for edited ones. Uses MagicString's chunk list, which isn't public API (MagicString is
- * bundled, so the version is fixed; the span map tests cover it).
+ * start for edited ones. Run-length encoded: run `r` stands for the `length[r]` segments
+ * `generated[r] + i` → `original[r] + i`, an unedited chunk is one run. Uses MagicString's chunk
+ * list, which isn't public API (MagicString is bundled, so the version is fixed; the span map
+ * tests cover it).
  */
-function getHiresSegments(str: MagicString) {
+function getHiresRuns(str: MagicString) {
     const generated: number[] = [];
     const original: number[] = [];
+    const length: number[] = [];
     const magicString = str as unknown as { intro: string; firstChunk: Chunk };
     let position = magicString.intro.length;
     for (let chunk: Chunk | null = magicString.firstChunk; chunk; chunk = chunk.next) {
@@ -384,22 +454,23 @@ function getHiresSegments(str: MagicString) {
             if (content.length) {
                 generated.push(position);
                 original.push(chunk.start);
+                length.push(1);
                 let lineEnd = content.indexOf('\n');
                 while (lineEnd !== -1 && lineEnd < content.length - 1) {
                     generated.push(position + lineEnd + 1);
                     original.push(chunk.start);
+                    length.push(1);
                     lineEnd = content.indexOf('\n', lineEnd + 1);
                 }
             }
-        } else {
-            for (let i = 0; i < content.length; i++) {
-                generated.push(position + i);
-                original.push(chunk.start + i);
-            }
+        } else if (content.length) {
+            generated.push(position);
+            original.push(chunk.start);
+            length.push(content.length);
         }
         position += content.length + chunk.outro.length;
     }
-    return { generated, original };
+    return { generated, original, length };
 }
 
 interface Chunk {
