@@ -69,6 +69,10 @@ export function writeDiagnostics(
     };
 
     for (const diagnostic of diagnostics) {
+        if (!diagnostic.diagnostics.length) {
+            // Most files: writers only output diagnostics, so skip the relative path
+            continue;
+        }
         writer.file(
             diagnostic.diagnostics,
             workspaceUri.fsPath,
