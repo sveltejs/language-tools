@@ -1,7 +1,14 @@
+import { createHash } from 'crypto';
+import * as fs from 'fs';
 import * as path from 'path';
-import { SvelteCheckTs7, SvelteCheckTs7Error } from 'svelte-language-server/svelte-check-ts7';
+import {
+    SvelteCheckTs7,
+    type SvelteCheckTs7CliBackend,
+    SvelteCheckTs7Error
+} from 'svelte-language-server/svelte-check-ts7';
 import { SvelteCheckCliOptions } from '../options';
 import { createDiagnosticsCache } from '../diagnosticCache';
+import { getCacheDir } from '../incrementalManifest';
 import {
     exitAfterFlush,
     getExitCode,
@@ -53,6 +60,19 @@ export async function run(opts: SvelteCheckCliOptions) {
         } else {
             delete process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
         }
+        // Scope cleanup to this entry config's graph: another --tsconfig can share the workspace.
+        const cacheDir = opts.incremental
+            ? path.join(
+                  getCacheDir(opts.workspaceUri.fsPath),
+                  'content-mapper',
+                  createHash('sha256').update(tsconfig).digest('hex')
+              )
+            : undefined;
+        if (cacheDir) {
+            process.env.SVELTE_TS_CONTENT_MAPPER_CACHE = cacheDir;
+        } else {
+            delete process.env.SVELTE_TS_CONTENT_MAPPER_CACHE;
+        }
         const backendOptions = {
             incremental: opts.incremental,
             workspacePath: opts.workspaceUri.fsPath
@@ -66,7 +86,7 @@ export async function run(opts: SvelteCheckCliOptions) {
 
         svelteCheck = new SvelteCheckTs7(opts.workspaceUri.fsPath, {
             tsconfig,
-            cli,
+            cli: cacheDir ? withMapperCacheCleanup(cli, cacheDir) : cli,
             configPath: opts.config,
             compilerWarnings: opts.compilerWarnings,
             diagnosticSources: opts.diagnosticSources,
@@ -102,6 +122,40 @@ export async function run(opts: SvelteCheckCliOptions) {
         process.exit(1);
     }
     exitAfterFlush(getExitCode(result, opts));
+}
+
+/** Only the checker sees the complete program, including deletions with no new transforms. */
+function withMapperCacheCleanup(
+    cli: SvelteCheckTs7CliBackend,
+    dir: string
+): SvelteCheckTs7CliBackend {
+    return {
+        async getDiagnostics() {
+            const projects = await cli.getDiagnostics();
+            try {
+                const stale = new Set(
+                    fs.readdirSync(dir).filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
+                );
+                for (const { tsconfig, files } of projects) {
+                    for (const file of files) {
+                        if (!/\.svelte$/i.test(file)) continue;
+                        // Same key as @sveltejs/ts-content-mapper's cacheEntry.
+                        const key = createHash('sha256')
+                            .update(
+                                JSON.stringify([path.normalize(tsconfig), path.normalize(file)])
+                            )
+                            .digest('hex');
+                        stale.delete(`${key}.json`);
+                    }
+                }
+                for (const name of stale) fs.rmSync(path.join(dir, name), { force: true });
+            } catch {
+                // The optional cache may be absent or read-only.
+            }
+            return projects;
+        },
+        dispose: cli.dispose?.bind(cli)
+    };
 }
 
 /**
