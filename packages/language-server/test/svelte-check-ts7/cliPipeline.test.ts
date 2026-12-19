@@ -194,12 +194,21 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
         const initial = await check.getDiagnostics();
         assert.ok(initial[0].diagnostics.some((entry) => entry.code === 'a11y_missing_attribute'));
         assert.ok(initial[0].diagnostics.every((entry) => entry.code !== 2322));
-        writeFileSync(component, '<p>Updated</p>');
+        writeFileSync(component, '<p>Updated</p><img src="updated.png">');
         assert.deepStrictEqual(await check.getDiagnostics(), initial);
         check.fileChanged(component, 'changed');
         const updated = await check.getDiagnostics();
-        assert.strictEqual(updated[0].text, '<p>Updated</p>');
-        assert.deepStrictEqual(updated[0].diagnostics, []);
+        assert.strictEqual(updated[0].text, '<p>Updated</p><img src="updated.png">');
+        assert.deepStrictEqual(
+            updated[0].diagnostics.map((entry) => entry.range.start.character),
+            [14]
+        );
+        writeFileSync(component, '<p>Updated</p>');
+        check.fileChanged(component, 'changed');
+        // Without diagnostics, no text: like TS/JS files, the document isn't even parsed for it
+        assert.deepStrictEqual(await check.getDiagnostics(), [
+            { filePath: component, text: '', diagnostics: [] }
+        ]);
     });
 
     for (const diagnosticSources of [undefined, ['js'] as const]) {

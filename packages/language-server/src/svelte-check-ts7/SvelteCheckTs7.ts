@@ -418,10 +418,15 @@ export class SvelteCheckTs7 {
                         (
                             await Promise.all(
                                 tsconfigs.map(async (tsconfig) => {
+                                    const raw = byProject?.get(tsconfig);
+                                    if (!raw?.length) {
+                                        // Nothing to post-process: don't parse the document
+                                        return [];
+                                    }
                                     const group = groupsByTsconfig.get(tsconfig)!;
                                     return postProcessCliSvelteDiagnostics(
                                         this.getDocument(group, fileName),
-                                        byProject?.get(tsconfig) ?? [],
+                                        raw,
                                         {
                                             svelteDiagnostics:
                                                 (await group.diagnostics.get(key)) ?? []
@@ -568,10 +573,12 @@ export class SvelteCheckTs7 {
             groups.map(async (group) => (await group.diagnostics.get(key)) ?? [])
         );
         const tsDiagnostics = await getTypeScriptDiagnostics();
+        const diagnostics = dedupeLspDiagnostics([...svelteDiagnostics.flat(), ...tsDiagnostics]);
         return {
             filePath,
-            text: this.getDocument(groups[0], filePath).getText(),
-            diagnostics: dedupeLspDiagnostics([...svelteDiagnostics.flat(), ...tsDiagnostics])
+            // Only output with diagnostics needs the text. Don't parse a document just for it.
+            text: diagnostics.length ? this.getDocument(groups[0], filePath).getText() : '',
+            diagnostics
         };
     }
 
