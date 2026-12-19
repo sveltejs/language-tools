@@ -6,6 +6,7 @@ import { WorkspaceFolder } from 'vscode-languageserver-protocol';
 import { Document, DocumentManager } from '../lib/documents';
 import { configLoader, SvelteConfig } from '../lib/documents/configLoader';
 import { FileSystemProvider } from '../lib/FileSystemProvider';
+import { cacheSvelteImports } from '../importPackage';
 import { Logger } from '../logger';
 import { LSConfigManager } from '../ls-config';
 import { CSSPlugin } from '../plugins/css/CSSPlugin';
@@ -163,6 +164,8 @@ export class SvelteCheckTs7 {
         // the `typescript` package may be TypeScript 7), and Svelte 5 parses TypeScript itself.
         // This applies to the whole process (the shared config loader).
         configLoader.setFallbackWithoutTypeScript(true);
+        // Not once per Svelte file
+        cacheSvelteImports();
         const resolvedConfigPath = options.configPath && resolve(options.configPath);
         configLoader.setExplicitConfigScope(
             resolvedConfigPath

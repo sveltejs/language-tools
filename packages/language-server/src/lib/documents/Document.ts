@@ -1,3 +1,4 @@
+import { dirname } from 'path';
 import { urlToPath } from '../../utils';
 import { WritableDocument } from './DocumentBase';
 import { extractScriptTags, extractStyleTag, extractTemplateTag, TagInformation } from './utils';
@@ -64,7 +65,10 @@ export class Document extends WritableDocument {
 
     private getCompiler() {
         if (!this._compiler) {
-            this._compiler = importSvelte(this.getFilePath() || '');
+            const filePath = this.getFilePath();
+            // Resolves like the file itself (a file has no node_modules), and lets
+            // `cacheSvelteImports` resolve once per directory instead of once per file
+            this._compiler = importSvelte(filePath ? dirname(filePath) : '');
         }
         return this._compiler;
     }

@@ -12,6 +12,20 @@ let isTrusted = true;
 
 export function setIsTrusted(_isTrusted: boolean) {
     isTrusted = _isTrusted;
+    svelteByPath?.clear();
+}
+
+/** Svelte compilers by the path they were resolved from, see `cacheSvelteImports` */
+let svelteByPath: Map<string, typeof svelte> | undefined;
+
+/**
+ * From now on, resolve the Svelte compiler once per path (`Document` passes its directory).
+ * Node.js doesn't cache resolutions of packages with `exports` like `svelte`, so each one walks
+ * up the directory tree. For checks of many files (svelte-check). A long-running server
+ * shouldn't: it would keep using a Svelte that was since reinstalled at another location.
+ */
+export function cacheSvelteImports(): void {
+    svelteByPath ??= new Map();
 }
 
 /**
@@ -58,14 +72,16 @@ export function importPrettier(fromPath: string): typeof prettier {
 }
 
 export function importSvelte(fromPath: string): typeof svelte {
+    const cached = svelteByPath?.get(fromPath);
+    if (cached) {
+        return cached;
+    }
     const pkg = getPackageInfo('svelte', fromPath);
     const main = resolve(pkg.path, 'compiler');
     Logger.debug('Using Svelte v' + pkg.version.full, 'from', main);
-    if (pkg.version.major === 4) {
-        return dynamicRequire(main + '.cjs');
-    } else {
-        return dynamicRequire(main);
-    }
+    const compiler = dynamicRequire(pkg.version.major === 4 ? main + '.cjs' : main);
+    svelteByPath?.set(fromPath, compiler);
+    return compiler;
 }
 
 /** Can throw because no fallback guaranteed */
