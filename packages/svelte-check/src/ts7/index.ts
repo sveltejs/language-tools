@@ -9,6 +9,7 @@ import {
     Result,
     writeDiagnostics
 } from '../output';
+import { getCacheDir } from '../incrementalManifest';
 import { findPackage } from '../typescriptVersions';
 import { createTypeScript7CliBackend } from './projects';
 import { resolveTypeScript7 } from './typescript';
@@ -52,6 +53,16 @@ export async function run(opts: SvelteCheckCliOptions) {
             process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG = opts.config;
         } else {
             delete process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
+        }
+        // TypeScript parses every file of the program on every run, also with --incremental, so
+        // it asks the content mapper for every Svelte file again: let the mapper keep its results
+        // next to TypeScript's buildinfo. A value the user set is kept.
+        if (opts.incremental) {
+            process.env.SVELTE_TS_CONTENT_MAPPER_CACHE ??= path.join(
+                getCacheDir(opts.workspaceUri.fsPath),
+                'ts7',
+                'content-mapper'
+            );
         }
         const backendOptions = {
             incremental: opts.incremental,

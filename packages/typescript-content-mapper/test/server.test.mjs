@@ -421,6 +421,127 @@ describe('mapper process: --config directory scope', () => {
     });
 });
 
+describe('transform cache (SVELTE_TS_CONTENT_MAPPER_CACHE)', () => {
+    const content = '<script lang="ts">let { a }: { a: string } = $props();</script>{a}';
+
+    /** Waits until the mapper's asynchronous cache writes are done: `count` entries, no temp file */
+    async function waitForEntries(cache, count) {
+        for (let i = 0; i < 200; i++) {
+            const names = fs.existsSync(cache) ? fs.readdirSync(cache) : [];
+            if (
+                names.filter((n) => n.endsWith('.json')).length >= count &&
+                !names.some((n) => n.endsWith('.tmp'))
+            ) {
+                return names.filter((n) => n.endsWith('.json'));
+            }
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert.fail(`no ${count} cache entries in ${cache}`);
+    }
+
+    /** One mapper process: opens the project with each request's options and transforms */
+    async function run(project, requests, env = {}) {
+        const mapper = startMapper(env);
+        try {
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            const results = [];
+            for (const {
+                options,
+                compilerOptions = {},
+                name = 'A.svelte',
+                text = content
+            } of requests) {
+                await mapper.request('openProject', {
+                    configFileName: path.join(project, 'tsconfig.json'),
+                    projectHandle: 'p',
+                    compilerOptions,
+                    options
+                });
+                results.push(
+                    await mapper.request('transform', {
+                        projectHandle: 'p',
+                        fileName: path.join(project, name),
+                        content: text
+                    })
+                );
+            }
+            return { results, loadedTypeScripts: mapper.loadedTypeScripts() };
+        } finally {
+            mapper.dispose();
+        }
+    }
+
+    it(
+        'gives a later process the same results, without parsing, for the same input only',
+        { timeout: 60_000 },
+        async () => {
+            const project = createTs7Project({ 'tsconfig.json': '{}' });
+            const cache = path.join(createProject({}), 'cache');
+            const env = { SVELTE_TS_CONTENT_MAPPER_CACHE: cache };
+            const variants = [
+                {},
+                { text: content.replace('{a}', '<b>{a}</b>') },
+                { name: 'B.svelte' },
+                { options: { mode: 'dts' } },
+                { compilerOptions: { isolatedDeclarations: true }, options: { mode: 'dts' } }
+            ];
+            const uncached = await run(project, variants);
+            assert.equal(fs.existsSync(cache), false);
+
+            const first = await run(project, [variants[0]], env);
+            assert.deepEqual(first.results, uncached.results.slice(0, 1));
+            assert.ok(first.loadedTypeScripts.length > 0);
+            await waitForEntries(cache, 1);
+
+            // A hit doesn't load TypeScript (no `tsc --api` process)
+            const hit = await run(project, [variants[0]], env);
+            assert.deepEqual(hit.results, first.results);
+            assert.deepEqual(hit.loadedTypeScripts, []);
+
+            // Another content, file name, mode or compiler option is a miss, with the uncached result
+            const misses = await run(project, variants, env);
+            assert.deepEqual(misses.results, uncached.results);
+            assert.ok(misses.loadedTypeScripts.length > 0);
+            const entries = await waitForEntries(cache, variants.length - 1);
+            // The edited content replaced the entry of its file, the other variants added entries
+            assert.equal(entries.length, variants.length - 1);
+            const again = await run(project, variants.slice(1), env);
+            assert.deepEqual(again.results, uncached.results.slice(1));
+            assert.deepEqual(again.loadedTypeScripts, []);
+
+            // An unreadable entry is a miss
+            for (const entry of entries) {
+                fs.writeFileSync(path.join(cache, entry), 'garbage');
+            }
+            const corrupted = await run(project, variants.slice(1), env);
+            assert.deepEqual(corrupted.results, uncached.results.slice(1));
+            assert.ok(corrupted.loadedTypeScripts.length > 0);
+        }
+    );
+
+    it('misses when the Svelte config changes the options', { timeout: 60_000 }, async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const cache = path.join(createProject({}), 'cache');
+        const env = { SVELTE_TS_CONTENT_MAPPER_CACHE: cache };
+        // accessors only change the output of legacy components
+        const legacy = [{ text: '<script lang="ts">export let name: string;</script>{name}' }];
+        const before = await run(project, legacy, env);
+        await waitForEntries(cache, 1);
+        writeFile(
+            path.join(project, 'svelte.config.js'),
+            'export default { compilerOptions: { accessors: true } };'
+        );
+        const uncached = await run(project, legacy);
+        const after = await run(project, legacy, env);
+        assert.deepEqual(after.results, uncached.results);
+        assert.notDeepEqual(after.results, before.results);
+        assert.ok(after.loadedTypeScripts.length > 0);
+    });
+});
+
 describe('which TypeScript parses the scripts', () => {
     it('TypeScript 7.1 in the project: only TypeScript 7 is loaded', async () => {
         const { results, stderr, loadedTypeScripts } = await transformIn(
