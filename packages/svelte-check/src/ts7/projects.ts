@@ -27,6 +27,8 @@ export interface Project {
     tsconfig: string;
     rawConfig: Config;
     referencedBy?: string;
+    /** false: rawConfig is the config file's own (plus inherited contentMappers), not --showConfig's */
+    configShown?: boolean;
 }
 
 interface CompilerResult {
@@ -257,14 +259,40 @@ export async function runShowConfig(compiler: ResolvedCompiler, project: Project
     return rawConfig;
 }
 
+/**
+ * A config's own `references`, read from its file: TypeScript never inherits `references` through
+ * `extends`, so a config file that parses and has none has no referenced projects. Then the check
+ * itself reports config errors, and --showConfig is only asked for if the metadata is needed
+ * (see createTypeScript7CliBackend). Undefined when the file must be shown by the compiler.
+ */
+function configWithoutReferences(project: Project): Config | undefined {
+    assertConfigExists(project);
+    const config = readConfig(project.tsconfig);
+    if (!config || 'references' in config) {
+        return undefined;
+    }
+    if (!('contentMappers' in config)) {
+        const mappers = inheritedMappers(project.tsconfig);
+        if (mappers !== undefined) {
+            config.contentMappers = mappers;
+        }
+    }
+    return config;
+}
+
 export async function discoverProjectGraph(
     compiler: ResolvedCompiler,
-    root: string
+    root: string,
+    options: { showConfigOnlyForReferences?: boolean } = {}
 ): Promise<Project[]> {
     const graph: Project[] = [{ tsconfig: root, rawConfig: {} }];
     const seen = new Set([configKey(root)]);
     for (const project of graph) {
-        project.rawConfig = await runShowConfig(compiler, project);
+        const unshown = options.showConfigOnlyForReferences
+            ? configWithoutReferences(project)
+            : undefined;
+        project.rawConfig = unshown ?? (await runShowConfig(compiler, project));
+        project.configShown = !unshown;
         for (const referenced of projectReferences(project)) {
             const key = configKey(referenced);
             if (!seen.has(key)) {
@@ -323,7 +351,9 @@ export function createTypeScript7CliBackend(
         if (disposed) {
             throw new SvelteCheckTs7Error('The TypeScript CLI backend has been disposed.');
         }
-        const graph = await discoverProjectGraph(compiler, root);
+        const graph = await discoverProjectGraph(compiler, root, {
+            showConfigOnlyForReferences: true
+        });
 
         const configs = graph.map((project) => project.tsconfig);
         // Patch each configured project's own Svelte before the compiler runs. A complete native
@@ -338,11 +368,19 @@ export function createTypeScript7CliBackend(
                     project.tsconfig,
                     checkCompilerArgs(compiler, root, project, options)
                 );
+                const files = programFiles(checked.stdout, path.dirname(project.tsconfig));
+                const diagnostics = parseDiagnosticsOrThrow(checked, project);
+                // Without Svelte files, the effective contentMappers tell a missing content mapper
+                // from a project without components: ask the compiler, as before.
+                if (project.configShown === false && !files.some(isSvelteFile)) {
+                    project.rawConfig = await runShowConfig(compiler, project);
+                    project.configShown = true;
+                }
                 results.push({
                     tsconfig: project.tsconfig,
                     rawConfig: project.rawConfig,
-                    files: programFiles(checked.stdout, path.dirname(project.tsconfig)),
-                    diagnostics: parseDiagnosticsOrThrow(checked, project)
+                    files,
+                    diagnostics
                 });
             }
             const patched = await patchSvelteAmbientDeclarations(
@@ -413,6 +451,10 @@ async function runCompiler(
             }
         });
     });
+}
+
+function isSvelteFile(file: string): boolean {
+    return file.toLowerCase().endsWith('.svelte');
 }
 
 export function stripAnsi(text: string): string {

@@ -301,6 +301,63 @@ function fakePackage(directory, script) {
     return { moduleName: 'typescript', version: '7.1.1-rc', packageJsonPath };
 }
 
+test('--showConfig runs only for references or a program without Svelte files', async (t) => {
+    const dir = workspace(t);
+    const log = path.join(dir, 'invocations.log');
+    const component = path.join(dir, 'App.svelte');
+    // Records each invocation; the check lists the program files of LIST_SVELTE.
+    const pkg = fakePackage(
+        dir,
+        `
+        const fs = require('fs');
+        fs.appendFileSync(${JSON.stringify(log)}, (process.argv.includes('--showConfig') ? 'show ' : 'check ') + process.argv[process.argv.indexOf('--project') + 1] + '\\n');
+        if (process.argv.includes('--showConfig')) {
+            const project = process.argv[process.argv.indexOf('--project') + 1];
+            let references; // the JSONC root has none
+            try { ({ references } = JSON.parse(fs.readFileSync(project, 'utf8'))); } catch {}
+            console.log(JSON.stringify({ compilerOptions: {}, files: [], references }));
+        } else {
+            console.log(${JSON.stringify(path.join(dir, 'main.ts'))});
+            if (fs.existsSync(${JSON.stringify(path.join(dir, 'LIST_SVELTE'))})) console.log(${JSON.stringify(component)});
+        }
+        `
+    );
+    const root = write(dir, 'tsconfig.json', '// JSONC\n{ "files": ["main.ts"], }');
+    write(dir, 'main.ts', 'export {};');
+    const invocations = () => fs.readFileSync(log, 'utf8').trim().split('\n');
+    const check = async () => {
+        const cli = createTypeScript7CliBackend(pkg, root, {});
+        try {
+            return await cli.getDiagnostics();
+        } finally {
+            await cli.dispose();
+        }
+    };
+
+    write(dir, 'LIST_SVELTE', '');
+    let projects = await check();
+    assert.deepEqual(invocations(), [`check ${root}`]);
+    assert.ok(projects[0].files.includes(component));
+
+    // Without Svelte files, the compiler's effective config decides about the content mapper.
+    fs.unlinkSync(path.join(dir, 'LIST_SVELTE'));
+    fs.unlinkSync(log);
+    projects = await check();
+    assert.deepEqual(invocations(), [`check ${root}`, `show ${root}`]);
+
+    // References are never inherited, but the compiler resolves them.
+    const referenced = write(dir, 'lib/tsconfig.json', { files: [] });
+    write(dir, 'tsconfig.json', { files: ['main.ts'], references: [{ path: './lib' }] });
+    write(dir, 'LIST_SVELTE', '');
+    fs.unlinkSync(log);
+    projects = await check();
+    assert.deepEqual(invocations(), [
+        `show ${root}`,
+        `check ${root}`,
+        `check ${referenced}`
+    ]);
+});
+
 test('compiler crashes and non-diagnostic failures never become an empty successful result', async (t) => {
     const dir = workspace(t);
     const root = write(dir, 'tsconfig.json', { files: ['main.ts'] });
