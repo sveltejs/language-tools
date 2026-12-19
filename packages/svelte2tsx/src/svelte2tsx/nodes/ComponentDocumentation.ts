@@ -18,6 +18,7 @@ export class ComponentDocumentation {
         ) {
             this.componentDocumentation = node.data
                 .replace(COMPONENT_DOCUMENTATION_HTML_COMMENT_TAG, '')
+                .replace(/\*\//g, '*\\/')
                 .trim();
         }
     };
