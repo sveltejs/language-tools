@@ -161,12 +161,17 @@ export function createDiagnosticsCache(
         }
     };
     prune();
+    // The first run starts right after this: don't check every entry's file again
+    let pruned = true;
 
     return {
         beginRun() {
             contextKeys.clear();
             sourceSnapshots.clear();
-            prune();
+            if (!pruned) {
+                prune();
+            }
+            pruned = false;
         },
         get(file, context) {
             const key = contextKey(file, context);

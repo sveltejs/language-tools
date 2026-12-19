@@ -376,24 +376,30 @@ function runCompiler(
 }
 
 export function stripAnsi(text: string): string {
-    return text.replace(/\u001b\[[0-9;]*m/g, '');
+    return text.includes('\u001b') ? text.replace(/\u001b\[[0-9;]*m/g, '') : text;
 }
+
+/** `//`, `/./` or `/../` segments, or a trailing slash: `path.resolve` would change it */
+const UNNORMALIZED_POSIX_PATH = /\/\/|\/\.\.?(?:\/|$)|.\/$/;
 
 export function programFiles(output: string, cwd: string): string[] {
     // Native --listFiles prints one absolute path per line, even with --pretty. Don't confuse
     // source excerpts, error messages or summary lines with file names (paths may contain spaces).
-    return [
-        ...new Set(
-            stripAnsi(output)
-                .split(/\r?\n/)
-                .filter(
-                    (line) =>
-                        path.isAbsolute(line) &&
-                        !/\s(?:error|warning|suggestion|message)\s+[\w.-]+:/i.test(line)
-                )
-                .map((file) => path.resolve(cwd, file))
-        )
-    ];
+    const files = new Set<string>();
+    for (const line of stripAnsi(output).split(/\r?\n/)) {
+        if (
+            path.isAbsolute(line) &&
+            !/\s(?:error|warning|suggestion|message)\s+[\w.-]+:/i.test(line)
+        ) {
+            // Tens of thousands of lines: skip `path.resolve` where it is the identity
+            files.add(
+                path.sep === '/' && line[0] === '/' && !UNNORMALIZED_POSIX_PATH.test(line)
+                    ? line
+                    : path.resolve(cwd, line)
+            );
+        }
+    }
+    return [...files];
 }
 
 export function toConfigPath(file: string): string {

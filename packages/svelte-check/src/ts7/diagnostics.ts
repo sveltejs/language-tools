@@ -55,7 +55,8 @@ export function parseTypeScriptDiagnostics(
 
 function parseHeader(line: string, cwd: string): SvelteCheckTs7CliDiagnostic | undefined {
     // A related location is indented. Don't mistake an error-looking related message for a header.
-    if (/^\s/.test(line)) {
+    // Most lines (--listFiles) can't be headers: a header's message starts with its category.
+    if (/^\s/.test(line) || !/(?:error|warning|suggestion|message)\s/.test(line)) {
         return;
     }
     let location: RegExpExecArray | null;
