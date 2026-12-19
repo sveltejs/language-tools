@@ -397,16 +397,19 @@ export class SvelteCheckTs7 {
             }
         }
 
+        // Not async per file: most of the (tens of thousands of) files need no work at all
         const result = await Promise.all(
-            [...files].map(async ([key, { fileName, tsconfigs }]) => {
+            [...files].map(([key, { fileName, tsconfigs }]) => {
                 if (!shouldCheckFile(fileName)) {
                     return { filePath: fileName, text: '', diagnostics: [] };
                 }
                 const byProject = diagnosticsByFile.get(key);
                 if (!isSvelteFile(fileName)) {
-                    const diagnostics = dedupeLspDiagnostics(
-                        [...(byProject?.values() ?? [])].flat().map((entry) => entry.diagnostic)
-                    );
+                    const diagnostics = byProject
+                        ? dedupeLspDiagnostics(
+                              [...byProject.values()].flat().map((entry) => entry.diagnostic)
+                          )
+                        : [];
                     return {
                         filePath: fileName,
                         text: diagnostics.length ? readFileSync(fileName, 'utf-8') : '',
