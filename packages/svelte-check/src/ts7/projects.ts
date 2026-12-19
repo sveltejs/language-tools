@@ -1,7 +1,9 @@
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
+import * as nodeModule from 'module';
 import * as path from 'path';
+import * as url from 'url';
 import { SvelteCheckTs7Error } from 'svelte-language-server/svelte-check-ts7';
 import type {
     SvelteCheckTs7CliBackend,
@@ -38,6 +40,8 @@ export interface ResolvedCompiler {
     nodeScript: boolean;
     packageDirectory: string;
     pkg: TypeScript7Package;
+    /** Memoized by nativeExecutable */
+    native?: Promise<string | undefined>;
 }
 
 const BIN_NAMES: Record<string, string> = {
@@ -82,6 +86,38 @@ export function resolveCompiler(pkg: TypeScript7Package): ResolvedCompiler {
     }
     const nodeScript = /\.[cm]?js$/i.test(bin) || /^#![^\r\n]*\bnode\b/.test(header);
     return { bin, nodeScript, packageDirectory, pkg };
+}
+
+/**
+ * TypeScript 7 and tsrs start with a Node.js launcher whose only job is to find the platform's
+ * native executable with `lib/getExePath.js` (which VS Code uses too) and `execve` it. Running
+ * that executable directly saves starting Node.js for every compiler run. Without that module, or
+ * when it fails (e.g. the platform package is missing, which the launcher reports), the launcher
+ * runs as before.
+ */
+export function nativeExecutable(compiler: ResolvedCompiler): Promise<string | undefined> {
+    if (!compiler.nodeScript) {
+        return Promise.resolve(undefined);
+    }
+    return (compiler.native ??= (async () => {
+        try {
+            const getExePathModule = path.join(compiler.packageDirectory, 'lib', 'getExePath.js');
+            if (!fs.existsSync(getExePathModule)) {
+                return undefined;
+            }
+            const getExePath = (await import(url.pathToFileURL(getExePathModule).href))
+                .default;
+            const executable: unknown = getExePath({ fs, module: nodeModule, path, url });
+            return typeof executable === 'string' &&
+                path.isAbsolute(executable) &&
+                !/\.[cm]?js$/i.test(executable) &&
+                fs.statSync(executable).isFile()
+                ? executable
+                : undefined;
+        } catch {
+            return undefined;
+        }
+    })());
 }
 
 function compilerEnv(compiler: ResolvedCompiler): NodeJS.ProcessEnv {
@@ -147,10 +183,13 @@ export function checkCompilerArgs(
 export function spawnCompiler(
     compiler: ResolvedCompiler,
     tsconfig: string,
-    args: string[]
+    args: string[],
+    /** The launcher's native executable, from nativeExecutable */
+    executable?: string
 ): { child: ChildProcessWithoutNullStreams; command: string } {
-    const command = compiler.nodeScript ? process.execPath : compiler.bin;
-    const child = spawn(command, compiler.nodeScript ? [compiler.bin, ...args] : args, {
+    const viaNode = compiler.nodeScript && !executable;
+    const command = executable ?? (viaNode ? process.execPath : compiler.bin);
+    const child = spawn(command, viaNode ? [compiler.bin, ...args] : args, {
         cwd: path.dirname(tsconfig),
         env: compilerEnv(compiler),
         stdio: ['ignore', 'pipe', 'pipe']
@@ -343,13 +382,14 @@ export async function patchSvelteAmbientDeclarations(
     }
 }
 
-function runCompiler(
+async function runCompiler(
     compiler: ResolvedCompiler,
     tsconfig: string,
     args: string[]
 ): Promise<CompilerResult> {
+    const executable = await nativeExecutable(compiler);
     return new Promise((resolve, reject) => {
-        const { child, command } = spawnCompiler(compiler, tsconfig, args);
+        const { child, command } = spawnCompiler(compiler, tsconfig, args, executable);
         let stdout = '';
         let stderr = '';
         child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
