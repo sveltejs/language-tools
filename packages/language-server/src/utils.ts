@@ -47,7 +47,18 @@ export function urlToPath(stringUrl: string): string | null {
 }
 
 export function pathToUrl(path: string) {
-    return URI.file(path).toString();
+    return flattenString(URI.file(path).toString());
+}
+
+/**
+ * `vscode-uri` builds its strings by concatenation, which V8 keeps as a tree of the pieces (a
+ * "cons string") until something reads the characters: ~1.5-3.7 KB per file URI instead of ~0.2 KB.
+ * URIs live as long as their snapshot or document, i.e. one per program file, so flatten them.
+ */
+function flattenString(str: string): string {
+    // Converting a string to a number reads all its characters, which flattens it in place. The
+    // result is used because bundlers drop a bare `Number(str)` as free of side effects.
+    return Number(str) !== 0 ? str : str;
 }
 
 const backslashRegEx = /\\/g;
@@ -79,7 +90,7 @@ function normalizeDriveLetter(path: string): string {
  * This normalizes them to be the same as the internally generated ones.
  */
 export function normalizeUri(uri: string): string {
-    return URI.parse(uri).toString();
+    return flattenString(URI.parse(uri).toString());
 }
 
 /**
