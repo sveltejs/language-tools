@@ -119,7 +119,7 @@ These rules apply to both TypeScript content-mapper diagnostics and Svelte/CSS d
 ```sh
 svelte-check                       # automatic with TypeScript 7.1+ (or tsrs 7.1+)
 svelte-check --tsgo                # opt into a TypeScript 7.1+ alias next to TypeScript 5/6
-svelte-check --incremental         # persist compiler build-info and Svelte/CSS diagnostic caches
+svelte-check --incremental         # persist compiler build-info, Svelte/CSS diagnostics and transformed Svelte files
 ```
 
 Requires a `tsconfig.json`/`jsconfig.json` (cannot be combined with `--no-tsconfig`) and supports `--watch` and `--incremental`.

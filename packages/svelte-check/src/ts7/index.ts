@@ -2,6 +2,7 @@ import * as path from 'path';
 import { SvelteCheckTs7, SvelteCheckTs7Error } from 'svelte-language-server/svelte-check-ts7';
 import { SvelteCheckCliOptions } from '../options';
 import { createDiagnosticsCache } from '../diagnosticCache';
+import { createTs7Manifest } from '../incrementalManifest';
 import {
     exitAfterFlush,
     getExitCode,
@@ -52,6 +53,14 @@ export async function run(opts: SvelteCheckCliOptions) {
             process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG = opts.config;
         } else {
             delete process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG;
+        }
+        // TypeScript transforms every Svelte file on every run, also an incremental one: the
+        // content mapper keeps its results in the incremental manifest.
+        const manifest = opts.incremental ? createTs7Manifest(opts.workspaceUri.fsPath) : undefined;
+        if (manifest) {
+            process.env.SVELTE_TS_CONTENT_MAPPER_MANIFEST = manifest;
+        } else {
+            delete process.env.SVELTE_TS_CONTENT_MAPPER_MANIFEST;
         }
         const backendOptions = {
             incremental: opts.incremental,

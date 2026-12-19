@@ -421,6 +421,219 @@ describe('mapper process: --config directory scope', () => {
     });
 });
 
+describe('results in the svelte-check manifest (SVELTE_TS_CONTENT_MAPPER_MANIFEST)', () => {
+    const content = '<script lang="ts">let { a }: { a: string } = $props();</script>{a}';
+
+    /** A manifest as svelte-check creates it, with a section of svelte-check's */
+    function createManifest() {
+        const manifest = path.join(createProject({}), 'cache', 'manifest.json');
+        writeFile(
+            manifest,
+            JSON.stringify({ version: 3, entries: {}, diagnosticContexts: { key: {} } })
+        );
+        return manifest;
+    }
+
+    const readManifest = (manifest) => JSON.parse(fs.readFileSync(manifest, 'utf-8'));
+
+    /** The stored results */
+    function resultFiles(manifest) {
+        const dir = path.join(path.dirname(manifest), 'content-mapper');
+        return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    }
+
+    /** A mapper process: opens the project with each request's options and transforms */
+    function start(project, env = {}) {
+        const mapper = startMapper(env);
+        const initialized = mapper.request('initialize', {
+            protocolVersion: 1,
+            positionEncodings: ['utf-16']
+        });
+        return {
+            mapper,
+            async transform({ options, compilerOptions = {}, name = 'A.svelte', text = content }) {
+                await initialized;
+                await mapper.request('openProject', {
+                    configFileName: path.join(project, 'tsconfig.json'),
+                    projectHandle: 'p',
+                    compilerOptions,
+                    options
+                });
+                // TypeScript only transforms files it read
+                writeFile(path.join(project, name), text);
+                return mapper.request('transform', {
+                    projectHandle: 'p',
+                    fileName: path.join(project, name),
+                    content: text
+                });
+            },
+            /** Like TypeScript once it has its results: no exit handler runs */
+            kill() {
+                mapper.child.kill('SIGKILL');
+                mapper.dispose();
+            }
+        };
+    }
+
+    /** One mapper process for the requests, killed after the last result */
+    async function run(project, requests, env = {}) {
+        const process = start(project, env);
+        try {
+            const results = [];
+            for (const request of requests) {
+                results.push(await process.transform(request));
+            }
+            return { results, loadedTypeScripts: process.mapper.loadedTypeScripts() };
+        } finally {
+            process.kill();
+        }
+    }
+
+    it(
+        'gives a later process the same results, without parsing, for the same input only',
+        { timeout: 60_000 },
+        async () => {
+            const project = createTs7Project({ 'tsconfig.json': '{}' });
+            const manifest = createManifest();
+            const env = { SVELTE_TS_CONTENT_MAPPER_MANIFEST: manifest };
+            const variants = [
+                {},
+                { text: content.replace('{a}', '<b>{a}</b>') },
+                { name: 'B.svelte' },
+                { options: { mode: 'dts' } },
+                { compilerOptions: { isolatedDeclarations: true }, options: { mode: 'dts' } }
+            ];
+            const uncached = await run(project, variants);
+            assert.deepEqual(resultFiles(manifest), []);
+
+            const first = await run(project, [variants[0]], env);
+            assert.deepEqual(first.results, uncached.results.slice(0, 1));
+            assert.ok(first.loadedTypeScripts.length > 0);
+            const written = readManifest(manifest);
+            // svelte-check's sections are kept
+            assert.deepEqual(written.version, 3);
+            assert.deepEqual(written.diagnosticContexts, { key: {} });
+            const files = written.contentMapper[path.join(project, 'tsconfig.json')];
+            assert.deepEqual(Object.keys(files), [path.join(project, 'A.svelte')]);
+            assert.deepEqual(resultFiles(manifest), [
+                path.basename(Object.values(files)[0].outPath)
+            ]);
+
+            // A hit doesn't load TypeScript (no `tsc --api` process)
+            const hit = await run(project, [variants[0]], env);
+            assert.deepEqual(hit.results, first.results);
+            assert.deepEqual(hit.loadedTypeScripts, []);
+
+            // Another content, file name, mode or compiler option is a miss, with the uncached
+            // result, and then a hit
+            for (let i = 1; i < variants.length; i++) {
+                const variant = variants[i];
+                const miss = await run(project, [variant], env);
+                assert.deepEqual(miss.results, [uncached.results[i]]);
+                assert.ok(miss.loadedTypeScripts.length > 0);
+                const again = await run(project, [variant], env);
+                assert.deepEqual(again.results, [uncached.results[i]]);
+                assert.deepEqual(again.loadedTypeScripts, []);
+            }
+            // A new result replaces the one of its file
+            assert.equal(resultFiles(manifest).length, 2);
+
+            // An unreadable result is a miss
+            for (const name of resultFiles(manifest)) {
+                fs.writeFileSync(path.join(path.dirname(manifest), 'content-mapper', name), 'x');
+            }
+            const corrupted = await run(project, [variants[2]], env);
+            assert.deepEqual(corrupted.results, [uncached.results[2]]);
+            assert.ok(corrupted.loadedTypeScripts.length > 0);
+        }
+    );
+
+    it('keeps what others write to the manifest meanwhile', { timeout: 60_000 }, async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const manifest = createManifest();
+        const process = start(project, { SVELTE_TS_CONTENT_MAPPER_MANIFEST: manifest });
+        try {
+            await process.transform({});
+            // svelte-check, or the mapper of another project in watch mode
+            const other = readManifest(manifest);
+            other.diagnosticContexts.later = {};
+            other.contentMapper.other = {};
+            fs.writeFileSync(manifest, JSON.stringify(other));
+            await process.transform({ name: 'B.svelte' });
+        } finally {
+            process.kill();
+        }
+        const written = readManifest(manifest);
+        assert.deepEqual(written.diagnosticContexts, { key: {}, later: {} });
+        assert.deepEqual(Object.keys(written.contentMapper).sort(), [
+            path.join(project, 'tsconfig.json'),
+            'other'
+        ]);
+        assert.deepEqual(
+            Object.keys(written.contentMapper[path.join(project, 'tsconfig.json')]).sort(),
+            [path.join(project, 'A.svelte'), path.join(project, 'B.svelte')]
+        );
+    });
+
+    it('removes the results of deleted files', { timeout: 60_000 }, async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const manifest = createManifest();
+        const env = { SVELTE_TS_CONTENT_MAPPER_MANIFEST: manifest };
+        await run(project, [{}, { name: 'B.svelte' }], env);
+        assert.equal(resultFiles(manifest).length, 2);
+        fs.rmSync(path.join(project, 'B.svelte'));
+        await run(project, [{ text: content.replace('{a}', '<b>{a}</b>') }], env);
+        const files = readManifest(manifest).contentMapper[path.join(project, 'tsconfig.json')];
+        assert.deepEqual(Object.keys(files), [path.join(project, 'A.svelte')]);
+        assert.deepEqual(resultFiles(manifest), [path.basename(Object.values(files)[0].outPath)]);
+    });
+
+    it(
+        'stores nothing without a manifest, or outside its own results',
+        { timeout: 60_000 },
+        async () => {
+            const project = createTs7Project({ 'tsconfig.json': '{}' });
+            const missing = path.join(createProject({}), 'cache', 'manifest.json');
+            await run(project, [{}], { SVELTE_TS_CONTENT_MAPPER_MANIFEST: missing });
+            assert.equal(fs.existsSync(path.dirname(missing)), false);
+
+            // An entry that points elsewhere is neither read nor removed
+            const manifest = createManifest();
+            const victim = path.join(path.dirname(manifest), 'victim.json');
+            writeFile(victim, '{}');
+            const written = readManifest(manifest);
+            written.contentMapper = {
+                [path.join(project, 'tsconfig.json')]: {
+                    [path.join(project, 'A.svelte')]: { fingerprint: 'f', outPath: 'victim.json' }
+                }
+            };
+            fs.writeFileSync(manifest, JSON.stringify(written));
+            const { loadedTypeScripts } = await run(project, [{}], {
+                SVELTE_TS_CONTENT_MAPPER_MANIFEST: manifest
+            });
+            assert.ok(loadedTypeScripts.length > 0);
+            assert.ok(fs.existsSync(victim));
+        }
+    );
+
+    it('misses when the Svelte config changes the options', { timeout: 60_000 }, async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const env = { SVELTE_TS_CONTENT_MAPPER_MANIFEST: createManifest() };
+        // accessors only change the output of legacy components
+        const legacy = [{ text: '<script lang="ts">export let name: string;</script>{name}' }];
+        const before = await run(project, legacy, env);
+        writeFile(
+            path.join(project, 'svelte.config.js'),
+            'export default { compilerOptions: { accessors: true } };'
+        );
+        const uncached = await run(project, legacy);
+        const after = await run(project, legacy, env);
+        assert.deepEqual(after.results, uncached.results);
+        assert.notDeepEqual(after.results, before.results);
+        assert.ok(after.loadedTypeScripts.length > 0);
+    });
+});
+
 describe('which TypeScript parses the scripts', () => {
     it('TypeScript 7.1 in the project: only TypeScript 7 is loaded', async () => {
         const { results, stderr, loadedTypeScripts } = await transformIn(

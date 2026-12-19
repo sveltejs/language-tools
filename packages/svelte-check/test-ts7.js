@@ -1567,16 +1567,36 @@ async function main() {
     test('--incremental: cold and warm errors, then a clean result after editing', () => {
         const workspace = createWorkspace({ tsconfig: simpleTsconfig, files: appWithError });
         const args = ['--incremental'];
+        const cache = path.join(workspace, 'node_modules', '.svelte-check');
+        /** The content mapper's result for App.svelte, which the manifest points to */
+        const mapperResult = () => {
+            const manifest = path.join(cache, 'manifest.json');
+            const outPath = fs.existsSync(manifest)
+                ? JSON.parse(fs.readFileSync(manifest, 'utf-8')).contentMapper?.[
+                      path.join(workspace, 'tsconfig.json')
+                  ]?.[path.join(workspace, 'App.svelte')]?.outPath
+                : undefined;
+            const file = outPath && path.join(cache, outPath);
+            return file && fs.existsSync(file)
+                ? { file, mtimeMs: fs.statSync(file).mtimeMs }
+                : undefined;
+        };
         const cold = runSvelteCheck(workspace, { args });
+        const coldResult = mapperResult();
         const warm = runSvelteCheck(workspace, { args });
         const issues = [
             ...expectEntries(cold, ['App.svelte 2322 ERROR']),
             ...expectEntries(warm, ['App.svelte 2322 ERROR'])
         ];
-        if (
-            !fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check', 'manifest.json'))
-        ) {
+        if (!fs.existsSync(path.join(cache, 'manifest.json'))) {
             issues.push('expected cache in node_modules/.svelte-check');
+        }
+        if (!coldResult) {
+            issues.push(
+                'expected the manifest to point to the content mapper result of App.svelte'
+            );
+        } else if (JSON.stringify(mapperResult()) !== JSON.stringify(coldResult)) {
+            issues.push('expected the warm run to reuse the content mapper result of App.svelte');
         }
         if (fs.existsSync(path.join(workspace, '.svelte-check'))) {
             issues.push(
@@ -1589,6 +1609,12 @@ async function main() {
         );
         const clean = runSvelteCheck(workspace, { args });
         issues.push(...expectEntries(clean, []));
+        if (!mapperResult() || coldResult?.file === mapperResult()?.file) {
+            issues.push('expected the edit to replace the content mapper result of App.svelte');
+        }
+        if (coldResult && fs.existsSync(coldResult.file)) {
+            issues.push('expected the replaced content mapper result to be removed');
+        }
         if (cold.status !== 1 || warm.status !== 1 || clean.status !== 0)
             issues.push(`expected exits 1,1,0; got ${cold.status},${warm.status},${clean.status}`);
         return issues;
