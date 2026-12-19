@@ -372,11 +372,7 @@ test('--showConfig runs only for references or a program without Svelte files', 
     write(dir, 'LIST_SVELTE', '');
     fs.unlinkSync(log);
     projects = await check();
-    assert.deepEqual(invocations(), [
-        `show ${root}`,
-        `check ${root}`,
-        `check ${referenced}`
-    ]);
+    assert.deepEqual(invocations(), [`show ${root}`, `check ${root}`, `check ${referenced}`]);
 });
 
 test('compiler crashes and non-diagnostic failures never become an empty successful result', async (t) => {

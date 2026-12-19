@@ -107,8 +107,7 @@ export function nativeExecutable(compiler: ResolvedCompiler): Promise<string | u
             if (!fs.existsSync(getExePathModule)) {
                 return undefined;
             }
-            const getExePath = (await import(url.pathToFileURL(getExePathModule).href))
-                .default;
+            const getExePath = (await import(url.pathToFileURL(getExePathModule).href)).default;
             const executable: unknown = getExePath({ fs, module: nodeModule, path, url });
             return typeof executable === 'string' &&
                 path.isAbsolute(executable) &&
