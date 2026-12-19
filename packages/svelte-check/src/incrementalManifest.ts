@@ -26,11 +26,6 @@ export type Manifest = {
         string,
         Record<string, { fingerprint: string; diagnostics: Diagnostic[] }>
     >;
-    /**
-     * Written by the content mapper (`@sveltejs/ts-content-mapper`) on TS7 runs, which svelte-check
-     * only carries over: per tsconfig and Svelte file, its last result and what it was made from
-     */
-    contentMapper?: Record<string, Record<string, { fingerprint: string; outPath: string }>>;
 };
 
 export const MANIFEST_VERSION = 3;
@@ -148,26 +143,5 @@ export function writeManifest(manifestPath: string, manifest: Manifest, workspac
         version: MANIFEST_VERSION,
         entries: relativeEntries
     };
-    // Renamed into place: the content mapper reads and writes the manifest during TS7 runs
-    const temp = `${manifestPath}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(data, null, 2), 'utf-8');
-    fs.renameSync(temp, manifestPath);
-}
-
-/**
- * The manifest of TS7 runs, created if missing: the content mapper only writes into an existing
- * one, so that its format stays svelte-check's.
- */
-export function createTs7Manifest(workspacePath: string): string | undefined {
-    const manifestPath = path.join(getCacheDir(workspacePath), 'manifest.json');
-    try {
-        if (!fs.existsSync(manifestPath)) {
-            fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-            writeManifest(manifestPath, { version: MANIFEST_VERSION, entries: {} }, workspacePath);
-        }
-        return manifestPath;
-    } catch {
-        // An unwritable optional cache must not change the check result.
-        return undefined;
-    }
+    fs.writeFileSync(manifestPath, JSON.stringify(data, null, 2), 'utf-8');
 }

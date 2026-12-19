@@ -13,7 +13,7 @@ import {
 import { createMessageConnection } from 'vscode-jsonrpc';
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js';
 import { loadProjectSvelteConfig, type SvelteCompilerOptions } from './svelte-config.js';
-import { createResultCache, MANIFEST_ENV } from './manifest.js';
+import { cacheEntry } from './cache.js';
 import { findTypeScript, type FoundTypeScript } from './typescript.js';
 
 // stdout is the protocol channel: only the message writer gets the real stdout. Everything else
@@ -91,22 +91,7 @@ function startServer() {
         return {};
     });
 
-    /** Transforms in progress: the manifest is flushed when none are left */
-    let transforming = 0;
     connection.onRequest('transform', async (v: TransformParams): Promise<TransformResult> => {
-        transforming++;
-        try {
-            return await transform(v);
-        } finally {
-            // TypeScript kills this process once it has its results, so no exit handler runs:
-            // point the manifest to the new results before the last pending one goes out
-            if (--transforming === 0) {
-                resultCache?.flush();
-            }
-        }
-    });
-
-    async function transform(v: TransformParams): Promise<TransformResult> {
         const { fileName, content } = v;
         let context: ProjectContext | undefined;
 
@@ -149,14 +134,14 @@ function startServer() {
                 // @ts-expect-error internal
                 noSvelteComponentTyped: !isSvelte3
             } satisfies Omit<NonNullable<Parameters<typeof svelte2tsx>[1]>, 'typescript' | 'parse'>;
-            // The result of this content, these options and (in `context.identity`) this mapper,
-            // svelte2tsx, Svelte and TypeScript
-            const cacheEntry = resultCache?.entry(
-                project?.params.configFileName ?? '',
-                fileName,
-                JSON.stringify([context.identity, options, content])
-            );
-            const cached = cacheEntry?.get<TransformResult>();
+            const entry = cacheDir
+                ? cacheEntry(cacheDir, project?.params.configFileName ?? '', fileName, [
+                      context.identity,
+                      options,
+                      content
+                  ])
+                : undefined;
+            const cached = entry?.get();
             if (cached) {
                 return cached;
             }
@@ -180,7 +165,7 @@ function startServer() {
             };
             // Not a result that warned: a cached one would not warn again
             if (!spanMapIssues) {
-                cacheEntry?.set(result);
+                entry?.set(result);
             }
             return result;
         } catch (error: any) {
@@ -236,7 +221,7 @@ function startServer() {
                 diagnostics: [diagnostic]
             };
         }
-    }
+    });
     connection.listen();
 }
 
@@ -267,8 +252,8 @@ interface ProjectContext {
      * that isn't cached; it starts a `tsc --api` process on its first parse.
      */
     getTypeScript(): Promise<TsgoFacade>;
-    /** The packages that make the results, for the manifest: by location and version */
-    identity: string;
+    /** Packages affecting the transform, by location and version */
+    identity: string[];
 }
 
 const require = createRequire(import.meta.url);
@@ -277,10 +262,8 @@ const svelte2tsxDir = path.dirname(require.resolve('svelte2tsx/package.json'));
 /** Keyed by the TypeScript package directory, so projects using the same TypeScript share it */
 const typescriptFacades = new Map<string, Promise<TsgoFacade>>();
 
-/** svelte-check's incremental manifest, with the results of earlier runs */
-const resultCache = process.env[MANIFEST_ENV]
-    ? createResultCache(path.resolve(process.env[MANIFEST_ENV]))
-    : undefined;
+// Only svelte-check --incremental opts into the on-disk transform cache.
+const cacheDir = process.env.SVELTE_TS_CONTENT_MAPPER_CACHE;
 
 async function createProjectContext(resolveTarget: string): Promise<ProjectContext> {
     const paths = [path.dirname(resolveTarget), mapperDir];
@@ -301,7 +284,7 @@ async function createProjectContext(resolveTarget: string): Promise<ProjectConte
         isSvelte3,
         globalTypes,
         getTypeScript: () => getTypeScriptFacade(typescript),
-        identity: JSON.stringify([
+        identity: [
             mapperDir,
             require('../package.json').version,
             svelte2tsxDir,
@@ -310,7 +293,7 @@ async function createProjectContext(resolveTarget: string): Promise<ProjectConte
             compiler.VERSION,
             typescript.packageDir,
             typescript.version
-        ])
+        ]
     };
 }
 
@@ -517,7 +500,7 @@ interface TransformParams {
     projectHandle: string;
 }
 
-interface TransformResult {
+export interface TransformResult {
     /** Valid JS or TS text that TypeScript can parse. */
     text: string;
     /** The virtual file extension that determines how TypeScript parses this output. */

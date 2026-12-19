@@ -928,11 +928,21 @@ async function testWatchModeReferences() {
     }
 }
 
+/** @param {string} workspace */
+function mapperResults(workspace) {
+    const dir = path.join(workspace, 'node_modules', '.svelte-check', 'content-mapper');
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).flatMap((project) => {
+        const subdir = path.join(dir, project);
+        return fs.readdirSync(subdir).map((file) => path.join(subdir, file));
+    });
+}
+
 /** Incremental cache writes are metadata, never source changes that schedule another check. */
 async function testWatchModeIncrementalCache() {
     const workspace = createWorkspace({
         tsconfig: simpleTsconfig,
-        files: { 'App.svelte': '<p>before</p>\n' }
+        files: { 'App.svelte': '<p>before</p>\n', 'Other.svelte': '<p>Other</p>' }
     });
     const check = new WatchedSvelteCheck(workspace, ['--incremental']);
     try {
@@ -971,6 +981,11 @@ async function testWatchModeIncrementalCache() {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         if (check.runs.length !== 2)
             issues.push(`expected exactly two source checks, got ${check.runs.length}`);
+        if (mapperResults(workspace).length !== 2) issues.push('expected two cached transforms');
+        fs.rmSync(path.join(workspace, 'Other.svelte'));
+        await check.nextRun();
+        if (mapperResults(workspace).length !== 1)
+            issues.push('expected deletion to prune the cached transform');
         return issues;
     } finally {
         check.stop();
@@ -1568,18 +1583,14 @@ async function main() {
         const workspace = createWorkspace({ tsconfig: simpleTsconfig, files: appWithError });
         const args = ['--incremental'];
         const cache = path.join(workspace, 'node_modules', '.svelte-check');
-        /** The content mapper's result for App.svelte, which the manifest points to */
         const mapperResult = () => {
-            const manifest = path.join(cache, 'manifest.json');
-            const outPath = fs.existsSync(manifest)
-                ? JSON.parse(fs.readFileSync(manifest, 'utf-8')).contentMapper?.[
-                      path.join(workspace, 'tsconfig.json')
-                  ]?.[path.join(workspace, 'App.svelte')]?.outPath
-                : undefined;
-            const file = outPath && path.join(cache, outPath);
-            return file && fs.existsSync(file)
-                ? { file, mtimeMs: fs.statSync(file).mtimeMs }
-                : undefined;
+            const [file] = mapperResults(workspace);
+            if (!file) return undefined;
+            return {
+                file,
+                mtimeMs: fs.statSync(file).mtimeMs,
+                fingerprint: JSON.parse(fs.readFileSync(file, 'utf8')).fingerprint
+            };
         };
         const cold = runSvelteCheck(workspace, { args });
         const coldResult = mapperResult();
@@ -1592,9 +1603,7 @@ async function main() {
             issues.push('expected cache in node_modules/.svelte-check');
         }
         if (!coldResult) {
-            issues.push(
-                'expected the manifest to point to the content mapper result of App.svelte'
-            );
+            issues.push('expected a cached content mapper result for App.svelte');
         } else if (JSON.stringify(mapperResult()) !== JSON.stringify(coldResult)) {
             issues.push('expected the warm run to reuse the content mapper result of App.svelte');
         }
@@ -1609,14 +1618,37 @@ async function main() {
         );
         const clean = runSvelteCheck(workspace, { args });
         issues.push(...expectEntries(clean, []));
-        if (!mapperResult() || coldResult?.file === mapperResult()?.file) {
-            issues.push('expected the edit to replace the content mapper result of App.svelte');
-        }
-        if (coldResult && fs.existsSync(coldResult.file)) {
-            issues.push('expected the replaced content mapper result to be removed');
+        const edited = mapperResult();
+        if (
+            !edited ||
+            edited.file !== coldResult?.file ||
+            edited.fingerprint === coldResult?.fingerprint ||
+            mapperResults(workspace).length !== 1
+        ) {
+            issues.push('expected the edit to update the same cache file for App.svelte');
         }
         if (cold.status !== 1 || warm.status !== 1 || clean.status !== 0)
             issues.push(`expected exits 1,1,0; got ${cold.status},${warm.status},${clean.status}`);
+        return issues;
+    });
+    test('--incremental: a deletion-only JS check prunes results without a diagnostics manifest', () => {
+        const workspace = createWorkspace({
+            tsconfig: simpleTsconfig,
+            files: {
+                'App.svelte': '<p>App</p>',
+                'main.ts': 'export const n = 1;'
+            }
+        });
+        const args = ['--incremental', '--diagnostic-sources', 'js'];
+        const issues = expectEntries(runSvelteCheck(workspace, { args }), []);
+        if (mapperResults(workspace).length !== 1) issues.push('expected a cached transform');
+        if (fs.existsSync(path.join(workspace, 'node_modules', '.svelte-check', 'manifest.json'))) {
+            issues.push('the mapper should not create a manifest');
+        }
+        fs.rmSync(path.join(workspace, 'App.svelte'));
+        issues.push(...expectEntries(runSvelteCheck(workspace, { args }), []));
+        if (mapperResults(workspace).length)
+            issues.push('expected the last transform to be pruned');
         return issues;
     });
     test('program membership includes imported components for Svelte and CSS diagnostics, not unrelated files', () => {
