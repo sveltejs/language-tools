@@ -28,7 +28,7 @@ import {
 } from '../../../lib/documents';
 import { AttributeContext, getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
 import { LSConfigManager } from '../../../ls-config';
-import { getRegExpMatches, modifyLines, pathToUrl } from '../../../utils';
+import { getRegExpMatches, modifyLines, pathToUrl, unique } from '../../../utils';
 import { AppCompletionItem, AppCompletionList, CompletionsProvider } from '../../interfaces';
 import { ComponentInfoProvider, ComponentPartInfo } from '../ComponentInfoProvider';
 import { SvelteDocumentSnapshot } from '../DocumentSnapshot';
@@ -1013,9 +1013,12 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
                 }
             }
 
-            completionItem.additionalTextEdits = (completionItem.additionalTextEdits ?? []).concat(
-                edit
-            );
+            // Clients can resolve an already resolved item. Keep split word edits without
+            // appending the same import twice.
+            completionItem.additionalTextEdits = unique([
+                ...(completionItem.additionalTextEdits ?? []),
+                ...edit
+            ]);
         }
 
         return completionItem;

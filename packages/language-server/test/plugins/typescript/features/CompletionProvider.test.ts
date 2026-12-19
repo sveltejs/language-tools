@@ -723,6 +723,23 @@ describe('CompletionProviderImpl', function () {
         );
     });
 
+    it('does not duplicate auto imports when a client resolves the same completion twice', async () => {
+        const { completionProvider, document } = setup('importcompletions1.svelte');
+        const completions = await completionProvider.getCompletions(
+            document,
+            Position.create(1, 3)
+        );
+        const item = completions?.items.find((item) => item.label === 'blubb');
+        const resolved = await completionProvider.resolveCompletion(document, item!);
+        assert.strictEqual(resolved.additionalTextEdits?.length, 1);
+
+        const again = await completionProvider.resolveCompletion(
+            document,
+            structuredClone(resolved)
+        );
+        assert.deepStrictEqual(again.additionalTextEdits, resolved.additionalTextEdits);
+    });
+
     it('resolve auto import completion (is second import in file)', async () => {
         const { completionProvider, document } = setup('importcompletions2.svelte');
 
