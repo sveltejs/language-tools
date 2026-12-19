@@ -64,6 +64,33 @@ export function createDiagnosticsCache(
     const initialContextKeys = new Map<string, string>();
     const blockedContexts = new Set<string>();
     const sourceSnapshots = new Map<string, string | undefined>();
+    // Context inputs (configs, lockfiles, package.json files of every ancestor directory) are the
+    // same for most contexts: the legacy backend has one context per directory, so without this
+    // a run reads and hashes the lockfile and probes the same missing files once per directory.
+    // Cleared with `contextKeys`, so each run still sees the inputs as they are at its start.
+    const inputContents = new Map<string, string | undefined>();
+    const inputHashes = new Map<string, string>();
+    const readInput = (file: string) => {
+        if (!inputContents.has(file)) inputContents.set(file, readFile(file));
+        return inputContents.get(file);
+    };
+    const inputExists = new Map<string, boolean>();
+    const isExistingFile = (file: string) => {
+        let exists = inputExists.get(file);
+        if (exists === undefined) {
+            exists = fs.existsSync(file) && fs.statSync(file).isFile();
+            inputExists.set(file, exists);
+        }
+        return exists;
+    };
+    const hashInput = (file: string) => {
+        let value = inputHashes.get(file);
+        if (value === undefined) {
+            value = hash(readInput(file) ?? '<missing>');
+            inputHashes.set(file, value);
+        }
+        return value;
+    };
     const relative = (file: string) => path.relative(workspacePath, file).replace(/\\/g, '/');
     const hash = (text: string) => createHash('sha256').update(text).digest('hex');
     const fingerprint = (file: string) => {
@@ -111,7 +138,7 @@ export function createDiagnosticsCache(
         for (const input of pending) {
             if (scanned.has(input)) continue;
             scanned.add(input);
-            const imports = (readFile(input) ?? '').matchAll(
+            const imports = (readInput(input) ?? '').matchAll(
                 /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+)['"]/g
             );
             for (const match of imports) {
@@ -122,7 +149,7 @@ export function createDiagnosticsCache(
                     ...IMPORT_EXTENSIONS.map((ext) => path.join(base, 'index' + ext))
                 ]) {
                     inputs.add(candidate);
-                    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                    if (isExistingFile(candidate)) {
                         pending.push(candidate);
                     }
                 }
@@ -133,7 +160,7 @@ export function createDiagnosticsCache(
                 'svelte-check-diagnostics-v1',
                 backend,
                 identity,
-                [...inputs].sort().map((input) => [input, hash(readFile(input) ?? '<missing>')])
+                [...inputs].sort().map((input) => [input, hashInput(input)])
             ])
         );
         const initial = initialContextKeys.get(identity);
@@ -165,6 +192,9 @@ export function createDiagnosticsCache(
     return {
         beginRun() {
             contextKeys.clear();
+            inputContents.clear();
+            inputHashes.clear();
+            inputExists.clear();
             sourceSnapshots.clear();
             prune();
         },
