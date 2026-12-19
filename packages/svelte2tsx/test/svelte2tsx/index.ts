@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { VERSION } from 'svelte/compiler';
+import ts from 'typescript';
 import { facadeMembers } from '../../src/facade';
 import { createTsgoFacade, type Ts7Api } from '../../src/tsgo-facade';
 import './infer';
@@ -17,6 +18,21 @@ describe('svelte2tsx', () => {
         },
         'ts'
     );
+
+    it('keeps block comment endings in component documentation from breaking TypeScript', () => {
+        for (const doc of [
+            '@component /* one */ and /* two */',
+            '/**\n * @component Example\n */'
+        ]) {
+            const { code } = svelte2tsx(`<!-- ${doc} --><p>Example</p>`, { isTsFile: true });
+            const { diagnostics } = ts.transpileModule(code, { reportDiagnostics: true });
+            assert.deepStrictEqual(
+                diagnostics?.map((d) => d.code),
+                [],
+                code
+            );
+        }
+    });
 
     it('keeps the order of shimPaths and leaves the array as it is', () => {
         const shimPaths = ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts'];
