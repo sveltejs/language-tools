@@ -120,16 +120,29 @@ function blankVerbatimContent(htmlx: string, verbatimElements: Node[]) {
         if (content) {
             output =
                 output.substring(0, content.start) +
-                output
-                    .substring(content.start, content.end)
-                    // blank out the content
-                    .replace(/[^\n]/g, ' ')
-                    // excess blank space can make the svelte parser very slow (sec->min). break it up with comments (works in style/script)
-                    .replace(/[^\n][^\n][^\n][^\n]\n/g, '/**/\n') +
+                blank(output.substring(content.start, content.end)) +
                 output.substring(content.end);
         }
     }
     return output;
+}
+
+/**
+ * Blanks out `text`, keeping its line breaks. Excess blank space can make the svelte parser very
+ * slow (sec->min): the last four characters of each line that ends in a line break become `/**\/`
+ * (works in style/script). One pass instead of two regex replacements.
+ */
+function blank(text: string): string {
+    let result = '';
+    let lineStart = 0;
+    let lineEnd = text.indexOf('\n');
+    while (lineEnd !== -1) {
+        const length = lineEnd - lineStart;
+        result += length >= 4 ? ' '.repeat(length - 4) + '/**/\n' : ' '.repeat(length) + '\n';
+        lineStart = lineEnd + 1;
+        lineEnd = text.indexOf('\n', lineStart);
+    }
+    return result + ' '.repeat(text.length - lineStart);
 }
 
 interface ScriptTagsInfo {
