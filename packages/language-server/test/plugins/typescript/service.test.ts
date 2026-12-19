@@ -764,6 +764,74 @@ describe('service', () => {
         assert.deepStrictEqual(findError(ls2), undefined);
     });
 
+    it('parses JSDoc like tsc in svelte-check, and all of it in the editor', async () => {
+        for (const isSvelteCheck of [false, true]) {
+            const dirPath = getRandomVirtualDirPath(testDir);
+            const { virtualSystem, lsDocumentContext, rootUris } = setup();
+
+            const tsconfigPath = path.join(dirPath, 'tsconfig.json');
+            virtualSystem.writeFile(
+                tsconfigPath,
+                JSON.stringify({
+                    compilerOptions: <ts.CompilerOptions>{
+                        allowJs: true,
+                        checkJs: true,
+                        noUnusedLocals: true
+                    },
+                    include: ['src/*']
+                })
+            );
+
+            const tsFilePath = path.join(dirPath, 'src', 'a.ts');
+            const jsFilePath = path.join(dirPath, 'src', 'c.js');
+            const svelteFilePath = path.join(dirPath, 'src', 'D.svelte');
+            virtualSystem.readDirectory = () => [tsFilePath, jsFilePath, svelteFilePath];
+            virtualSystem.writeFile(path.join(dirPath, 'src', 'b.ts'), 'export const b = 1;');
+            virtualSystem.writeFile(
+                tsFilePath,
+                // `b` is only used in `{@link}`, which tsc parses to see it is used
+                "import { b } from './b';\n/** {@link b} */\nexport const a = 1;"
+            );
+            virtualSystem.writeFile(jsFilePath, '/** @type {string} */\nexport const c = 1;');
+            virtualSystem.writeFile(
+                svelteFilePath,
+                '<script>/** @type {string} */\nexport let d = 1;</script>'
+            );
+
+            const ls = await getService(tsFilePath, rootUris, {
+                ...lsDocumentContext,
+                isSvelteCheck
+            });
+            const lang = ls.getService();
+            const program = lang.getProgram()!;
+
+            // `SourceFile.jsDocParsingMode` is internal
+            const tsFile = program.getSourceFile(tsFilePath) as
+                | (ts.SourceFile & { jsDocParsingMode?: ts.JSDocParsingMode })
+                | undefined;
+            assert.strictEqual(
+                tsFile?.jsDocParsingMode,
+                isSvelteCheck
+                    ? ts.JSDocParsingMode.ParseForTypeErrors
+                    : ts.JSDocParsingMode.ParseAll
+            );
+            assert.deepStrictEqual(
+                lang.getSemanticDiagnostics(tsFilePath).map((d) => d.code),
+                []
+            );
+            // JSDoc types still apply in JS, also in Svelte files without lang="ts"
+            assert.deepStrictEqual(
+                lang.getSemanticDiagnostics(jsFilePath).map((d) => d.code),
+                [2322]
+            );
+            assert.ok(
+                lang
+                    .getSemanticDiagnostics(svelteFilePath)
+                    .some((d) => d.code === 2322 && d.messageText.toString().includes('string'))
+            );
+        }
+    });
+
     it('assigns newly created files to the right service before the watcher trigger', async () => {
         const dirPath = getRandomVirtualDirPath(testDir);
         const { virtualSystem, lsDocumentContext, rootUris } = setup();
