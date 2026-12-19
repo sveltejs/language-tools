@@ -435,7 +435,12 @@ function overlay(derived: SpanMapping[], explicit: SpanMapping[]): SpanMapping[]
 
     let top: SpanMapping[] = [];
     for (const segment of [...explicit].sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
-        top = top.flatMap((existing) => cut(existing, segment[0], segment[0] + segment[1]));
+        const start = segment[0];
+        const end = start + segment[1];
+        // Rebuild only if the segment cuts one (most don't): `cut` keeps the others as they are
+        if (top.some((existing) => overlaps(existing, start, end))) {
+            top = top.flatMap((existing) => cut(existing, start, end));
+        }
         top.push(segment);
     }
     top.sort((a, b) => a[0] - b[0]);
@@ -461,13 +466,18 @@ function overlay(derived: SpanMapping[], explicit: SpanMapping[]): SpanMapping[]
     return result.sort((a, b) => a[0] - b[0]);
 }
 
+/** Whether `cut(segment, start, end)` changes the segment */
+function overlaps(segment: SpanMapping, start: number, end: number): boolean {
+    return end > segment[0] && start < segment[0] + segment[1];
+}
+
 /** Removes `[start, end)` from the virtual range of `segment` */
 function cut(segment: SpanMapping, start: number, end: number): SpanMapping[] {
-    const segmentStart = segment[0];
-    const segmentEnd = segmentStart + segment[1];
-    if (end <= segmentStart || start >= segmentEnd) {
+    if (!overlaps(segment, start, end)) {
         return [segment];
     }
+    const segmentStart = segment[0];
+    const segmentEnd = segmentStart + segment[1];
     const pieces: SpanMapping[] = [];
     if (segmentStart < start) {
         pieces.push(slice(segment, segmentStart, start));

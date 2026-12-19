@@ -1,4 +1,5 @@
 import MagicString from 'magic-string';
+import { createMagicString } from '../utils/magic-string';
 import type { Node } from 'estree-walker';
 import { convertHtmlxToJsx, TemplateProcessResult } from '../htmlxtojsx_v2';
 import { getTopLevelScriptTags, parseHtmlx } from '../utils/htmlxparser';
@@ -144,7 +145,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
     options.mode = options.mode || 'ts';
     options.version = options.version || VERSION;
 
-    const str = new MagicString(svelte);
+    const str = createMagicString(svelte);
     const spanMapGenerator = options.generateSpanMapping
         ? new SpanMapGenerator(svelte, { declarationMode: options.mode === 'dts' })
         : undefined;

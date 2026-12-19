@@ -1,4 +1,5 @@
 import MagicString from 'magic-string';
+import { createMagicString } from '../utils/magic-string';
 import { walk } from 'estree-walker';
 // @ts-ignore
 import { TemplateNode, Text } from 'svelte/types/compiler/interfaces';
@@ -720,7 +721,7 @@ export function htmlx2jsx(
     }
 ) {
     const { htmlxAst, tags } = parseHtmlx(htmlx, parse, { ...options });
-    const str = new MagicString(htmlx);
+    const str = createMagicString(htmlx);
 
     convertHtmlxToJsx(options.typescript, str, htmlxAst, tags, {
         ...options,
