@@ -1,6 +1,5 @@
 import assert from 'assert';
 import { VERSION } from 'svelte/compiler';
-import ts from 'typescript';
 import { facadeMembers } from '../../src/facade';
 import { createTsgoFacade, type Ts7Api } from '../../src/tsgo-facade';
 import './infer';
@@ -19,18 +18,20 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
-    it('keeps block comment endings in component documentation from breaking TypeScript', () => {
-        for (const doc of [
-            '@component /* one */ and /* two */',
-            '/**\n * @component Example\n */'
+    it('ignores component documentation that would close the generated JSDoc', () => {
+        const convert = (comments: string) =>
+            svelte2tsx(`${comments}<p>Example</p>`, { isTsFile: true }).code;
+        const valid = '<!-- @component Use /* to start a comment -->';
+        const documented = convert(valid);
+        assert.ok(documented.includes('/** Use /* to start a comment */'));
+
+        for (const invalid of [
+            '<!-- @component /* one */ and /* two */ -->',
+            '<!-- /**\n * @component Example\n */ -->',
+            '<!-- *@component/ -->'
         ]) {
-            const { code } = svelte2tsx(`<!-- ${doc} --><p>Example</p>`, { isTsFile: true });
-            const { diagnostics } = ts.transpileModule(code, { reportDiagnostics: true });
-            assert.deepStrictEqual(
-                diagnostics?.map((d) => d.code),
-                [],
-                code
-            );
+            assert.strictEqual(convert(invalid), convert(''));
+            assert.strictEqual(convert(valid + invalid), documented);
         }
     });
 

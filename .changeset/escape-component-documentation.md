@@ -3,4 +3,4 @@
 'svelte-check': patch
 ---
 
-fix: prevent block comments in `@component` documentation from hiding unrelated type errors
+fix: ignore `@component` comments containing `*/` so they don't hide unrelated type errors

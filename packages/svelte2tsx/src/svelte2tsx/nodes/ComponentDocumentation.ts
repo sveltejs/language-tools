@@ -16,10 +16,11 @@ export class ComponentDocumentation {
             typeof node.data === 'string' &&
             node.data.includes(COMPONENT_DOCUMENTATION_HTML_COMMENT_TAG)
         ) {
-            this.componentDocumentation = node.data
-                .replace(COMPONENT_DOCUMENTATION_HTML_COMMENT_TAG, '')
-                .replace(/\*\//g, '*\\/')
-                .trim();
+            const documentation = node.data.replace(COMPONENT_DOCUMENTATION_HTML_COMMENT_TAG, '');
+            if (documentation.includes('*/')) {
+                return;
+            }
+            this.componentDocumentation = documentation.trim();
         }
     };
 
