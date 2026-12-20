@@ -17,7 +17,7 @@ import { handleTypeAssertion } from './nodes/handleTypeAssertion';
 import { ImplicitStoreValues } from './nodes/ImplicitStoreValues';
 import { Generics } from './nodes/Generics';
 import { is$$SlotsDeclaration } from './nodes/slot';
-import { moveAllInstanceImports } from './nodes/handleImportDeclaration';
+import { moveAllInstanceImports, moveJsDocImports } from './nodes/handleImportDeclaration';
 import { InterfacesAndTypes } from './nodes/InterfacesAndTypes';
 import { ModuleAst } from './processModuleScriptTag';
 import {
@@ -235,6 +235,9 @@ export function processInstanceScriptContent(
         }
 
         if (parent === tsAst) {
+            if (mode === 'dts' && !isTSFile) {
+                moveJsDocImports(ts, node, str, astOffset, script.start);
+            }
             exportedNames.hoistableInterfaces.analyzeInstanceScriptNode(node);
         }
 

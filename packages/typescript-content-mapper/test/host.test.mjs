@@ -272,6 +272,15 @@ const declarationFixtures = {
 
 <p>{label}{size}</p>
 `,
+    'src/props.ts': 'export interface Props { label: string }\n',
+    'src/JsImport.svelte': `<script>
+    /** @import { Props } from './props.js' */
+    /** @type {Props} */
+    let { label } = $props();
+</script>
+
+<button>{label}</button>
+`,
     'src/Crlf.svelte': [
         '<script lang="ts">',
         '\t// 👍🏽 emoji',
@@ -430,6 +439,7 @@ import Generic from './lib/Generic.svelte';
 import Runes from './lib/Runes.svelte';
 import JsProps from './lib/JsProps.svelte';
 import JsRunes from './lib/JsRunes.svelte';
+import JsImport from './lib/JsImport.svelte';
 import Crlf from './lib/Crlf.svelte';
 
 type Equal<A, B> = (<X>() => X extends A ? 1 : 2) extends <X>() => X extends B ? 1 : 2 ? true : false;
@@ -496,6 +506,9 @@ export function check(internals: ComponentInternals, target: HTMLElement) {
     JsRunes(internals, { label: 1 });
     // @ts-expect-error required prop
     JsRunes(internals, {});
+    JsImport(internals, { label: 'a' });
+    // @ts-expect-error the imported Props requires a string
+    JsImport(internals, { label: 42 });
 
     Crlf(internals, { mood: '😀' });
     // @ts-expect-error not a mood
@@ -613,6 +626,12 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
             positionIn(src('JsRunes.svelte'), '{{ label: ‸string')
         );
 
+        const jsImport = declarationOf(emit, 'JsImport.d.svelte.ts');
+        assert.deepEqual(
+            originalOf(jsImport, 'import type { ‸Props }'),
+            positionIn(src('JsImport.svelte'), '@import { ‸Props }')
+        );
+
         // CRLF and characters outside the BMP: UTF-16 columns
         const crlf = declarationOf(emit, 'Crlf.d.svelte.ts');
         assert.deepEqual(originalOf(crlf, '    ‸mood:'), {
@@ -662,7 +681,7 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
 
     it('keeps the generated TypeScript in JS files unmapped', async () => {
         const emit = await emitMapped();
-        const js = new Set(['JsProps.svelte', 'JsRunes.svelte']);
+        const js = new Set(['JsProps.svelte', 'JsRunes.svelte', 'JsImport.svelte']);
         assert.ok(emit.syntactic.length > 0);
         for (const diagnostic of emit.syntactic) {
             const where = `${path.basename(diagnostic.fileName)}: ${diagnostic.code} ${diagnostic.text}`;
@@ -709,7 +728,7 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
         // the same files, transformed like the mapper does, but without span maps, as virtual files
         const { svelte2tsx, internalHelpers, createTsgoFacade } = await import('svelte2tsx/tsgo');
         const typescript = await createTsgoFacade({ typescript: typescript7 });
-        const virtualFiles = {};
+        const virtualFiles = { 'src/props.ts': declarationFixtures['src/props.ts'] };
         try {
             for (const file of svelteFiles) {
                 const content = declarationFixtures[file];
@@ -772,7 +791,7 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
                 'check.ts': consumerCheck,
                 ...Object.fromEntries(
                     [...emit.outputs]
-                        .filter(([name]) => name.endsWith('.d.svelte.ts'))
+                        .filter(([name]) => name.endsWith('.d.svelte.ts') || name.endsWith('.d.ts'))
                         .map(([name, text]) => [`lib/${name}`, text])
                 )
             }

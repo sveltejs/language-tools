@@ -62,6 +62,33 @@ export function moveAllInstanceImports(
     }
 }
 
+/** TS7 drops JSDoc imports inside $$render during declaration emit. */
+export function moveJsDocImports(
+    ts: TsFacade,
+    node: ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> },
+    str: MagicString,
+    astOffset: number,
+    scriptStart: number
+) {
+    // Leading comments on regular imports already moved with them.
+    if (!node.jsDoc || ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node)) {
+        return;
+    }
+    // getJSDocTags only sees the last block. Move just the import tags so that
+    // other tags (e.g. @type) stay attached to the original declaration.
+    for (const doc of node.jsDoc) {
+        for (const tag of doc.tags ?? []) {
+            if (tag.kind === ts.SyntaxKind.JSDocImportTag) {
+                const start = astOffset + tag.pos;
+                const end = astOffset + tag.end;
+                str.appendRight(start, '\n/** ');
+                str.appendLeft(end, ' */\n');
+                str.move(start, end, scriptStart + 1);
+            }
+        }
+    }
+}
+
 function moveImportGroup(
     ts: TsFacade,
     imports: Array<ts.ImportDeclaration | ts.ImportEqualsDeclaration>,

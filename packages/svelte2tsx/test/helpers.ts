@@ -382,7 +382,7 @@ export function get_svelte2tsx_config(base: BaseConfig, sampleName: string): Sve
         isTsFile: sampleName.startsWith('ts-'),
         namespace: sampleName.endsWith('-foreign-ns') ? 'foreign' : null,
         typingsNamespace: 'svelteHTML',
-        mode: sampleName.endsWith('-dts') ? 'dts' : 'ts',
+        mode: /-dts(?:\.v5)?$/.test(sampleName) ? 'dts' : 'ts',
         accessors: sampleName.startsWith('accessors-config'),
         emitJsDoc: sampleName.startsWith('jsdoc-'),
         version: VERSION,
