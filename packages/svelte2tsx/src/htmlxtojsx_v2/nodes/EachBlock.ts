@@ -18,7 +18,7 @@ import { SpanMapGenerator } from '../../utils/spanMap';
  *   `{ const $$_each = __sveltets_2_ensureArray(items); for (const items of $$_each) { let i = 0;key;`.
  *   Transform it this way because `{#each items as items}` is valid Svelte code, but the transformation
  *   `for(const items of items){..}` is invalid ("variable used before declaration"). Don't do the transformation
- *   like this everytime because `$$_each` could turn up in the auto completion.
+ *   like this every time because `$$_each` could turn up in the autocomplete.
  *
  * - The `ensureArray` method checks that only `ArrayLike` objects are passed to `#each`.
  *   `for (const ..)` wouldn't error in this case because it accepts any kind of iterable.
