@@ -24,7 +24,7 @@ import {
     TsGoUpdateImportsProvider,
     updateSpecifier
 } from '../../../../src/plugins/typescript-go/features/UpdateImportsProvider';
-import { pathToUrl } from '../../../../src/utils';
+import { pathToUrl, urlToPath } from '../../../../src/utils';
 import {
     createTsApiServiceForTest,
     createTsGoServiceForTest,
@@ -246,7 +246,9 @@ describe('TS7 feature parity in content mapper mode (middleware)', function () {
             });
             const result: Record<string, Array<[string, string]>> = {};
             for (const change of (edit?.documentChanges ?? []) as any[]) {
-                const file = path.relative(testDir, new URL(change.textDocument.uri).pathname);
+                const filePath = urlToPath(change.textDocument.uri);
+                assert.ok(filePath);
+                const file = path.relative(testDir, filePath);
                 const text = textOf(file).split('\n');
                 result[file] = change.edits.map((e: any) => [
                     text[e.range.start.line].slice(e.range.start.character, e.range.end.character),

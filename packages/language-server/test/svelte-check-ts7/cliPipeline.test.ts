@@ -15,6 +15,7 @@ import type {
 import { SvelteCheckTs7Error } from '../../src/svelte-check-ts7/infrastructure';
 import type { TypeScript7Modules } from '../../src/svelte-check-ts7/project';
 import { isSvelte5Plus } from '../plugins/typescript-go/test-utils';
+import { normalizePath } from '../../src';
 
 function diagnostic(code: number, message = 'Type error'): Diagnostic {
     return {
@@ -501,7 +502,7 @@ const contentMappers = [{ package: '@sveltejs/ts-content-mapper' }];
                         return undefined;
                     },
                     set(filePath, context) {
-                        assert.strictEqual(filePath, component);
+                        assert.strictEqual(filePath, normalizePath(component));
                         contexts.push(context);
                     },
                     flush() {}
