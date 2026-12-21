@@ -157,16 +157,7 @@ export function extractScriptTags(
                 ...options,
                 emitOnTemplateError: true
             });
-            // parseHtmlx appends every verbatim tag to the root, including scripts
-            // inside template elements, blocks and expressions. Only component
-            // scripts are outside the ranges of the original template children.
-            const templateChildren = (htmlxAst.children as Node[]).filter(
-                (node) => node.type !== 'Script' && node.type !== 'Style'
-            );
-            scripts = scripts.filter(
-                (tag) =>
-                    !templateChildren.some((node) => node.start <= tag.start && tag.end <= node.end)
-            );
+            scripts = getTopLevelScriptTags(htmlxAst, verbatimElements);
         } catch {
             // Preserve script extraction for the mapper's fallback when the
             // template cannot be parsed, even with error recovery enabled.
@@ -191,6 +182,19 @@ export function extractScriptTags(
         module,
         instance
     };
+}
+
+/** Component scripts only, excluding verbatim tags nested in template content. */
+export function getTopLevelScriptTags(htmlxAst: Node, tags: Node[]): Node[] {
+    // parseHtmlx appends every verbatim tag to the root, including nested scripts.
+    const templateChildren = (htmlxAst.children as Node[]).filter(
+        (node) => node.type !== 'Script' && node.type !== 'Style'
+    );
+    return tags.filter(
+        (tag) =>
+            tag.name === 'script' &&
+            !templateChildren.some((node) => node.start <= tag.start && tag.end <= node.end)
+    );
 }
 
 function toScriptTagInfo(node: Node, attributeMap: Record<string, string | boolean>) {

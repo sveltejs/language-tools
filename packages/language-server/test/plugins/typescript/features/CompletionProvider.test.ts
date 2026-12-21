@@ -755,6 +755,29 @@ describe('CompletionProviderImpl', function () {
         );
     });
 
+    it('resolve auto import completion (imports without semicolons, inline props type)', async () => {
+        const { completionProvider, document } = setup('importcompletions10.svelte');
+
+        const completions = await completionProvider.getCompletions(
+            document,
+            Position.create(4, 7)
+        );
+        document.version++;
+
+        const item = completions?.items.find((item) => item.label === 'blubb');
+        const { additionalTextEdits } = await completionProvider.resolveCompletion(document, item!);
+
+        assert.strictEqual(
+            harmonizeNewLines(additionalTextEdits![0]?.newText),
+            `${indent}import { blubb } from '../definitions';${newLine}`
+        );
+
+        assert.deepEqual(
+            additionalTextEdits![0]?.range,
+            Range.create(Position.create(2, 0), Position.create(2, 0))
+        );
+    });
+
     it('resolve auto import completion (importing in same line as first import)', async () => {
         const { completionProvider, document } = setup('importcompletions3.svelte');
 
@@ -1238,7 +1261,7 @@ describe('CompletionProviderImpl', function () {
                 newText: '{ blubb$1 } from "../definitions";',
                 range: {
                     end: {
-                        character: 15,
+                        character: 14,
                         line: 1
                     },
                     start: {

@@ -1,0 +1,5 @@
+{
+    "compilerOptions": { "strict": true, "types": ["svelte"] },
+    "include": ["root/**/*"],
+    "contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "extensions": [".svelte"] }]
+}

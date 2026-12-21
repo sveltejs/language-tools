@@ -2,6 +2,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sade from 'sade';
 import { URI } from 'vscode-uri';
+import {
+    getImpliedTypeScript7,
+    getTsgoTypeScript,
+    ImpliedTypeScript7,
+    isSupportedTypeScript7,
+    parseVersion
+} from './typescriptVersions';
 
 export interface SvelteCheckCliOptions {
     workspaceUri: URI;
@@ -11,6 +18,8 @@ export interface SvelteCheckCliOptions {
     incremental: boolean;
     tsgo: boolean;
     tsgoExperimental: boolean;
+    /** Native TypeScript 7.1+ with content mappers, selected automatically or by --tsgo. */
+    useTs7: boolean;
     tsconfig?: string;
     config?: string;
     filePathsToIgnore: string[];
@@ -39,17 +48,17 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .option('--preserveWatchOutput', 'Do not clear the screen in watch mode', false)
         .option(
             '--incremental',
-            'Use incremental checks with a disk cache of svelte2tsx outputs. Requires writing transpiled Svelte files to disk (.svelte-kit if available, else .svelte-check)',
+            'Cache TypeScript build-info, Svelte/CSS diagnostics and transformed Svelte files on disk. Uses .svelte-kit/.svelte-check if available, then node_modules/.svelte-check with TypeScript 7.1+, otherwise .svelte-check.',
             false
         )
         .option(
             '--tsgo',
-            'Use tsgo for TypeScript diagnostics. Requires writing transpiled Svelte files to disk (.svelte-kit if available, else .svelte-check)',
+            'Check with TypeScript 7 installed as `@typescript/native`, `@typescript/native-preview`, or `tsrs`. TypeScript 7.1+ uses content mappers; TypeScript 7.0 uses the legacy generated-source backend and still needs TypeScript 5 or 6 as `typescript`. With TypeScript 7.1+ as the primary `typescript`, this mode is automatic.',
             false
         )
         .option(
             '--tsgo-experimental-api',
-            'Use tsgo for TypeScript diagnostics with the experimental API. Cannot be used with --incremental or --tsgo. Experimental feature, might break without warning.',
+            'Legacy: TypeScript diagnostics from TypeScript 7 installed as `@typescript/native` through its API, with TypeScript 5 or 6 still needed as `typescript`. Does not support content mappers. For content-mapper checking with TypeScript 7.1+, use --tsgo instead. Cannot be used with --incremental or --tsgo. Experimental feature, might break without warning.',
             false
         )
         .option(
@@ -58,7 +67,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         )
         .option(
             '--config',
-            'Pass a path to a svelte.config or vite.config file. The path can be relative to the workspace path or absolute. Use this when your config file has a non-standard name or location. If there are any Svelte config files below this config file, they will be ignored.'
+            "Pass a path to a svelte.config or vite.config file. The path can be relative to the workspace path or absolute. Use this when your config file has a non-standard name or location. With TypeScript 5/6, Svelte config files below this config file are ignored. With TypeScript 7.1+, all projects in this config file's directory tree use it, ignoring nearer configs; projects outside that tree resolve their own/ancestor config normally."
         )
         .option(
             '--no-tsconfig',
@@ -94,9 +103,21 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
             const workspaceUri = getWorkspaceUri(opts);
             const tsconfig = getTsconfig(opts, workspaceUri.fsPath);
             const config = getConfig(opts, workspaceUri.fsPath);
+            const projectDirectory = tsconfig ? path.dirname(tsconfig) : workspaceUri.fsPath;
+            const impliedTypeScript7 = getImpliedTypeScript7(projectDirectory);
+            const native = opts.tsgo ? getTsgoTypeScript(projectDirectory) : undefined;
+            const selectedTypeScript7 =
+                impliedTypeScript7 ??
+                (native && isSupportedTypeScript7(parseVersion(native.version))
+                    ? native
+                    : undefined);
+            const useTs7 = !!selectedTypeScript7;
 
             if (opts.ignore && tsconfig) {
                 throwError('`--ignore` only has an effect when using `--no-tsconfig`');
+            }
+            if (useTs7) {
+                validateTs7Options(opts, tsconfig, selectedTypeScript7!);
             }
 
             cb({
@@ -113,13 +134,34 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
                 compilerWarnings: getCompilerWarnings(opts),
                 diagnosticSources: getDiagnosticSources(opts),
                 threshold: getThreshold(opts),
-                tsgoExperimental: !!opts['tsgo-experimental-api']
+                tsgoExperimental: !!opts['tsgo-experimental-api'],
+                useTs7
             });
         });
 
     prog.parse(process.argv, {
         unknown: (arg) => `Unknown option ${arg}`
     });
+}
+
+function validateTs7Options(
+    opts: Record<string, any>,
+    tsconfig: string | undefined,
+    typescript: ImpliedTypeScript7
+) {
+    const reason = `With TypeScript ${typescript.version} (${typescript.moduleName}), svelte-check uses its TypeScript 7 content-mapper backend, which`;
+    const conflicting = ['tsgo-experimental-api'].filter((option) => opts[option]);
+    if (opts['no-tsconfig'] || process.argv.includes('--no-tsconfig')) {
+        conflicting.push('no-tsconfig');
+    }
+    if (conflicting.length) {
+        throwError(
+            `${reason} cannot be used with ${conflicting.map((option) => '--' + option).join(', ')}`
+        );
+    }
+    if (!tsconfig) {
+        throwError(`${reason} requires a tsconfig/jsconfig file`);
+    }
 }
 
 const outputFormats = ['human', 'human-verbose', 'machine', 'machine-verbose'] as const;

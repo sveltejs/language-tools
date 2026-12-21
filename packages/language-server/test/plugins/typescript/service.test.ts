@@ -22,6 +22,7 @@ describe('service', () => {
         const rootUris = [pathToUrl(testDir)];
         const lsDocumentContext: LanguageServiceDocumentContext = {
             isSvelteCheck: false,
+            getIsTrusted: () => true,
             ambientTypesSource: 'svelte2tsx',
             createDocument(fileName, content) {
                 return Document.createForTest(pathToUrl(fileName), content);

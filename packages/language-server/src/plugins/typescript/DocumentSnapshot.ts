@@ -177,10 +177,14 @@ export namespace DocumentSnapshot {
         if (svelteTypesPattern.test(filePath)) {
             const startIdx = originalText.indexOf(`declare module '*.svelte' {`);
             const endIdx = originalText.indexOf(`\n}`, startIdx + 1) + 2;
-            originalText =
-                originalText.substring(0, startIdx) +
-                ' '.repeat(endIdx - startIdx) +
-                originalText.substring(endIdx);
+            // The native svelte-check backend may already have removed this block on disk.
+            // Without the guard, startIdx === -1 would blank an unrelated first declaration.
+            if (startIdx !== -1 && endIdx > startIdx) {
+                originalText =
+                    originalText.substring(0, startIdx) +
+                    ' '.repeat(endIdx - startIdx) +
+                    originalText.substring(endIdx);
+            }
         } else if (shimsPattern.test(filePath)) {
             // If not present, the LS uses an older version of svelte2tsx
             if (originalText.includes('// -- start svelte-ls-remove --')) {

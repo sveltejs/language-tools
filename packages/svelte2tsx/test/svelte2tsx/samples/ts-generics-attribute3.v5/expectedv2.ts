@@ -3,7 +3,8 @@
     import {} from ''
 function $$render<T>() {
 
-;type $$ComponentProps =  {a: T};    
+
+ type $$ComponentProps =  {a: T};    
     let {}:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props()
 ;
 async () => {};

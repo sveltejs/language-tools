@@ -147,6 +147,7 @@ export function __resetCache() {
 
 export interface LanguageServiceDocumentContext {
     isSvelteCheck: boolean;
+    getIsTrusted: () => boolean;
     ambientTypesSource: string;
     transformOnTemplateError: boolean;
     createDocument: (fileName: string, content: string) => Document;
@@ -1293,12 +1294,18 @@ async function createLanguageService(
     }
 
     function getSvelteShimFiles() {
+        // A workspace-controlled destination can point outside the project through symlinks.
+        // Without a destination hint, the helper returns the bundled declaration paths in place.
+        const hiddenFolderPath =
+            !docContext.isSvelteCheck && docContext.getIsTrusted()
+                ? tsconfigPath || workspacePath
+                : undefined;
         const svelteTsxFiles = internalHelpers.get_global_types(
             tsSystem,
             sveltePackageInfo.version.major === 3,
             sveltePackageInfo.path,
             svelteTsPath,
-            docContext.isSvelteCheck ? undefined : tsconfigPath || workspacePath
+            hiddenFolderPath
         );
         const pathToOriginalCasing = new Map<string, string>();
         for (const file of svelteTsxFiles) {

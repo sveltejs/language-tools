@@ -1,12 +1,23 @@
-import ts from 'typescript';
+import type ts from 'typescript';
 import { VSCodeEmmetConfig } from '@vscode/emmet-helper';
 import { importPrettier } from './importPackage';
 import { Document } from './lib/documents';
 import { returnObjectIfHasKeys } from './utils';
 import path from 'path';
+import { EOL } from 'os';
 import { FileMap } from './lib/documents/fileCollection';
 import { ClientCapabilities } from 'vscode-languageserver-protocol';
 import { defu } from 'defu';
+import { TsLocals, tsLocals } from './plugins/typescript-go/localization';
+
+// Values of TypeScript enums, inlined so that loading the config doesn't load TypeScript
+// (the TypeScript 7 path of svelte-check uses the config, too)
+const IndentStyleSmart = 2 as ts.IndentStyle.Smart;
+const SemicolonPreferenceIgnore = 'ignore' as ts.SemicolonPreference.Ignore;
+const SemicolonPreferenceInsert = 'insert' as ts.SemicolonPreference.Insert;
+const SemicolonPreferenceRemove = 'remove' as ts.SemicolonPreference.Remove;
+const ScriptKindTS = 3 as ts.ScriptKind.TS;
+const ScriptKindTSX = 4 as ts.ScriptKind.TSX;
 
 /**
  * Default config for the language server.
@@ -214,6 +225,7 @@ export interface TSUserConfig {
 
 interface TsJsSharedConfig {
     hover?: { maximumLength?: number };
+    locale?: string | undefined;
 }
 
 /**
@@ -350,6 +362,8 @@ export class LSConfigManager {
     private htmlConfig: HTMLConfig | undefined;
     private isTrusted = true;
     private clientCapabilities: ClientCapabilities | undefined;
+    private clientLocale: string | undefined;
+    private tsLocale: TsLocals = '';
 
     constructor() {
         this._updateTsUserPreferences('javascript', {});
@@ -460,8 +474,39 @@ export class LSConfigManager {
                 this.rawTsUserConfig[lang] = config[lang];
             }
         });
+        this.updateTsLocale(config['js/ts']?.locale);
         this.notifyListeners();
         this.resolvedAutoImportExcludeCache.clear();
+    }
+
+    private updateTsLocale(localeConfig: string | undefined): void {
+        let locale =
+            localeConfig === 'auto' ? this.clientLocale : localeConfig || this.clientLocale;
+
+        if (!locale || locale === 'en') {
+            this.tsLocale = '';
+            return;
+        }
+        const parsed = new Intl.Locale(locale);
+        // ignore script subtag
+        const normalized = parsed.language + '-' + parsed.region;
+        if (tsLocals.includes(normalized as TsLocals)) {
+            this.tsLocale = normalized as TsLocals;
+            return;
+        }
+
+        const withoutRegion = parsed.language + '-';
+        const fallback = tsLocals.find((loc) => loc.startsWith(withoutRegion));
+        if (fallback) {
+            this.tsLocale = fallback as TsLocals;
+            return;
+        }
+
+        this.tsLocale = '';
+    }
+
+    getTsLocale(): TsLocals {
+        return this.tsLocale;
     }
 
     /**
@@ -566,7 +611,10 @@ export class LSConfigManager {
             this.resolvedAutoImportExcludeCache.get(normalizedWorkspacePath);
 
         if (!autoImportFileExcludePatterns) {
-            const version = ts.version.split('.');
+            // Only used by the TypeScript 6 language service, which has TypeScript loaded already.
+            // A lazy require, so that loading the config doesn't load TypeScript.
+            const { version: tsVersion }: typeof ts = require('typescript');
+            const version = tsVersion.split('.');
             const major = parseInt(version[0]);
             const minor = parseInt(version[1]);
 
@@ -657,7 +705,7 @@ export class LSConfigManager {
             indentSize: 4,
             tabSize: 4,
             convertTabsToSpaces: true,
-            indentStyle: ts.IndentStyle.Smart,
+            indentStyle: IndentStyleSmart,
             insertSpaceAfterConstructor: false,
             insertSpaceAfterCommaDelimiter: true,
             insertSpaceAfterSemicolonInForStatements: true,
@@ -672,7 +720,7 @@ export class LSConfigManager {
             placeOpenBraceOnNewLineForFunctions: false,
             placeOpenBraceOnNewLineForControlBlocks: false,
             trimTrailingWhitespace: true,
-            semicolons: ts.SemicolonPreference.Ignore,
+            semicolons: SemicolonPreferenceIgnore,
 
             // Override TypeScript's default because VSCode default to true
             // Also this matches the style of prettier
@@ -693,7 +741,7 @@ export class LSConfigManager {
     ): Promise<ts.FormatCodeSettings> {
         const filePath = document.getFilePath();
         const configLang =
-            scriptKind === ts.ScriptKind.TS || scriptKind === ts.ScriptKind.TSX
+            scriptKind === ScriptKindTS || scriptKind === ScriptKindTSX
                 ? 'typescript'
                 : 'javascript';
 
@@ -704,10 +752,13 @@ export class LSConfigManager {
         }
 
         const prettierConfig = this.getMergedPrettierConfig(
-            await importPrettier(filePath).resolveConfig(
-                filePath,
-                this.getPrettierConfigLoadingOptions()
-            )
+            // Resolving even a JSON config can load workspace code through shared configs.
+            this.getIsTrusted()
+                ? await importPrettier(filePath).resolveConfig(
+                      filePath,
+                      this.getPrettierConfigLoadingOptions()
+                  )
+                : null
         );
         const useSemicolons = prettierConfig.semi ?? true;
         const documentUseLf =
@@ -720,13 +771,11 @@ export class LSConfigManager {
         return {
             ...tsFormatCodeOptions,
 
-            newLineCharacter: documentUseLf ? '\n' : ts.sys.newLine,
+            newLineCharacter: documentUseLf ? '\n' : EOL,
             baseIndentSize: prettierConfig.svelteIndentScriptAndStyle === false ? 0 : indentSize,
             indentSize,
             convertTabsToSpaces: !prettierConfig.useTabs,
-            semicolons: useSemicolons
-                ? ts.SemicolonPreference.Insert
-                : ts.SemicolonPreference.Remove,
+            semicolons: useSemicolons ? SemicolonPreferenceInsert : SemicolonPreferenceRemove,
             tabSize: indentSize
         };
     }
@@ -745,6 +794,10 @@ export class LSConfigManager {
     updateClientCapabilities(clientCapabilities: ClientCapabilities) {
         this.clientCapabilities = clientCapabilities;
         this.notifyListeners();
+    }
+
+    setClientLocale(clientLocale: string | undefined) {
+        this.clientLocale = clientLocale;
     }
 
     getClientCapabilities() {

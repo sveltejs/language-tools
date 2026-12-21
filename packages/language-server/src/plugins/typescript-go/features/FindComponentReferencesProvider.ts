@@ -1,167 +1,227 @@
-import { TsApiService } from '../TsApiService';
-import { FindComponentReferencesProvider } from '../../interfaces';
-import { Location } from 'vscode-languageserver-types';
-import { tsApiAsync, tsAst } from '../types';
-import { isNotNullOrUndefined } from '../../../utils';
 import { CancellationToken } from 'vscode-languageserver-protocol';
-import { getDeclarationFromName, waitWithCancellation } from './utils';
+import { Location } from 'vscode-languageserver-types';
+import { isNotNullOrUndefined, pathToUrl } from '../../../utils';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
+import { TsApiService } from '../TsApiService';
+import type { tsAst } from '../types';
 
-export class TsGoComponentReferenceProvider implements FindComponentReferencesProvider {
-    private readonly tsApiService: TsApiService;
-
-    constructor(tsApiService: TsApiService) {
-        this.tsApiService = tsApiService;
-    }
-
-    async findComponentReferences(uri: string): Promise<Location[] | null> {
-        return this.findComponentReferencesWorker(uri, { includeDeclaration: true });
-    }
-
-    async findComponentReferencesForCodeLens(
-        uri: string,
-        cancellationToken: CancellationToken | undefined
-    ): Promise<Location[] | null> {
-        return this.findComponentReferencesWorker(uri, {
-            includeDeclaration: false,
-            cancellationToken
-        });
-    }
-
-    private async findComponentReferencesWorker(
-        uri: string,
-        options: {
-            includeDeclaration: boolean;
-            cancellationToken?: CancellationToken | undefined;
+export async function findComponentReferences(
+    tsApiService: TsApiService,
+    uri: string,
+    includeDeclaration: boolean,
+    cancellationToken?: CancellationToken
+): Promise<Location[] | null> {
+    const ast = tsApiService.astModule;
+    const result = await tsApiService.withSourceFile(uri, async (project, file) => {
+        if (cancellationToken?.isCancellationRequested) {
+            return null;
         }
-    ): Promise<Location[] | null> {
-        const result = await this.tsApiService.withSourceFile(uri, async (project, file) => {
-            if (options.cancellationToken?.isCancellationRequested) {
-                return null;
-            }
-
-            const node = this.findDefinitionNode(file);
-            if (!node) {
-                return null;
-            }
-
-            const refs = await project.languageService.getReferencedSymbolsForNode(
-                node,
-                node.getStart()
-            );
-            if (options.cancellationToken?.isCancellationRequested) {
-                return null;
-            }
-            const locationPromises: Promise<Location | null>[] = [];
-            const mapper = new TsApiLocationMapper(this.tsApiService.astModule);
-            for (const entry of refs) {
-                const symbol = entry.symbol;
-                const symbolDeclarations = options.includeDeclaration
-                    ? undefined
-                    : await this.resolveDeclaration(symbol, options.cancellationToken);
-
-                if (options.cancellationToken?.isCancellationRequested) {
-                    return null;
-                }
-                for (const ref of entry.references) {
-                    locationPromises.push(
-                        this.toLocation(ref, symbolDeclarations, mapper, options.includeDeclaration)
-                    );
-                }
-            }
-
-            const locations = await waitWithCancellation(
-                locationPromises,
-                options.cancellationToken
-            );
-            return locations.filter(isNotNullOrUndefined);
-        });
-        return result ?? null;
-    }
-
-    private async resolveDeclaration(
-        symbol: tsApiAsync.Symbol | undefined,
-        cancelationToken?: CancellationToken | undefined
-    ) {
-        const declarations = await waitWithCancellation(
-            symbol?.declarations?.map((v) => v.resolve()) || [],
-            cancelationToken
-        );
-        return declarations.filter(isNotNullOrUndefined);
-    }
-
-    private findDefinitionNode(file: tsAst.SourceFile) {
-        const astModule = this.tsApiService.astModule;
-        for (const statement of file?.statements || []) {
-            if (
-                astModule.isClassDeclaration(statement) &&
-                statement.modifierFlags & astModule.ModifierFlags.Default
-            ) {
-                return statement.name;
-            }
-
-            if (
-                astModule.isExportAssignment(statement) &&
-                astModule.isIdentifier(statement.expression)
-            ) {
-                return statement.expression;
-            }
-        }
-        return null;
-    }
-
-    private async toLocation(
-        nodeHandle: tsApiAsync.NodeHandle,
-        symbolDeclaration: tsAst.Node[] | undefined,
-        mapper: TsApiLocationMapper,
-        includeDeclaration: boolean
-    ): Promise<Location | null> {
-        const node = await nodeHandle.resolve();
+        const node = findDefinitionNode(ast, file);
         if (!node) {
             return null;
         }
-        if (!includeDeclaration && this.isDeclarationOfSymbol(symbolDeclaration, node)) {
-            return null;
-        }
-
-        // Undefined for references in generated code (e.g. svelte2tsx's hidden helpers), which
-        // otherwise map to an insertion point with "none" fidelity
-        const location = mapper.toOriginalLocation(
+        const refs = await project.languageService.getReferencedSymbolsForNode(
             node,
-            this.tsApiService.astModule.SpanMapFeature.References
+            node.getStart()
         );
-        const sourceFile = node.getSourceFile();
-        if (!location || !sourceFile) {
+        if (cancellationToken?.isCancellationRequested) {
             return null;
         }
 
-        if (sourceFile.spanMap) {
-            // svelte2tsx anchors the default export at the start of the file (go-to-definition)
-            const isComponentDef = location.start === 0;
-            if (isComponentDef) {
+        const locationPromises: Promise<Location | null>[] = [];
+        const mapper = new TsApiLocationMapper(ast);
+        for (const entry of refs) {
+            const declarations = includeDeclaration
+                ? undefined
+                : (
+                      await waitWithCancellation(
+                          entry.symbol?.declarations?.map((v) => v.resolve()) ?? [],
+                          cancellationToken
+                      )
+                  ).filter(isNotNullOrUndefined);
+
+            if (cancellationToken?.isCancellationRequested) {
                 return null;
             }
-
-            // Only report start tags. Check the original text: `location.start` is an offset
-            // there, `node.getStart()` one in the virtual code
-            const originalText = sourceFile.originalText;
-            const isEndTag =
-                originalText.charCodeAt(location.start - 1) === 47 /* '/' */ &&
-                originalText.charCodeAt(location.start - 2) === 60; /* '<' */
-            if (isEndTag) {
-                return null;
+            for (const ref of entry.references) {
+                locationPromises.push(
+                    ref.resolve().then((resolved) => {
+                        if (!resolved || isDeclarationOfSymbol(ast, declarations, resolved)) {
+                            return null;
+                        }
+                        const sourceFile = resolved.getSourceFile();
+                        // Undefined for references in generated code (e.g. svelte2tsx's hidden helpers), which
+                        // otherwise map to an insertion point with "none" fidelity
+                        const span =
+                            sourceFile &&
+                            mapper.toOriginalSpan(
+                                sourceFile,
+                                resolved.getStart(),
+                                resolved.end,
+                                ast.SpanMapFeature.References
+                            );
+                        if (!span) {
+                            return null;
+                        }
+                        if (
+                            sourceFile.spanMap &&
+                            // svelte2tsx anchors the default export at the start of the file (go-to-definition),
+                            // and only start tags (not `</Component>`) should be reported
+                            (span.start === 0 ||
+                                (span.start >= 2 &&
+                                    sourceFile.originalText.startsWith('</', span.start - 2)))
+                        ) {
+                            return null;
+                        }
+                        return {
+                            uri: pathToUrl(sourceFile.fileName),
+                            range: mapper.toRange(sourceFile, span.start, span.end)
+                        };
+                    })
+                );
             }
         }
 
-        return { uri: location.uri, range: location.range };
+        return (await waitWithCancellation(locationPromises, cancellationToken)).filter(
+            isNotNullOrUndefined
+        );
+    });
+    return result ?? null;
+}
+
+function findDefinitionNode(ast: typeof tsAst, file: tsAst.SourceFile) {
+    for (const statement of file.statements) {
+        if (
+            ast.isClassDeclaration(statement) &&
+            statement.modifierFlags & ast.ModifierFlags.Default
+        ) {
+            return statement.name;
+        }
+        if (ast.isExportAssignment(statement) && ast.isIdentifier(statement.expression)) {
+            return statement.expression;
+        }
+    }
+    return null;
+}
+
+function isDeclarationOfSymbol(
+    ast: typeof tsAst,
+    symbolDeclarations: tsAst.Node[] | undefined,
+    node: tsAst.Node
+): boolean {
+    if (!symbolDeclarations) {
+        return false;
+    }
+    const declaration = getDeclarationFromName(ast, node);
+    return symbolDeclarations.some((decl) => decl === declaration);
+}
+
+function getDeclarationFromName(ast: typeof tsAst, name: tsAst.Node) {
+    const parent = name.parent;
+    if (!parent) {
+        return undefined;
     }
 
-    private isDeclarationOfSymbol(symbolDeclaration: tsAst.Node[] | undefined, node: tsAst.Node) {
-        if (!symbolDeclaration) {
-            return false;
-        }
+    const { SyntaxKind } = ast;
+    switch (name.kind) {
+        case SyntaxKind.StringLiteral:
+        case SyntaxKind.NoSubstitutionTemplateLiteral:
+        case SyntaxKind.NumericLiteral:
+            if (ast.isComputedPropertyName(parent)) {
+                return parent.parent;
+            }
+            break;
+        case SyntaxKind.Identifier:
+            if (isDeclaration(ast, parent)) {
+                return parent;
+            } else if (ast.isQualifiedName(parent)) {
+                const tag = parent.parent;
+                return ast.isJSDocParameterTag(tag) && tag.name === parent ? tag : undefined;
+            }
+            break;
+        case SyntaxKind.PrivateIdentifier:
+            if (isDeclaration(ast, parent) && parent.name === name) {
+                return parent;
+            }
+            break;
+    }
 
-        const declaration = getDeclarationFromName(this.tsApiService.astModule, node);
-        return symbolDeclaration.some((decl) => decl === declaration);
+    return undefined;
+}
+
+function isDeclaration(
+    ast: typeof tsAst,
+    node: tsAst.Node
+): node is tsAst.Declaration & { name?: tsAst.DeclarationName } {
+    if (node.kind === ast.SyntaxKind.TypeParameter) {
+        return !!node.parent && node.parent.kind !== ast.SyntaxKind.JSDocTemplateTag;
+    }
+
+    const { SyntaxKind } = ast;
+    const kind = node.kind;
+    return (
+        kind === SyntaxKind.ArrowFunction ||
+        kind === SyntaxKind.BindingElement ||
+        kind === SyntaxKind.ClassDeclaration ||
+        kind === SyntaxKind.ClassExpression ||
+        kind === SyntaxKind.ClassStaticBlockDeclaration ||
+        kind === SyntaxKind.Constructor ||
+        kind === SyntaxKind.EnumDeclaration ||
+        kind === SyntaxKind.EnumMember ||
+        kind === SyntaxKind.ExportSpecifier ||
+        kind === SyntaxKind.FunctionDeclaration ||
+        kind === SyntaxKind.FunctionExpression ||
+        kind === SyntaxKind.GetAccessor ||
+        kind === SyntaxKind.ImportClause ||
+        kind === SyntaxKind.ImportEqualsDeclaration ||
+        kind === SyntaxKind.ImportSpecifier ||
+        kind === SyntaxKind.InterfaceDeclaration ||
+        kind === SyntaxKind.JsxAttribute ||
+        kind === SyntaxKind.MethodDeclaration ||
+        kind === SyntaxKind.MethodSignature ||
+        kind === SyntaxKind.ModuleDeclaration ||
+        kind === SyntaxKind.NamespaceExportDeclaration ||
+        kind === SyntaxKind.NamespaceImport ||
+        kind === SyntaxKind.NamespaceExport ||
+        kind === SyntaxKind.Parameter ||
+        kind === SyntaxKind.PropertyAssignment ||
+        kind === SyntaxKind.PropertyDeclaration ||
+        kind === SyntaxKind.PropertySignature ||
+        kind === SyntaxKind.SetAccessor ||
+        kind === SyntaxKind.ShorthandPropertyAssignment ||
+        kind === SyntaxKind.TypeAliasDeclaration ||
+        kind === SyntaxKind.VariableDeclaration ||
+        kind === SyntaxKind.JSDocTypedefTag ||
+        kind === SyntaxKind.JSDocCallbackTag ||
+        kind === SyntaxKind.JSDocPropertyTag ||
+        kind === SyntaxKind.NamedTupleMember
+    );
+}
+
+async function waitWithCancellation<T>(
+    promises: Promise<T>[],
+    cancellationToken: CancellationToken | undefined
+): Promise<T[]> {
+    if (cancellationToken == null) {
+        return await Promise.all(promises);
+    }
+    if (cancellationToken.isCancellationRequested) {
+        return [];
+    }
+
+    const all = Promise.all(promises);
+    // After a cancellation the API snapshot is released while requests may still be in flight.
+    // Their failures don't matter anymore, but must not become unhandled rejections.
+    all.catch(() => {});
+    let listener: { dispose(): void } | undefined;
+    try {
+        return await Promise.race([
+            all,
+            new Promise<T[]>((resolve) => {
+                listener = cancellationToken.onCancellationRequested(() => resolve([]));
+            })
+        ]);
+    } finally {
+        listener?.dispose();
     }
 }

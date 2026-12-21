@@ -75,7 +75,7 @@ export function createRenderFunction({
     if (scriptTag) {
         //I couldn't get magicstring to let me put the script before the <> we prepend during conversion of the template to jsx, so we just close it instead
         const scriptTagEnd = htmlx.lastIndexOf('>', scriptTag.content.start) + 1;
-        str.overwrite(scriptTag.start, scriptTag.start + 1, ';');
+        str.overwrite(scriptTag.start, scriptTag.start + 1, ';', { contentOnly: true });
         if (generics.genericsAttr) {
             let start = generics.genericsAttr.value[0].start;
             let end = generics.genericsAttr.value[0].end;

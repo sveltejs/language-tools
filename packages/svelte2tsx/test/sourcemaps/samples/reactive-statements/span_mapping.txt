@@ -39,19 +39,25 @@
 -                                                  ;
 #
 >    ;() => {$: if (bar) ++foo}
+#            ~ [Ignore]
 #^^^^ [Verbatim] => 58-60
 -
 -╚
-#            ^^^^^^^^^^^^^^^^^ [Verbatim] => 60-77
--            $:•if•(bar)•++foo
+#            ^ [Verbatim] => 60-61
+-            $
+#             ^^^^^^^^^^^^^^^^ [Verbatim] => 61-77
+-             :•if•(bar)•++foo
 #                             ^ [Atom] => 77-78
 -
 -
 >    ;() => {$: { if (foo) bar(); }}
+#            ~ [Ignore]
 #^^^^ [Verbatim] => 78-79
 -╚
-#            ^^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 79-101
--            $:•{•if•(foo)•bar();•}
+#            ^ [Verbatim] => 79-80
+-            $
+#             ^^^^^^^^^^^^^^^^^^^^^ [Verbatim] => 80-101
+-             :•{•if•(foo)•bar();•}
 #                                  ^ [Atom] => 101-102
 -
 -
@@ -63,7 +69,7 @@
 -<
 >return { props: {prop: prop}, slots: {}, events: {} }}
 >
->export default class Input__SvelteComponent_ extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(__sveltets_2_with_any_event($$render()))) {
-#                     ^^^^^^^^^^^^^^^^^^^^^^^ [Atom],[Definition] => 0-0
+>export default class Input extends __sveltets_2_createSvelte2TsxComponent(__sveltets_2_partial(__sveltets_2_with_any_event($$render()))) {
+#                     ^^^^^ [Atom],[Definition] => 0-0
 -
 >}

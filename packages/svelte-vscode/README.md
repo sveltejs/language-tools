@@ -88,6 +88,31 @@ If enabled you can see the logging in the output channel near the integrated ter
 
 Settings to toggle specific features of the extension. The full list of all settings [is here](/packages/language-server/README.md#List-of-settings).
 
+### TypeScript 7 (experimental)
+
+With the TypeScript 7 extension (`TypeScriptTeam.native-preview` 1.0.2 or newer) and `js/ts.experimental.useTsgo` enabled, TypeScript 7 can provide TypeScript features in Svelte files directly via `@sveltejs/ts-content-mapper`. This requires TypeScript 7.1+ (as `typescript` or `@typescript/native`) and `@sveltejs/ts-content-mapper` installed in your project and registered in `tsconfig.json`:
+
+```jsonc
+"contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }]
+```
+
+When active, the Svelte language server disables its own TypeScript features and continues handling Svelte, HTML, and CSS.
+
+#### Differences in TypeScript 7 mode
+
+-   **Formatting**: Set `"[svelte]": { "editor.defaultFormatter": "svelte.svelte-vscode" }` in VS Code settings, since the TypeScript 7 extension also registers a formatter for Svelte files.
+-   **Import updates on rename/move**: Updates to imports inside `.svelte` files are handled by this extension for relative imports within loaded TypeScript 7 projects (aliases like `$lib/...` and query imports like `?raw` are not updated).
+-   **SvelteKit route files**: Files like `+page.ts` are not typed implicitly; annotate them with types from `./$types` (e.g. `export const load: PageLoad = ...`).
+-   **Code actions**: Fewer quick fixes and refactorings are available than in TypeScript 6 mode.
+-   **Svelte config resolution**: Uses the Svelte config of the file's TypeScript project rather than the config nearest to the file.
+
+#### Workspace detection
+
+TypeScript 7 mode is enabled workspace-wide when a `tsconfig*.json` or `jsconfig*.json` (or a config it extends) configures the Svelte content mapper.
+
+-   If you edit an extended config with a non-standard name (e.g. `base.json`), run "Svelte: Restart Language Server".
+-   In a monorepo with a hoisted `node_modules`, open the monorepo root so TypeScript 7 can resolve `@sveltejs/ts-content-mapper`.
+
 ### Usage with Yarn 2 PnP
 
 1. Run `yarn add -D svelte-language-server` to install svelte-language-server as a dev dependency

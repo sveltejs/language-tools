@@ -11,10 +11,11 @@ import {
     TextEdit,
     WorkspaceEdit
 } from 'vscode-languageserver';
-import { normalizeUri } from '../../../utils';
-import { OriginalLocation, TsApiLocationMapper } from '../TsApiLocationMapper';
+import { isNotNullOrUndefined, isPositionEqual, normalizeUri } from '../../../utils';
+import { TsApiLocationMapper } from '../TsApiLocationMapper';
 import { TsApiService } from '../TsApiService';
 import type { tsApiAsync, tsAst } from '../types';
+import { dedupeBy } from '../utils';
 
 /** Has to match the extension's `$store` rename middleware */
 export const StoreBindingRequest = '$/tsgoStoreBinding';
@@ -33,35 +34,35 @@ export interface RequestContext {
 
 /** `let $store = __sveltets_2_store_get(store)`, the hidden declaration of a `$store` subscription */
 export interface Subscription {
-    /** The `$store` variable */
-    declaration: tsAst.VariableDeclaration & { name: tsAst.Identifier };
+    /** The `$store` variable name */
+    name: tsAst.Identifier;
     /** The `store` argument */
     store: tsAst.Identifier;
 }
 
 type DefinitionResult = Location | Location[] | LocationLink[] | null;
 
-/** `declaration` if it's the hidden `let $store = __sveltets_2_store_get(store)` */
-function asSubscription(ast: typeof tsAst, declaration: tsAst.Node): Subscription | undefined {
+/** `node` if it's the hidden `let $store = __sveltets_2_store_get(store)` */
+function asSubscription(ast: typeof tsAst, node: tsAst.Node): Subscription | undefined {
     if (
-        !ast.isVariableDeclaration(declaration) ||
-        !ast.isIdentifier(declaration.name) ||
-        !declaration.initializer ||
-        !ast.isCallExpression(declaration.initializer)
+        !ast.isVariableDeclaration(node) ||
+        !ast.isIdentifier(node.name) ||
+        !node.initializer ||
+        !ast.isCallExpression(node.initializer)
     ) {
         return undefined;
     }
-    const call = declaration.initializer;
-    const store = call.arguments[0];
+    const { expression, arguments: args } = node.initializer;
+    const store = args[0];
     if (
-        !ast.isIdentifier(call.expression) ||
-        call.expression.text !== storeGetName ||
+        !ast.isIdentifier(expression) ||
+        expression.text !== storeGetName ||
         !store ||
         !ast.isIdentifier(store)
     ) {
         return undefined;
     }
-    return { declaration: declaration as Subscription['declaration'], store };
+    return { name: node.name, store };
 }
 
 /** The subscription whose store argument is `node` */
@@ -69,10 +70,26 @@ export function subscriptionOfArgument(
     ast: typeof tsAst,
     node: tsAst.Node
 ): Subscription | undefined {
-    const call = node.parent;
-    const declaration = call?.parent;
+    const declaration = node.parent?.parent;
     const subscription = declaration && asSubscription(ast, declaration);
     return subscription && sameNode(subscription.store, node) ? subscription : undefined;
+}
+
+/** Resolves each entry's definition and references concurrently (definition is also resolved when unused so stale snapshots fail closed) */
+async function getResolvedReferenceEntries(ctx: RequestContext, node: tsAst.Node) {
+    const entries = await ctx.project.languageService.getReferencedSymbolsForNode(
+        node,
+        node.getStart()
+    );
+    return Promise.all(
+        entries.map(async (entry) => {
+            const [definition, references] = await Promise.all([
+                entry.definition.resolve(),
+                resolveAll(entry.references)
+            ]);
+            return { definition, references };
+        })
+    );
 }
 
 /**
@@ -80,15 +97,15 @@ export function subscriptionOfArgument(
  * drops out). With a `feature`, only the usages that feature may see, like in TS7's LSP.
  */
 export async function findSubscriptionUsages(
-    ast: typeof tsAst,
     ctx: RequestContext,
     subscription: Subscription,
     feature?: tsAst.SpanMapFeature
-): Promise<OriginalLocation[]> {
-    const references = await getReferences(ast, ctx, subscription.declaration.name);
-    return references
-        .map(({ node }) => ctx.mapper.toOriginalLocation(node, feature))
-        .filter((location): location is OriginalLocation => !!location);
+): Promise<Location[]> {
+    const entries = await getResolvedReferenceEntries(ctx, subscription.name);
+    return entries
+        .flatMap((entry) => entry.references)
+        .map((node) => ctx.mapper.toOriginalLocation(node, feature))
+        .filter(isNotNullOrUndefined);
 }
 
 /**
@@ -111,37 +128,11 @@ async function findSubscriptions(
     const references = await resolveAll(
         entries
             .flatMap((entry) => entry.references)
-            .filter((reference) => isSvelteFile(reference.path))
+            .filter((reference) => reference.path.endsWith('.svelte'))
     );
     return references
         .map((reference) => subscriptionOfArgument(ast, reference))
-        .filter((s): s is Subscription => !!s);
-}
-
-/** All references of the symbol of `node`, resolved. Fetches the AST of every file with a reference */
-async function getReferences(
-    ast: typeof tsAst,
-    ctx: RequestContext,
-    node: tsAst.Node
-): Promise<Array<{ node: tsAst.Node; isDefinition: boolean }>> {
-    const entries = await ctx.project.languageService.getReferencedSymbolsForNode(
-        node,
-        node.getStart()
-    );
-    const result = await Promise.all(
-        entries.map(async (entry) => {
-            const [definition, references] = await Promise.all([
-                entry.definition.resolve(),
-                resolveAll(entry.references)
-            ]);
-            const definitionName = definition && getDeclarationName(ast, definition);
-            return references.map((reference) => ({
-                node: reference,
-                isDefinition: !!definitionName && sameNode(definitionName, reference)
-            }));
-        })
-    );
-    return result.flat();
+        .filter(isNotNullOrUndefined);
 }
 
 /**
@@ -191,14 +182,16 @@ export class TsgoStores {
                 // From a store: TS7 has everything but the `$store` usages. Other identifiers have
                 // no subscriptions, TS7's answer is complete
                 const subscriptions = await findSubscriptions(this.ast, ctx, identifier);
-                const usages = await Promise.all(subscriptions.map((s) => this.findUsages(ctx, s)));
-                return subscriptions.length ? usages.flat() : undefined;
+                return subscriptions.length ? this.findAllUsages(ctx, subscriptions) : undefined;
             }
         );
         if (!references) {
             return result;
         }
-        return dedupeLocations([...(result ?? []), ...references]);
+        return dedupeBy([...(result ?? []), ...references], (loc) => [
+            normalizeUri(loc.uri),
+            loc.range
+        ]);
     }
 
     /** TS7 finds nothing for `$store`, so go where `store` goes */
@@ -206,17 +199,15 @@ export class TsgoStores {
         params: TextDocumentPositionParams,
         result: DefinitionResult
     ): Promise<DefinitionResult> {
-        const isEmpty = !result || (Array.isArray(result) && !result.length);
-        if (!isEmpty || !isSvelteFile(params.textDocument.uri)) {
+        if (result && (!Array.isArray(result) || result.length)) {
             return result;
         }
-        const links = await this.withIdentifier(
+        const links = await this.withSubscription(
             params,
             this.ast.SpanMapFeature.Definition,
-            async (ctx, identifier) => {
-                const subscription = await this.getSubscriptionAt(ctx, identifier);
-                const origin = subscription && ctx.mapper.toOriginalLocation(identifier);
-                if (!subscription || !origin) {
+            async (ctx, identifier, subscription) => {
+                const origin = ctx.mapper.toOriginalLocation(identifier);
+                if (!origin) {
                     return undefined;
                 }
                 const checker = ctx.project.checker;
@@ -224,10 +215,9 @@ export class TsgoStores {
                 if (symbol && symbol.flags & this.api.apiModule.SymbolFlags.Alias) {
                     symbol = await checker.getAliasedSymbol(symbol);
                 }
-                const declarations = await resolveAll(symbol?.declarations);
-                return declarations
+                return (await resolveAll(symbol?.declarations))
                     .map((declaration) => this.toLocationLink(ctx, declaration, origin.range))
-                    .filter((link): link is LocationLink => !!link);
+                    .filter(isNotNullOrUndefined);
             }
         );
         return links?.length ? links : result;
@@ -238,15 +228,11 @@ export class TsgoStores {
         params: PrepareRenameParams,
         result: PrepareRenameResult | null
     ): Promise<PrepareRenameResult | null> {
-        if (!isSvelteFile(params.textDocument.uri)) {
-            return result;
-        }
-        const prepared = await this.withIdentifier(
+        const prepared = await this.withSubscription(
             params,
             this.ast.SpanMapFeature.Rename,
             async (ctx, identifier) => {
-                const subscription = await this.getSubscriptionAt(ctx, identifier);
-                const location = subscription && ctx.mapper.toOriginalLocation(identifier);
+                const location = ctx.mapper.toOriginalLocation(identifier);
                 if (!location) {
                     return undefined;
                 }
@@ -267,16 +253,10 @@ export class TsgoStores {
      * document), because TS7's rename of a `$store` breaks the code.
      */
     async getStoreBinding(params: TextDocumentPositionParams): Promise<StoreBinding | null> {
-        if (!isSvelteFile(params.textDocument.uri)) {
-            return null;
-        }
-        const binding = await this.withIdentifier(
+        const binding = await this.withSubscription(
             params,
             this.ast.SpanMapFeature.Rename,
-            async (ctx, identifier) => {
-                const subscription = await this.getSubscriptionAt(ctx, identifier);
-                return subscription && (await this.getLocalBinding(ctx, subscription.store));
-            },
+            (ctx, _identifier, subscription) => this.getLocalBinding(ctx, subscription.store),
             true
         );
         return binding ? { uri: binding.uri, position: binding.range.start } : null;
@@ -315,7 +295,12 @@ export class TsgoStores {
                     if (!edits || !renamesLocalBinding) {
                         continue;
                     }
-                    for (const usage of await this.findUsages(ctx, subscription)) {
+                    const usages = await findSubscriptionUsages(
+                        ctx,
+                        subscription,
+                        this.ast.SpanMapFeature.References
+                    );
+                    for (const usage of usages) {
                         if (!edits.some((edit) => sameRange(edit.range, usage.range))) {
                             edits.push({ range: usage.range, newText: '$' + newName });
                         }
@@ -324,6 +309,30 @@ export class TsgoStores {
             }
         );
         return result;
+    }
+
+    private withSubscription<T>(
+        params: TextDocumentPositionParams,
+        feature: tsAst.SpanMapFeature,
+        fn: (
+            ctx: RequestContext,
+            identifier: tsAst.Identifier,
+            subscription: Subscription
+        ) => Promise<T | undefined>,
+        failOnStaleSnapshot = false
+    ): Promise<T | undefined> {
+        if (!params.textDocument.uri.endsWith('.svelte')) {
+            return Promise.resolve(undefined);
+        }
+        return this.withIdentifier(
+            params,
+            feature,
+            async (ctx, identifier) => {
+                const subscription = await this.getSubscriptionAt(ctx, identifier);
+                return subscription && fn(ctx, identifier, subscription);
+            },
+            failOnStaleSnapshot
+        );
     }
 
     private async withIdentifier<T>(
@@ -365,7 +374,7 @@ export class TsgoStores {
         }
         const symbol = await ctx.project.checker.getSymbolAtLocation(identifier);
         const declarations = await resolveAll(symbol?.declarations);
-        return declarations.map((d) => asSubscription(this.ast, d)).find((s) => !!s);
+        return declarations.map((d) => asSubscription(this.ast, d)).find(isNotNullOrUndefined);
     }
 
     /** References of the store `node` refers to, plus the `$store` usages of its subscriptions */
@@ -374,39 +383,42 @@ export class TsgoStores {
         node: tsAst.Node,
         includeDeclaration: boolean
     ): Promise<Location[]> {
-        const references = await getReferences(this.ast, ctx, node);
+        const resolved = await getResolvedReferenceEntries(ctx, node);
         const locations: Location[] = [];
         const subscriptions: Subscription[] = [];
-        for (const reference of references) {
-            const subscription = subscriptionOfArgument(this.ast, reference.node);
-            if (subscription) {
-                subscriptions.push(subscription);
-                continue;
-            }
-            if (!includeDeclaration && reference.isDefinition) {
-                continue;
-            }
-            const location = ctx.mapper.toOriginalLocation(
-                reference.node,
-                this.ast.SpanMapFeature.References
-            );
-            if (location) {
-                locations.push({ uri: location.uri, range: location.range });
+        for (const { definition, references } of resolved) {
+            const definitionName = definition && getDeclarationName(this.ast, definition);
+            for (const reference of references) {
+                const subscription = subscriptionOfArgument(this.ast, reference);
+                if (subscription) {
+                    subscriptions.push(subscription);
+                    continue;
+                }
+                if (!includeDeclaration && definitionName && sameNode(definitionName, reference)) {
+                    continue;
+                }
+                const location = ctx.mapper.toOriginalLocation(
+                    reference,
+                    this.ast.SpanMapFeature.References
+                );
+                if (location) {
+                    locations.push(location);
+                }
             }
         }
-        const usages = await Promise.all(subscriptions.map((s) => this.findUsages(ctx, s)));
-        return [...locations, ...usages.flat()];
+        return [...locations, ...(await this.findAllUsages(ctx, subscriptions))];
     }
 
-    /** The `$store` usages of a subscription, as locations for references and rename */
-    private async findUsages(ctx: RequestContext, subscription: Subscription): Promise<Location[]> {
-        const usages = await findSubscriptionUsages(
-            this.ast,
-            ctx,
-            subscription,
-            this.ast.SpanMapFeature.References
+    private async findAllUsages(
+        ctx: RequestContext,
+        subscriptions: Subscription[]
+    ): Promise<Location[]> {
+        const usages = await Promise.all(
+            subscriptions.map((s) =>
+                findSubscriptionUsages(ctx, s, this.ast.SpanMapFeature.References)
+            )
         );
-        return usages.map(({ uri, range }) => ({ uri, range }));
+        return usages.flat();
     }
 
     /** The local binding of the store `store` (argument of a subscription) in its file */
@@ -422,9 +434,11 @@ export class TsgoStores {
         declaration: tsAst.Node,
         originSelectionRange: Range
     ): LocationLink | undefined {
-        const name = getDeclarationName(this.ast, declaration) ?? declaration;
         const feature = this.ast.SpanMapFeature.Definition;
-        const selection = ctx.mapper.toOriginalLocation(name, feature);
+        const selection = ctx.mapper.toOriginalLocation(
+            getDeclarationName(this.ast, declaration) ?? declaration,
+            feature
+        );
         if (!selection) {
             return undefined;
         }
@@ -446,8 +460,9 @@ function getDeclarationName(ast: typeof tsAst, declaration: tsAst.Node): tsAst.N
 async function resolveAll<T extends tsAst.Node>(
     handles: readonly tsApiAsync.NodeHandle<T>[] | undefined
 ): Promise<T[]> {
-    const nodes = await Promise.all((handles ?? []).map((handle) => handle.resolve()));
-    return nodes.filter((node): node is Awaited<T> => !!node) as T[];
+    return (await Promise.all((handles ?? []).map((h) => h.resolve()))).filter(
+        isNotNullOrUndefined
+    ) as T[];
 }
 
 function sameNode(a: tsAst.Node, b: tsAst.Node) {
@@ -456,10 +471,6 @@ function sameNode(a: tsAst.Node, b: tsAst.Node) {
         a.end === b.end &&
         a.getSourceFile()?.fileName === b.getSourceFile()?.fileName
     );
-}
-
-function isSvelteFile(uriOrPath: string) {
-    return uriOrPath.endsWith('.svelte');
 }
 
 /** The text edits of a workspace edit by normalized uri, as mutable arrays of the edit itself */
@@ -477,22 +488,5 @@ function getTextEdits(edit: WorkspaceEdit): Map<string, TextEdit[]> {
 }
 
 function sameRange(a: Range, b: Range) {
-    return (
-        a.start.line === b.start.line &&
-        a.start.character === b.start.character &&
-        a.end.line === b.end.line &&
-        a.end.character === b.end.character
-    );
-}
-
-function dedupeLocations(locations: Location[]): Location[] {
-    const seen = new Set<string>();
-    return locations.filter((location) => {
-        const key = JSON.stringify([normalizeUri(location.uri), location.range]);
-        if (seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-        return true;
-    });
+    return isPositionEqual(a.start, b.start) && isPositionEqual(a.end, b.end);
 }

@@ -15,6 +15,36 @@ const CLI = path.join(__dirname, 'dist', 'src', 'index.js');
 
 let passed = 0;
 let failed = 0;
+let legacyNativeDirectory;
+
+// These two --tsgo fixtures exercise the TS7.0 generated-source path, not whichever native
+// version is installed for the content-mapper tests. Delegate compilation to the installed bin.
+function legacyNativeHook() {
+    if (legacyNativeDirectory) return path.join(legacyNativeDirectory, 'hook.cjs');
+    legacyNativeDirectory = mkdtempSync(path.join(os.tmpdir(), 'svelte-check-legacy-native-'));
+    const actual = require.resolve('@typescript/native/package.json');
+    const compiler = path.resolve(path.dirname(actual), require(actual).bin.tsc);
+    mkdirSync(path.join(legacyNativeDirectory, 'bin'));
+    writeFileSync(
+        path.join(legacyNativeDirectory, 'bin', 'tsc'),
+        `#!/usr/bin/env node\nimport(${JSON.stringify(require('url').pathToFileURL(compiler).href)}).catch(error => { console.error(error); process.exitCode = 1; });\n`
+    );
+    const packageJson = path.join(legacyNativeDirectory, 'package.json');
+    writeFileSync(
+        packageJson,
+        JSON.stringify({ name: 'typescript', version: '7.0.2', bin: { tsc: './bin/tsc' } })
+    );
+    const hook = path.join(legacyNativeDirectory, 'hook.cjs');
+    writeFileSync(
+        hook,
+        `const Module = require('module');\nconst resolve = Module._resolveFilename;\nModule._resolveFilename = function(request, ...args) {\n    if (request === '@typescript/native/package.json') return ${JSON.stringify(packageJson)};\n    return resolve.call(this, request, ...args);\n};\n`
+    );
+    return hook;
+}
+
+process.on('exit', () => {
+    if (legacyNativeDirectory) rmSync(legacyNativeDirectory, { recursive: true, force: true });
+});
 
 /**
  * @typedef {object} ExpectedError
@@ -51,6 +81,7 @@ function test(name, opts) {
         args.push('--tsgo-experimental-api');
     }
     if (opts.tsgo) {
+        args.unshift('--require', legacyNativeHook());
         args.push('--tsgo');
     }
 
@@ -132,7 +163,11 @@ function test(name, opts) {
  * @param {string} name
  * @param {string} compilerBody Source of the fake `tsgo` executable written into the workspace.
  */
-function testCrashedCompiler(name, compilerBody) {
+function testCrashedCompiler(
+    name,
+    compilerBody,
+    pkgJson = { name: 'typescript', version: '7.0.0', bin: { tsc: './fake-tsgo.js' } }
+) {
     // The compiler binary is resolved from the overlay tsconfig that svelte-check writes
     // inside the workspace, so a fake `@typescript/native-preview` in the workspace's
     // node_modules is picked up instead of the real one.
@@ -151,18 +186,12 @@ function testCrashedCompiler(name, compilerBody) {
         path.join(crashWorkspace, 'src', 'Test.svelte'),
         '<script lang="ts">\n\tlet { label }: { label: string } = $props();\n</script>\n\n<button>{label}</button>\n'
     );
-    writeFileSync(
-        path.join(tsgoPkg, 'package.json'),
-        JSON.stringify({
-            name: 'typescript',
-            version: '7.0.0',
-            bin: { tsc: './fake-tsgo.js' }
-        })
-    );
+    writeFileSync(path.join(tsgoPkg, 'package.json'), JSON.stringify(pkgJson));
     writeFileSync(path.join(tsgoPkg, 'fake-tsgo.js'), compilerBody);
 
     let exitCode = 0;
     let stderr = '';
+    let stdout = '';
     try {
         execFileSync(
             'node',
@@ -189,6 +218,7 @@ function testCrashedCompiler(name, compilerBody) {
         const { status, stderr: errStderr, signal } = /** @type {any} */ (err);
         exitCode = status ?? 0;
         stderr = errStderr || '';
+        stdout = /** @type {any} */ (err).stdout || '';
         // Without this a signal-killed svelte-check reports "got exit 0", which sends the
         // next person looking in the wrong place.
         if (signal) {
@@ -200,7 +230,9 @@ function testCrashedCompiler(name, compilerBody) {
     // code on Windows, so accept either way of reporting the failed compiler process.
     if (
         exitCode !== 0 &&
-        /The TypeScript compiler process (was killed by signal|exited with code)/.test(stderr)
+        /The TypeScript compiler process (was killed by signal|exited with code)|TypeScript CLI (failed|terminated)/.test(
+            `${stderr}\n${stdout}`
+        )
     ) {
         passed++;
         console.log(`  PASS: ${name}`);
@@ -359,6 +391,13 @@ testCrashedCompiler(
     'compiler exiting without output is reported as a failure',
     'process.exit(1);\n'
 );
+
+// tsrs, a Rust port of TypeScript 7, is accepted under its own name and runs its `tsrs` bin
+testCrashedCompiler('tsrs runs as TypeScript 7 through its tsrs bin', 'process.exit(1);\n', {
+    name: 'tsrs',
+    version: '7.0.0-tsrs5',
+    bin: { tsrs: './fake-tsgo.js' }
+});
 
 // Windows reports a kill as an exit code and never as a signal, so the signal branch is
 // unreachable there and this case would resolve with its partial diagnostic instead.

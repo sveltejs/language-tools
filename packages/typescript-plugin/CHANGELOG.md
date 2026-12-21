@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.56
+
+### Patch Changes
+
+-   fix: gracefully handle missing ambient Svelte module declaration ([#3297](https://github.com/sveltejs/language-tools/pull/3297))
+
+## 0.3.55
+
+### Patch Changes
+
+-   fix: add peerDependency on typescript ([`90785ca`](https://github.com/sveltejs/language-tools/commit/90785ca10a99774b1d0140fd68e06922ca074a60))
+
+## 0.3.54
+
+### Patch Changes
+
+-   fix: scan the project once per burst of `.svelte` file changes instead of once per file ([#3223](https://github.com/sveltejs/language-tools/pull/3223))
+
+-   fix: support SvelteKit's `QUERY` handler in `+server` files ([#3239](https://github.com/sveltejs/language-tools/pull/3239))
+
+## 0.3.53
+
+### Patch Changes
+
+-   fix: don't load the project's Svelte compiler while the TypeScript plugin is disabled ([#3230](https://github.com/sveltejs/language-tools/pull/3230))
+
 ## 0.3.52
 
 ### Patch Changes

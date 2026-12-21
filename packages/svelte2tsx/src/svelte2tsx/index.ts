@@ -1,6 +1,7 @@
 import MagicString from 'magic-string';
+import type { Node } from 'estree-walker';
 import { convertHtmlxToJsx, TemplateProcessResult } from '../htmlxtojsx_v2';
-import { parseHtmlx } from '../utils/htmlxparser';
+import { getTopLevelScriptTags, parseHtmlx } from '../utils/htmlxparser';
 import { SpanMapGenerator } from '../utils/spanMap';
 import { addComponentExport } from './addComponentExport';
 import { createRenderFunction } from './createRenderFunction';
@@ -11,11 +12,21 @@ import { processInstanceScriptContent } from './processInstanceScriptContent';
 import { createModuleAst, ModuleAst, processModuleScriptTag } from './processModuleScriptTag';
 import path from 'path';
 import { parse, VERSION } from 'svelte/compiler';
-import { getTopLevelImports } from './utils/tsAst';
+import {
+    createGenericsParseRequest,
+    createScriptParseRequest,
+    getGenericsAttr,
+    getTopLevelImports,
+    type ScriptParseRequest
+} from './utils/tsAst';
 import { RewriteExternalImportsOptions } from '../helpers/rewriteExternalImports';
 import { extractTsCheckComment } from './nodes/directiveComment';
+import type { TsFacade } from '../facade';
+
+export type { ScriptParseRequest };
 
 function processSvelteTemplate(
+    ts: TsFacade,
     str: MagicString,
     parse: typeof import('svelte/compiler').parse,
     options: {
@@ -26,50 +37,117 @@ function processSvelteTemplate(
         typingsNamespace?: string;
         svelte5Plus: boolean;
         emitJsDoc?: boolean;
-        isTsFile?: boolean;
+        isTsFile?: boolean | 'infer';
         rewriteExternalImports?: RewriteExternalImportsOptions;
         spanMapGenerator?: SpanMapGenerator | undefined;
+        isolatedDeclarations?: boolean;
     }
-): TemplateProcessResult {
+): TemplateProcessResult & { isTsFile: boolean } {
     const { htmlxAst, tags } = parseHtmlx(str.original, parse, options);
-    return convertHtmlxToJsx(str, htmlxAst, tags, options);
+    const topLevelScripts = getTopLevelScriptTags(htmlxAst, tags);
+    const isTsFile =
+        options.isTsFile === 'infer'
+            ? topLevelScripts.length === 0
+                ? Boolean(options.isolatedDeclarations)
+                : topLevelScripts.some((tag) =>
+                      tag.attributes?.some(
+                          (attribute: Node) =>
+                              attribute.name === 'lang' &&
+                              (attribute.value?.[0]?.raw === 'ts' ||
+                                  attribute.value?.[0]?.raw === 'typescript')
+                      )
+                  )
+            : (options.isTsFile ?? false);
+    return {
+        ...convertHtmlxToJsx(ts, str, htmlxAst, tags, { ...options, isTsFile }),
+        isTsFile
+    };
 }
 
-export function svelte2tsx(
-    svelte: string,
-    options: {
-        parse?: typeof import('svelte/compiler').parse;
-        version?: string;
-        filename?: string;
-        isTsFile?: boolean;
-        emitOnTemplateError?: boolean;
-        namespace?: string;
-        mode?: 'ts' | 'dts';
-        accessors?: boolean;
-        typingsNamespace?: string;
-        noSvelteComponentTyped?: boolean;
-        /**
-         * If true, emits JSDoc annotations for types in JS files instead of TypeScript syntax.
-         * This is useful for svelte-check's incremental mode where the output needs to be
-         * valid JS that tsc can process without errors.
-         */
-        emitJsDoc?: boolean;
-        rewriteExternalImports?: {
-            workspacePath: string;
-            generatedPath: string;
-        };
-        shimPaths?: string[];
-        generateSpanMapping?: boolean;
-    } = { parse }
-) {
+function collectScriptParseRequests(
+    ts: TsFacade,
+    htmlx: string,
+    moduleScriptTag: Node | undefined,
+    scriptTag: Node | undefined
+): ScriptParseRequest[] {
+    const requests: ScriptParseRequest[] = [];
+    const addTag = (tag: Node, isModule: boolean) => {
+        requests.push(createScriptParseRequest(ts, htmlx, tag, isModule));
+        const generics = getGenericsAttr(tag)?.value?.[0]?.raw as string | undefined;
+        if (generics) {
+            requests.push(createGenericsParseRequest(generics));
+        }
+    };
+    if (moduleScriptTag) {
+        addTag(moduleScriptTag, true);
+    }
+    if (scriptTag) {
+        addTag(scriptTag, false);
+    }
+    return requests;
+}
+
+export interface Svelte2TsxOptions {
+    /**
+     * The TypeScript API svelte2tsx parses the scripts with.
+     * Required here; the entry points (`svelte2tsx`, `svelte2tsx/tsgo`) provide a default.
+     */
+    typescript?: TsFacade;
+    parse?: typeof import('svelte/compiler').parse;
+    version?: string;
+    filename?: string;
+    /** Infer from top-level script lang attributes with 'infer'; otherwise defaults to false. */
+    isTsFile?: boolean | 'infer';
+    emitOnTemplateError?: boolean;
+    namespace?: string;
+    mode?: 'ts' | 'dts';
+    accessors?: boolean;
+    typingsNamespace?: string;
+    noSvelteComponentTyped?: boolean;
+    /**
+     * If true, emits JSDoc annotations for types in JS files instead of TypeScript syntax.
+     * This is useful for svelte-check's incremental mode where the output needs to be
+     * valid JS that tsc can process without errors.
+     */
+    emitJsDoc?: boolean;
+    rewriteExternalImports?: {
+        workspacePath: string;
+        generatedPath: string;
+    };
+    shimPaths?: string[];
+    generateSpanMapping?: boolean;
+    isolatedDeclarations?: boolean;
+}
+
+type Svelte2TsxResult =
+    ReturnType<typeof svelte2tsxSteps> extends Generator<any, infer R, any> ? R : never;
+
+export function svelte2tsx(svelte: string, options: Svelte2TsxOptions): Svelte2TsxResult {
+    const steps = svelte2tsxSteps(svelte, options);
+    let step = steps.next();
+    while (!step.done) {
+        step = steps.next();
+    }
+    return step.value as Svelte2TsxResult;
+}
+
+/**
+ * Generator version of `svelte2tsx` with a single pause right before script processing (only when
+ * the component has a `<script>` tag): yields a thunk returning the script parse requests and
+ * accepts an optional replacement `TsFacade` (serving pre-parsed ASTs from a batch).
+ */
+export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
+    let ts = options.typescript;
+    if (!ts) {
+        throw new Error('svelte2tsx: no TypeScript implementation (`typescript` option) given');
+    }
     options.mode = options.mode || 'ts';
     options.version = options.version || VERSION;
 
     const str = new MagicString(svelte);
-    const spanMapGenerator =
-        options.generateSpanMapping && options.mode !== 'dts'
-            ? new SpanMapGenerator(svelte)
-            : undefined;
+    const spanMapGenerator = options.generateSpanMapping
+        ? new SpanMapGenerator(svelte, { declarationMode: options.mode === 'dts' })
+        : undefined;
 
     const rewriteExternalImportsOptions: RewriteExternalImportsOptions | undefined =
         options.rewriteExternalImports && options.filename
@@ -81,11 +159,11 @@ export function svelte2tsx(
             : undefined;
     const basename = path.basename(options.filename || '');
     const svelte5Plus = Number(options.version![0]) > 4;
-    const isTsFile = options?.isTsFile;
     const emitJsDoc = options?.emitJsDoc ?? false;
 
     // process the htmlx as a svelte template
     let {
+        isTsFile,
         htmlAst,
         moduleScriptTag,
         scriptTag,
@@ -99,12 +177,22 @@ export function svelte2tsx(
         resolvedStores,
         usesAccessors,
         isRunes
-    } = processSvelteTemplate(str, options.parse || parse, {
+    } = processSvelteTemplate(ts, str, options.parse || parse, {
         ...options,
         svelte5Plus,
         rewriteExternalImports: rewriteExternalImportsOptions,
         spanMapGenerator
     });
+
+    if (moduleScriptTag || scriptTag) {
+        const scriptTs = (yield () =>
+            collectScriptParseRequests(ts, str.original, moduleScriptTag, scriptTag)) as
+            | TsFacade
+            | undefined;
+        if (scriptTs) {
+            ts = scriptTs;
+        }
+    }
 
     /* Rearrange the script tags so that module is first, and instance second followed finally by the template
      * This is a bit convoluted due to some trouble I had with magic string. A simple str.move(start,end,0) for each script wasn't enough
@@ -116,7 +204,7 @@ export function svelte2tsx(
     let moduleAst: ModuleAst | undefined;
 
     if (moduleScriptTag) {
-        moduleAst = createModuleAst(str, moduleScriptTag);
+        moduleAst = createModuleAst(ts, str, moduleScriptTag);
 
         if (moduleScriptTag.start != 0) {
             //move our module tag to the top
@@ -131,14 +219,15 @@ export function svelte2tsx(
         ? str.original.lastIndexOf('>', scriptTag.content.start) + 1
         : instanceScriptTarget;
     const implicitStoreValues = new ImplicitStoreValues(
+        ts,
         resolvedStores,
         renderFunctionStart,
         svelte5Plus,
-        undefined,
         spanMapGenerator
     );
     //move the instance script and process the content
     let exportedNames = new ExportedNames(
+        ts,
         str,
         0,
         basename,
@@ -147,7 +236,7 @@ export function svelte2tsx(
         isRunes,
         emitJsDoc
     );
-    let generics = new Generics(str, 0, { attributes: [] } as any);
+    let generics = new Generics(ts, str, 0, { attributes: [] } as any);
     let uses$$SlotsInterface = false;
     let hasTopLevelAwait = false;
     if (scriptTag) {
@@ -156,6 +245,7 @@ export function svelte2tsx(
             str.move(scriptTag.start, scriptTag.end, instanceScriptTarget);
         }
         const res = processInstanceScriptContent(
+            ts,
             str,
             scriptTag,
             events,
@@ -208,13 +298,14 @@ export function svelte2tsx(
     // we need to process the module script after the instance script has moved otherwise we get warnings about moving edited items
     if (moduleScriptTag) {
         processModuleScriptTag(
+            ts,
             str,
             moduleScriptTag,
             new ImplicitStoreValues(
+                ts,
                 implicitStoreValues.getAccessedStores(),
                 renderFunctionStart,
                 svelte5Plus,
-                scriptTag || options.mode === 'ts' ? undefined : (input) => `</>;${input}<>`,
                 spanMapGenerator
             ),
             moduleAst,
@@ -237,7 +328,7 @@ export function svelte2tsx(
             if (scriptTag) {
                 snippetHoistTargetForModule = scriptTag.start + 1; // +1 because imports are also moved at that position, and we want to move interfaces after imports
             } else {
-                const imports = getTopLevelImports(moduleAst.tsAst);
+                const imports = getTopLevelImports(ts, moduleAst.tsAst);
                 const lastImport = imports[imports.length - 1];
                 snippetHoistTargetForModule = lastImport
                     ? lastImport.end + moduleAst.astOffset
@@ -263,6 +354,7 @@ export function svelte2tsx(
     }
 
     addComponentExport({
+        ts,
         str,
         canHaveAnyProp: !exportedNames.uses$$Props && (uses$$props || uses$$restProps),
         events,
@@ -270,6 +362,8 @@ export function svelte2tsx(
         exportedNames,
         usesAccessors,
         usesSlots: slots.size > 0,
+        slots,
+        uses$$SlotsInterface,
         fileName: options?.filename,
         componentDocumentation,
         mode: options.mode,
@@ -278,7 +372,8 @@ export function svelte2tsx(
         hasTopLevelAwait,
         noSvelteComponentTyped: options.noSvelteComponentTyped,
         emitJsDoc,
-        spanMapGenerator
+        spanMapGenerator,
+        isolatedDeclarations: options.isolatedDeclarations
     });
 
     if (options.mode === 'dts') {
@@ -291,22 +386,30 @@ export function svelte2tsx(
         } else {
             str.prepend('import { SvelteComponentTyped } from "svelte"\n' + '\n');
         }
-        let code = str.toString();
-        // Remove all tsx occurences and the template part from the output
-        code = code
-            // prepended before each script block
-            .replace('<></>;', '')
-            .replace('<></>;', '')
-            // tsx in render function
-            .replace(/<>.*<\/>/s, '')
-            .replace('\n() => ();', '');
+
+        // All edits went through `str`, so that the span map describes the returned code. (The
+        // string replacements that once removed the TSX template from the output are gone along with
+        // that template: the template code is the unchecked `async () => {..}` in the render function.)
+        if (spanMapGenerator) {
+            const spanMap = spanMapGenerator.generate(str);
+            return {
+                code: spanMap.code,
+                isTsFile,
+                spanMappings: spanMap.mappings,
+                diagnosticDirectives: spanMap.diagnosticDirectives,
+                // not part of the public API
+                spanMapIssues: spanMap.issues
+            };
+        }
 
         return {
-            code
+            code: str.toString(),
+            isTsFile
         };
     } else {
         if (options.shimPaths) {
-            for (const shimPath of options.shimPaths.reverse()) {
+            // a copy: callers like the content mapper pass the same array to every call
+            for (const shimPath of [...options.shimPaths].reverse()) {
                 const normalizedPath = shimPath.replace(/\\/g, '/');
                 str.prepend(`///<reference path="${normalizedPath}" />\n`);
             }
@@ -315,7 +418,7 @@ export function svelte2tsx(
 
         const scriptOrModule = scriptTag || moduleScriptTag;
         if (scriptOrModule) {
-            const tsCheckComments = extractTsCheckComment(scriptOrModule.content.raw);
+            const tsCheckComments = extractTsCheckComment(ts, scriptOrModule.content.raw);
             if (tsCheckComments.length > 0) {
                 str.prepend(tsCheckComments.join('\n') + '\n');
             }
@@ -325,6 +428,7 @@ export function svelte2tsx(
             const spanMap = spanMapGenerator.generate(str);
             return {
                 code: spanMap.code,
+                isTsFile,
                 get map() {
                     return spanMap.generateMap({ hires: true, source: options?.filename });
                 },
@@ -340,6 +444,7 @@ export function svelte2tsx(
 
         return {
             code: str.toString(),
+            isTsFile,
             get map() {
                 return str.generateMap({ hires: true, source: options?.filename });
             },

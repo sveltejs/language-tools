@@ -42,11 +42,46 @@ function init(modules: { typescript: typeof ts }): ts.server.PluginModule {
         configManager.updateConfigFromPluginConfig(info.config);
         if (configManager.getConfig().enable) {
             logger.log('Starting Svelte plugin');
-        } else {
-            logger.log('Svelte plugin disabled');
-            logger.log(info.config);
+            return patchProject(info, logger);
         }
 
+        logger.log('Svelte plugin disabled');
+        logger.log(info.config);
+
+        // Don't load anything from the project while disabled. That includes untrusted
+        // workspaces, for which the VS Code extension disables the plugin.
+        // Patch the project once the plugin gets enabled.
+        let service = info.languageService;
+        const onConfigChanged = () => {
+            if (!configManager.getConfig().enable) {
+                return;
+            }
+            configManager.removeConfigurationChangeListener(onConfigChanged);
+            if (isPatched(info.project)) {
+                return;
+            }
+            service = patchProject(info, logger);
+            // The project was already loaded without Svelte support, TS has to recompute it
+            // @ts-expect-error internal API since TS 5.5
+            info.project.markAsDirty?.();
+            info.project.updateGraph();
+        };
+        configManager.onConfigurationChanged(onConfigChanged);
+
+        return new Proxy(info.languageService, {
+            get(_target, key) {
+                if (key === 'dispose') {
+                    return () => {
+                        configManager.removeConfigurationChangeListener(onConfigChanged);
+                        service.dispose();
+                    };
+                }
+                return service[key as keyof ts.LanguageService];
+            }
+        });
+    }
+
+    function patchProject(info: ts.server.PluginCreateInfo, logger: Logger) {
         const parsedCommandLine = getProjectParsedCommandLine(info.project);
 
         // For some reason it's no longer enough to patch this at the projectService level, so we do it here, too
@@ -65,6 +100,10 @@ function init(modules: { typescript: typeof ts }): ts.server.PluginModule {
                     const originalText = snapshot.getText(0, snapshot.getLength());
                     const startIdx = originalText.indexOf(`declare module '*.svelte' {`);
                     const endIdx = originalText.indexOf(`\n}`, startIdx + 1) + 2;
+                    // Native svelte-check may already have removed the wildcard declaration.
+                    if (startIdx === -1 || endIdx <= startIdx) {
+                        return snapshot;
+                    }
                     return modules.typescript.ScriptSnapshot.fromString(
                         originalText.substring(0, startIdx) +
                             ' '.repeat(endIdx - startIdx) +

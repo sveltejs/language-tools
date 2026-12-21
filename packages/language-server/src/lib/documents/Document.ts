@@ -36,15 +36,24 @@ export class Document extends WritableDocument {
         return this.getSvelteVersion()[0] > 4;
     }
 
+    /**
+     * @param fixedConfig The Svelte config to use instead of the one `configLoader` finds for the
+     * file, e.g. the one of the file's TypeScript project
+     */
     constructor(
         public url: string,
         public content: string,
-        skipConfigLoading = false
+        skipConfigLoading = false,
+        private readonly fixedConfig?: SvelteConfig
     ) {
         super();
-        this.configPromise = skipConfigLoading
-            ? Promise.resolve(undefined)
-            : configLoader.awaitConfig(this.getFilePath() || '');
+        if (fixedConfig) {
+            this.configPromise = Promise.resolve(fixedConfig);
+        } else {
+            this.configPromise = skipConfigLoading
+                ? Promise.resolve(undefined)
+                : configLoader.awaitConfig(this.getFilePath() || '');
+        }
 
         this.updateDocInfo();
     }
@@ -83,7 +92,7 @@ export class Document extends WritableDocument {
             );
         };
 
-        const config = configLoader.getConfig(this.getFilePath() || '');
+        const config = this.fixedConfig ?? configLoader.getConfig(this.getFilePath() || '');
         if (config && !config.loadConfigError) {
             update(config);
         } else {

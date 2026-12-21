@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.19.2
+
+### Patch Changes
+
+-   fix: stop organize imports and auto-imports from breaking scripts without semicolons ([#3296](https://github.com/sveltejs/language-tools/pull/3296))
+
+## 0.19.1
+
+### Patch Changes
+
+-   fix: better surface svelte-check fatal errors in content mapper mode ([#3293](https://github.com/sveltejs/language-tools/pull/3293))
+
+-   fix: report template errors in `dts` mode and TypeScript 7 svelte-check instead of recovering invalid templates ([#3284](https://github.com/sveltejs/language-tools/pull/3284))
+
+## 0.19.0
+
+### Minor Changes
+
+-   breaking: move svelte to peer dependencies ([#3234](https://github.com/sveltejs/language-tools/pull/3234))
+
+### Patch Changes
+
+-   fix: TypeScript 7 (content mapper): report imports of missing `.svelte` files, and TS6's message for a `bind:` on a non-bindable prop ([#3218](https://github.com/sveltejs/language-tools/pull/3218))
+
+-   feat: ts 7 component codelens message localization ([#3221](https://github.com/sveltejs/language-tools/pull/3221))
+
+-   fix: improve diagnostics mapping for bind/transition directive ([#3213](https://github.com/sveltejs/language-tools/pull/3213))
+
+-   fix: use the Svelte config above a vite config without a Svelte plugin instead of reporting an error ([#3242](https://github.com/sveltejs/language-tools/pull/3242))
+
+-   feat: experimental TypeScript 7.1 support in svelte-check ([#3219](https://github.com/sveltejs/language-tools/pull/3219))
+
+-   fix: with TypeScript 7, report program-wide and global errors (like a referenced project without `composite`) as errors, like `tsc` ([#3244](https://github.com/sveltejs/language-tools/pull/3244))
+
+-   feat: with TypeScript 7, use the Svelte config of each TypeScript project (the one next to or above its tsconfig, or `--config`) instead of the one nearest to each Svelte file ([#3244](https://github.com/sveltejs/language-tools/pull/3244))
+
+-   feat: TypeScript 7 (content mapper) mode: outline symbols of the instance script, "Find File References", import updates in Svelte files when files are renamed or moved, hover for component events and custom elements, HTML tag linked editing, the quick fix that adds `lang="ts"` to scripts, and no duplicate attribute completions in start tags ([#3218](https://github.com/sveltejs/language-tools/pull/3218))
+
+## 0.18.8
+
+### Patch Changes
+
+-   fix: don't watch or read `svelte.plugin.css.globals` files in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: don't load Emmet extension paths in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: don't initialize the TypeScript 7 content mapper in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: read HTML custom data as JSON instead of executing modules, and disable custom data file loading in untrusted workspaces ([#3230](https://github.com/sveltejs/language-tools/pull/3230))
+
+-   fix: use bundled Svelte shim declarations in place without reading or writing shim copy destinations in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: don't search for Svelte and Vite config files in untrusted workspaces ([#3231](https://github.com/sveltejs/language-tools/pull/3231))
+
+-   fix: prevent Prettier workspace configuration and plugins from loading in untrusted workspaces, while retaining formatting with bundled Prettier and the Svelte plugin ([#3230](https://github.com/sveltejs/language-tools/pull/3230))
+
+## 0.18.7
+
+### Patch Changes
+
+-   fix: reload the TypeScript service when a watched tsconfig is replaced atomically ([#3178](https://github.com/sveltejs/language-tools/pull/3178))
+
+-   feat: experimental typescript 7 content mapper support ([#3111](https://github.com/sveltejs/language-tools/pull/3111))
+
+-   feat: typescript 7 component references ([#3183](https://github.com/sveltejs/language-tools/pull/3183))
+
 ## 0.18.6
 
 ### Patch Changes

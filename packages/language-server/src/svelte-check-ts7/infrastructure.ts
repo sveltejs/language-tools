@@ -1,0 +1,153 @@
+import { relative } from 'path';
+import { TsgoDiagnosticCode } from '../plugins/typescript-go/middleware/diagnostics';
+import { flattenMessage } from '../plugins/typescript-go/middleware/virtualCodeDiagnostics';
+import { dedupeBy } from '../plugins/typescript-go/utils';
+import type { ApiDiagnostic } from './convert';
+
+/**
+ * A problem that makes the TypeScript 7 results meaningless (TS version, configuration, the
+ * content mapper failing). svelte-check reports it as a failure instead of diagnostics.
+ */
+export class SvelteCheckTs7Error extends Error {
+    name = 'SvelteCheckTs7Error';
+}
+
+export const CONTENT_MAPPER_PACKAGE = '@sveltejs/ts-content-mapper';
+
+const contentMapperEntry = `"contentMappers": [{ "package": "${CONTENT_MAPPER_PACKAGE}" }]`;
+const ISSUES_URL = 'https://github.com/sveltejs/language-tools/issues';
+const MAX_LISTED_FAILURES = 20;
+
+/** Codes of TS7's content mapper diagnostics (18065–18124) */
+const CONTENT_MAPPER_FIRST_CODE = 18065;
+const CONTENT_MAPPER_LAST_CODE = 18124;
+
+const FAILURE_HINTS: ReadonlyArray<readonly [readonly number[], string]> = [
+    [
+        [18075 /* PackageNotResolved */],
+        `Install the content mapper next to your tsconfig: npm install --save-dev ${CONTENT_MAPPER_PACKAGE}`
+    ],
+    [
+        [18099 /* NotInitialized */],
+        'The content mapper runs as a separate process, started with the command of its package.json.'
+    ],
+    [
+        [18069 /* TransformFailed */, 18070 /* DisabledAfterFailures */],
+        `This is likely a bug in the content mapper. If it's ${CONTENT_MAPPER_PACKAGE}, please report it at ${ISSUES_URL}, ideally with the file.`
+    ]
+];
+
+/** TS `DiagnosticCategory.Error` */
+const ERROR_CATEGORY = 1;
+/** Category `Message`: the details in a message chain */
+const MESSAGE_CATEGORY = 3;
+
+/**
+ * The content mapper could not be loaded, started, or failed to transform a file. Files affected
+ * by this are empty or incomplete for TypeScript, so their diagnostics can't be trusted.
+ */
+export function isContentMapperFailure(diagnostic: ApiDiagnostic): boolean {
+    return (
+        diagnostic.code >= CONTENT_MAPPER_FIRST_CODE &&
+        diagnostic.code <= CONTENT_MAPPER_LAST_CODE &&
+        diagnostic.code !== TsgoDiagnosticCode.IN_VIRTUAL_CODE &&
+        diagnostic.code !== TsgoDiagnosticCode.VIRTUAL_CODE_PROBLEMS &&
+        diagnostic.category !== MESSAGE_CATEGORY
+    );
+}
+
+export function throwIfContentMapperFailed(diagnostics: Iterable<ApiDiagnostic>, cwd: string) {
+    const failures = dedupeDiagnostics([...diagnostics].filter(isContentMapperFailure));
+    if (!failures.length) {
+        return;
+    }
+
+    const codes = new Set(failures.map((failure) => failure.code));
+    const hints = FAILURE_HINTS.filter(([match]) => match.some((code) => codes.has(code))).map(
+        ([, hint]) => hint
+    );
+
+    throw new SvelteCheckTs7Error(
+        [
+            'TypeScript could not use the Svelte content mapper, so its results for Svelte files would be incomplete:',
+            ...listDiagnostics(failures, cwd),
+            ...hints
+        ].join('\n')
+    );
+}
+
+/** Some tsconfig has a `contentMappers` entry (raw, `extends` resolved by TypeScript) */
+export function hasContentMappers(rawConfigs: readonly unknown[]): boolean {
+    return rawConfigs.some((rawConfig) => {
+        const contentMappers = (rawConfig as { contentMappers?: unknown } | undefined)
+            ?.contentMappers;
+        return Array.isArray(contentMappers) && contentMappers.length > 0;
+    });
+}
+
+/**
+ * No Svelte file is in the programs of the tsconfig (and the tsconfigs it references), and none
+ * of these tsconfigs has `contentMappers`
+ */
+export function missingContentMapperError(
+    tsconfigPaths: readonly string[],
+    /** Problems TypeScript reported for the projects, e.g. an invalid `include` */
+    problems: readonly ApiDiagnostic[],
+    cwd: string
+): SvelteCheckTs7Error {
+    const [tsconfig, ...references] = tsconfigPaths;
+    const projects = references.length
+        ? `${tsconfig} and the tsconfigs it references (${references.join(', ')})`
+        : tsconfig;
+    const errors = problems.filter((problem) => problem.category === ERROR_CATEGORY);
+    const reported = errors.length
+        ? ['\nTypeScript reported these problems:', ...listDiagnostics(errors, cwd)].join('\n')
+        : '';
+
+    return new SvelteCheckTs7Error(
+        `No Svelte file is part of the TypeScript program of ${projects}, and ${references.length ? 'none of them has' : "it doesn't have"} ` +
+            `a "contentMappers" entry, so TypeScript 7 doesn't check Svelte files. Either\n` +
+            `- add this to the tsconfig that includes your Svelte files (top level, next to "compilerOptions"):\n` +
+            `    ${contentMapperEntry}\n` +
+            `  and install the content mapper: npm install --save-dev ${CONTENT_MAPPER_PACKAGE}\n` +
+            `- or, if this tsconfig isn't meant for Svelte files, point --tsconfig (or --workspace) ` +
+            `at the tsconfig that includes your Svelte files\n` +
+            reported
+    );
+}
+
+export function pushToMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+    let list = map.get(key);
+    if (!list) {
+        map.set(key, (list = []));
+    }
+    list.push(value);
+}
+
+/** TS7 reports some project diagnostics both as program and as global diagnostics */
+export function dedupeDiagnostics(diagnostics: readonly ApiDiagnostic[]): ApiDiagnostic[] {
+    return dedupeBy(diagnostics, (d) => [d.fileName, d.pos, d.end, d.code, d.text]);
+}
+
+/** Indented, one per line, at most `MAX_LISTED_FAILURES` */
+function listDiagnostics(diagnostics: ApiDiagnostic[], cwd: string): string[] {
+    const shown = diagnostics.slice(0, MAX_LISTED_FAILURES);
+    const lines = shown.map(
+        (diagnostic) => '  ' + formatDiagnostic(diagnostic, cwd).replace(/\n/g, '\n  ')
+    );
+    if (diagnostics.length > shown.length) {
+        lines.push(`  ... and ${diagnostics.length - shown.length} more`);
+    }
+    return lines;
+}
+
+function formatDiagnostic(diagnostic: ApiDiagnostic, cwd: string): string {
+    const location = diagnostic.fileName
+        ? relative(cwd, diagnostic.fileName) +
+          (diagnostic.startPosition
+              ? `:${diagnostic.startPosition.line + 1}:${diagnostic.startPosition.character + 1}`
+              : '') +
+          ' - '
+        : '';
+    return `${location}error TS${diagnostic.code}: ${flattenMessage(diagnostic)}`;
+}

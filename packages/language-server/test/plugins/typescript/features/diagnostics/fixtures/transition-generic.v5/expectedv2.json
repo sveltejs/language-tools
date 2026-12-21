@@ -1,0 +1,19 @@
+[
+    {
+        "range": {
+            "start": {
+                "line": 24,
+                "character": 21
+            },
+            "end": {
+                "line": 24,
+                "character": 26
+            }
+        },
+        "severity": 1,
+        "source": "ts",
+        "message": "Type 'string' is not assignable to type 'number'.",
+        "code": 2322,
+        "tags": []
+    }
+]

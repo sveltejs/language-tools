@@ -175,6 +175,22 @@ type __sveltets_2_SvelteTransitionConfig = {
 /** @internal PRIVATE API, DO NOT USE */
 type __sveltets_2_SvelteTransitionReturnType = __sveltets_2_SvelteTransitionConfig | (() => __sveltets_2_SvelteTransitionConfig)
 declare function __sveltets_2_ensureTransition(transitionCall: __sveltets_2_SvelteTransitionReturnType): {};
+/**
+ * @internal PRIVATE API, DO NOT USE
+ * The options Svelte passes to a transition function after node and params (`{ direction }`), if
+ * the function requires exactly three parameters (TS6 dropped "Expected 3 arguments" for those;
+ * with more required parameters, the error stays as it is). Content mapper mode only.
+ * The parameters are inferred from the argument rather than with a conditional type on it, so that
+ * a generic transition (`T extends (node: Element, ...) => ...`) uses the parameters of its
+ * constraint. A conditional type on `T` would be deferred, which isn't a tuple and therefore can't
+ * be spread into the call ("A spread argument must either have a tuple type ...").
+ * Anything that isn't a function (TypeScript reports that at the call) gets the fallback.
+ */
+declare function __sveltets_2_transitionRest<P extends any[]>(fn: ((...args: P) => any) | null | undefined): P extends [any, any, any, ...infer Rest]
+    ? Rest extends [any, ...any[]] ? [] : [{ direction: 'in' | 'out' | 'both' }]
+    : [];
+/** @internal PRIVATE API, DO NOT USE */
+declare function __sveltets_2_transitionRest(fn: unknown): [];
 
 // Includes undefined and null for all types as all usages also allow these
 declare function __sveltets_2_ensureType<T>(type: AConstructorTypeOf<T>, el: T | undefined | null): {};

@@ -1,4 +1,5 @@
-import ts from 'typescript';
+import type ts from 'typescript';
+import type { TsFacade } from '../../facade';
 import MagicString from 'magic-string';
 
 /**
@@ -18,6 +19,13 @@ export class HoistableInterfaces {
         type_deps: new Set<string>(),
         value_deps: new Set<string>()
     };
+    private public_type_roots: Set<string> = new Set();
+    private hoisted_names: Set<string> = new Set();
+
+    constructor(
+        private readonly ts: TsFacade,
+        private readonly hoistAllPublicTypes = false
+    ) {}
 
     analyzeSnippets(
         rootSnippets: [start: number, end: number, globals: Map<string, any>, string][]
@@ -44,12 +52,12 @@ export class HoistableInterfaces {
     /** should be called before analyzeInstanceScriptNode */
     analyzeModuleScriptNode(node: ts.Node) {
         // Handle Import Declarations
-        if (ts.isImportDeclaration(node) && node.importClause) {
+        if (this.ts.isImportDeclaration(node) && node.importClause) {
             const is_type_only = node.importClause.isTypeOnly;
 
             if (
                 node.importClause.namedBindings &&
-                ts.isNamedImports(node.importClause.namedBindings)
+                this.ts.isNamedImports(node.importClause.namedBindings)
             ) {
                 node.importClause.namedBindings.elements.forEach((element) => {
                     const import_name = element.name.text;
@@ -70,7 +78,7 @@ export class HoistableInterfaces {
             // Handle namespace imports
             if (
                 node.importClause.namedBindings &&
-                ts.isNamespaceImport(node.importClause.namedBindings)
+                this.ts.isNamespaceImport(node.importClause.namedBindings)
             ) {
                 const namespace_import = node.importClause.namedBindings.name.text;
                 if (is_type_only) {
@@ -79,31 +87,31 @@ export class HoistableInterfaces {
             }
         }
 
-        if (ts.isTypeAliasDeclaration(node)) {
+        if (this.ts.isTypeAliasDeclaration(node)) {
             this.module_types.add(node.name.text);
         }
 
-        if (ts.isInterfaceDeclaration(node)) {
+        if (this.ts.isInterfaceDeclaration(node)) {
             this.module_types.add(node.name.text);
         }
 
-        if (ts.isEnumDeclaration(node)) {
+        if (this.ts.isEnumDeclaration(node)) {
             this.module_types.add(node.name.text);
         }
 
-        if (ts.isModuleDeclaration(node) && ts.isIdentifier(node.name)) {
+        if (this.ts.isModuleDeclaration(node) && this.ts.isIdentifier(node.name)) {
             this.module_types.add(node.name.text);
         }
     }
 
     analyzeInstanceScriptNode(node: ts.Node) {
         // Handle Import Declarations
-        if (ts.isImportDeclaration(node) && node.importClause) {
+        if (this.ts.isImportDeclaration(node) && node.importClause) {
             const is_type_only = node.importClause.isTypeOnly;
 
             if (
                 node.importClause.namedBindings &&
-                ts.isNamedImports(node.importClause.namedBindings)
+                this.ts.isNamedImports(node.importClause.namedBindings)
             ) {
                 node.importClause.namedBindings.elements.forEach((element) => {
                     const import_name = element.name.text;
@@ -124,7 +132,7 @@ export class HoistableInterfaces {
             // Handle namespace imports
             if (
                 node.importClause.namedBindings &&
-                ts.isNamespaceImport(node.importClause.namedBindings)
+                this.ts.isNamespaceImport(node.importClause.namedBindings)
             ) {
                 const namespace_import = node.importClause.namedBindings.name.text;
                 if (is_type_only) {
@@ -134,14 +142,52 @@ export class HoistableInterfaces {
         }
 
         // Handle Interface Declarations
-        if (ts.isInterfaceDeclaration(node)) {
+        if (this.ts.isInterfaceDeclaration(node)) {
             const interface_name = node.name.text;
             const type_dependencies: Set<string> = new Set();
             const value_dependencies: Set<string> = new Set();
             const generics = node.typeParameters?.map((param) => param.name.text) ?? [];
 
+            if (this.hoistAllPublicTypes && node.typeParameters?.length) {
+                this.collectTypeParameterDependencies(
+                    node.typeParameters,
+                    type_dependencies,
+                    value_dependencies,
+                    generics,
+                    interface_name
+                );
+            }
+
             node.members.forEach((member) => {
-                if (ts.isPropertySignature(member) && member.type) {
+                if (
+                    this.hoistAllPublicTypes &&
+                    (member.kind === this.ts.SyntaxKind.MethodSignature ||
+                        member.kind === this.ts.SyntaxKind.CallSignature ||
+                        member.kind === this.ts.SyntaxKind.ConstructSignature)
+                ) {
+                    this.collectTypeDependencies(
+                        member,
+                        type_dependencies,
+                        value_dependencies,
+                        generics,
+                        interface_name
+                    );
+                    return;
+                }
+                if (
+                    this.hoistAllPublicTypes &&
+                    member.name &&
+                    this.ts.isComputedPropertyName(member.name)
+                ) {
+                    this.collectTypeDependencies(
+                        member.name,
+                        type_dependencies,
+                        value_dependencies,
+                        generics,
+                        interface_name
+                    );
+                }
+                if (this.ts.isPropertySignature(member) && member.type) {
                     this.collectTypeDependencies(
                         member.type,
                         type_dependencies,
@@ -149,7 +195,7 @@ export class HoistableInterfaces {
                         generics,
                         interface_name
                     );
-                } else if (ts.isIndexSignatureDeclaration(member)) {
+                } else if (this.ts.isIndexSignatureDeclaration(member)) {
                     this.collectTypeDependencies(
                         member.type,
                         type_dependencies,
@@ -170,27 +216,42 @@ export class HoistableInterfaces {
             });
 
             node.heritageClauses?.forEach((clause) => {
-                clause.types.forEach((type) => {
-                    if (ts.isIdentifier(type.expression)) {
-                        const type_name = type.expression.text;
-                        if (!generics.includes(type_name)) {
-                            type_dependencies.add(type_name);
+                // TypeScript 6 parses these as ExpressionWithTypeArguments,
+                // TypeScript 7 parses the ones of interfaces as TypeReferences
+                clause.types.forEach(
+                    (type: ts.ExpressionWithTypeArguments | ts.TypeReferenceNode) => {
+                        const expression = this.ts.isTypeReferenceNode(type)
+                            ? type.typeName
+                            : type.expression;
+                        if (this.ts.isIdentifier(expression)) {
+                            const type_name = expression.text;
+                            if (!generics.includes(type_name)) {
+                                type_dependencies.add(type_name);
+                            }
                         }
-                    }
 
-                    this.collectTypeDependencies(
-                        type,
-                        type_dependencies,
-                        value_dependencies,
-                        generics,
-                        interface_name
-                    );
-                });
+                        type.typeArguments?.forEach((typeArgument) =>
+                            this.collectTypeDependencies(
+                                typeArgument,
+                                type_dependencies,
+                                value_dependencies,
+                                generics,
+                                interface_name
+                            )
+                        );
+                    }
+                );
             });
 
-            if (this.module_types.has(interface_name)) {
-                // shadowed; we can't hoist
+            if (
+                this.module_types.has(interface_name) ||
+                (this.hoistAllPublicTypes &&
+                    (this.disallowed_types.has(interface_name) ||
+                        this.interface_map.has(interface_name)))
+            ) {
+                // shadowed or merged declarations; don't split across scopes
                 this.disallowed_types.add(interface_name);
+                this.interface_map.delete(interface_name);
             } else {
                 this.interface_map.set(interface_name, {
                     type_deps: type_dependencies,
@@ -201,11 +262,21 @@ export class HoistableInterfaces {
         }
 
         // Handle Type Alias Declarations
-        if (ts.isTypeAliasDeclaration(node)) {
+        if (this.ts.isTypeAliasDeclaration(node)) {
             const alias_name = node.name.text;
             const type_dependencies: Set<string> = new Set();
             const value_dependencies: Set<string> = new Set();
             const generics = node.typeParameters?.map((param) => param.name.text) ?? [];
+
+            if (this.hoistAllPublicTypes && node.typeParameters?.length) {
+                this.collectTypeParameterDependencies(
+                    node.typeParameters,
+                    type_dependencies,
+                    value_dependencies,
+                    generics,
+                    alias_name
+                );
+            }
 
             this.collectTypeDependencies(
                 node.type,
@@ -215,9 +286,14 @@ export class HoistableInterfaces {
                 alias_name
             );
 
-            if (this.module_types.has(alias_name)) {
-                // shadowed; we can't hoist
+            if (
+                this.module_types.has(alias_name) ||
+                (this.hoistAllPublicTypes &&
+                    (this.disallowed_types.has(alias_name) || this.interface_map.has(alias_name)))
+            ) {
+                // shadowed or duplicate declarations; we can't hoist
                 this.disallowed_types.add(alias_name);
+                this.interface_map.delete(alias_name);
             } else {
                 this.interface_map.set(alias_name, {
                     type_deps: type_dependencies,
@@ -228,20 +304,20 @@ export class HoistableInterfaces {
         }
 
         // Handle top-level declarations: They could shadow module declarations; delete them from the set of allowed import values
-        if (ts.isVariableStatement(node)) {
+        if (this.ts.isVariableStatement(node)) {
             node.declarationList.declarations.forEach((declaration) => {
-                if (ts.isIdentifier(declaration.name)) {
+                if (this.ts.isIdentifier(declaration.name)) {
                     this.disallowed_values.add(declaration.name.text);
                 } else {
                     const walk = (node: ts.Node) => {
                         if (
-                            ts.isIdentifier(node) &&
-                            ts.isBindingElement(node.parent) &&
+                            this.ts.isIdentifier(node) &&
+                            this.ts.isBindingElement(node.parent) &&
                             node.parent.name === node
                         ) {
                             this.disallowed_values.add(node.text);
                         }
-                        ts.forEachChild(node, walk);
+                        this.ts.forEachChild(node, walk);
                     };
 
                     walk(declaration.name);
@@ -249,22 +325,28 @@ export class HoistableInterfaces {
             });
         }
 
-        if (ts.isFunctionDeclaration(node) && node.name) {
+        if (this.ts.isFunctionDeclaration(node) && node.name) {
             this.disallowed_values.add(node.name.text);
         }
 
-        if (ts.isClassDeclaration(node) && node.name) {
+        if (this.ts.isClassDeclaration(node) && node.name) {
+            if (this.hoistAllPublicTypes) {
+                this.disallowed_types.add(node.name.text);
+            }
             this.disallowed_values.add(node.name.text);
         }
 
-        if (ts.isEnumDeclaration(node)) {
+        if (this.ts.isEnumDeclaration(node)) {
+            if (this.hoistAllPublicTypes) {
+                this.disallowed_types.add(node.name.text);
+            }
             this.disallowed_values.add(node.name.text);
         }
 
         // namespace declaration should not be in the instance script.
         // Only adding the top-level name to the disallowed list,
         // so that at least there won't a confusing error message of "can't find namespace Foo"
-        if (ts.isModuleDeclaration(node) && ts.isIdentifier(node.name)) {
+        if (this.ts.isModuleDeclaration(node) && this.ts.isIdentifier(node.name)) {
             this.disallowed_types.add(node.name.text);
             this.disallowed_values.add(node.name.text);
         }
@@ -277,13 +359,16 @@ export class HoistableInterfaces {
     ) {
         if (node.type) {
             const props_type = node.type;
-            if (ts.isTypeReferenceNode(props_type)) {
+            if (this.ts.isTypeReferenceNode(props_type)) {
                 const name = this.getEntityNameRoot(props_type.typeName);
                 const interface_node = this.interface_map.get(name);
                 if (interface_node) {
                     this.props_interface.name = name;
                     this.props_interface.type_deps = interface_node.type_deps;
                     this.props_interface.value_deps = interface_node.value_deps;
+                }
+                if (this.hoistAllPublicTypes) {
+                    this.addPublicTypeNodes([props_type]);
                 }
             } else {
                 this.props_interface.name = '$$ComponentProps';
@@ -299,6 +384,45 @@ export class HoistableInterfaces {
         }
     }
 
+    addPublicTypeNodes(nodes: ts.Node[], allowedTypeParams: string[] = []) {
+        const typeDeps = new Set<string>();
+        const valueDeps = new Set<string>();
+        for (const node of nodes) {
+            this.collectTypeDependencies(node, typeDeps, valueDeps, allowedTypeParams, undefined);
+        }
+        for (const dep of typeDeps) {
+            this.public_type_roots.add(dep);
+        }
+    }
+
+    markHoisted(name: string) {
+        this.hoisted_names.add(name);
+    }
+
+    isHoisted(name: string) {
+        return this.hoisted_names.has(name);
+    }
+
+    canReferenceTypeNodeAtModuleLevel(node: ts.Node, allowedTypeParams: string[] = []): boolean {
+        const typeDeps = new Set<string>();
+        const valueDeps = new Set<string>();
+        this.collectTypeDependencies(node, typeDeps, valueDeps, allowedTypeParams, undefined);
+        for (const dep of typeDeps) {
+            if (this.disallowed_types.has(dep)) {
+                return false;
+            }
+            if (this.interface_map.has(dep) && !this.hoisted_names.has(dep)) {
+                return false;
+            }
+        }
+        for (const dep of valueDeps) {
+            if (!this.isAllowedReference(dep)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     addDisallowed(names: string[]) {
         for (const name of names) {
             this.disallowed_values.add(name);
@@ -308,11 +432,10 @@ export class HoistableInterfaces {
     /**
      * Traverses the AST to collect import statements and top-level interfaces,
      * then determines which interfaces can be hoisted.
-     * @param source_file The TypeScript source file to analyze.
-     * @returns An object containing sets of value imports, type imports, and hoistable interfaces.
      */
-    private determineHoistableInterfaces() {
+    private determineHoistableInterfaces(generics: string[] = []) {
         const hoistable_interfaces: Map<string, ts.Node> = new Map();
+        const genericsSet = new Set(generics);
         let progress = true;
 
         while (progress) {
@@ -351,66 +474,147 @@ export class HoistableInterfaces {
             }
         }
 
+        let hoistedPropsUsesGenerics = false;
         if (this.props_interface.name === '$$ComponentProps') {
-            const can_hoist = [
-                ...this.props_interface.type_deps,
-                ...this.props_interface.value_deps
-            ].every((dep) => {
-                return !this.disallowed_types.has(dep) && this.isAllowedReference(dep);
-            });
+            if (this.hoistAllPublicTypes) {
+                const can_hoist =
+                    [...this.props_interface.type_deps].every(
+                        (dep) =>
+                            genericsSet.has(dep) ||
+                            (!this.disallowed_types.has(dep) &&
+                                (!this.interface_map.has(dep) || hoistable_interfaces.has(dep)))
+                    ) &&
+                    [...this.props_interface.value_deps].every((dep) =>
+                        this.isAllowedReference(dep)
+                    );
 
-            if (can_hoist) {
-                hoistable_interfaces.set(this.props_interface.name, this.props_interface.node);
+                if (can_hoist) {
+                    hoistable_interfaces.set(this.props_interface.name, this.props_interface.node);
+                    hoistedPropsUsesGenerics =
+                        generics.length > 0 &&
+                        [...this.props_interface.type_deps].some((dep) => genericsSet.has(dep));
+                }
+            } else {
+                const can_hoist = [
+                    ...this.props_interface.type_deps,
+                    ...this.props_interface.value_deps
+                ].every((dep) => {
+                    return !this.disallowed_types.has(dep) && this.isAllowedReference(dep);
+                });
+
+                if (can_hoist) {
+                    hoistable_interfaces.set(this.props_interface.name, this.props_interface.node);
+                }
             }
         }
 
-        return hoistable_interfaces;
+        return { hoistable_interfaces, hoistedPropsUsesGenerics };
     }
 
     /**
-     * Moves all interfaces that can be hoisted to the top of the script, if the $props rune's type is hoistable.
+     * Computes which interfaces/types will be hoisted, before mutating `str`.
      */
-    moveHoistableInterfaces(
-        str: MagicString,
-        astOffset: number,
-        scriptStart: number,
-        generics: string[]
-    ) {
-        if (!this.props_interface.name) return;
+    computeHoistable(
+        generics: string[],
+        alreadyMovedNames?: Iterable<string>
+    ): { hoistable: Map<string, ts.Node> | undefined; hoistedPropsUsesGenerics: boolean } {
+        if (alreadyMovedNames) {
+            for (const name of alreadyMovedNames) {
+                this.hoisted_names.add(name);
+            }
+        }
+
+        if (!this.hoistAllPublicTypes && !this.props_interface.name) {
+            return { hoistable: undefined, hoistedPropsUsesGenerics: false };
+        }
 
         for (const generic of generics) {
             this.disallowed_types.add(generic);
         }
 
-        const hoistable = this.determineHoistableInterfaces();
+        const { hoistable_interfaces, hoistedPropsUsesGenerics } =
+            this.determineHoistableInterfaces(generics);
+        const shouldHoist =
+            (this.props_interface.name !== '' &&
+                hoistable_interfaces.has(this.props_interface.name)) ||
+            (this.hoistAllPublicTypes &&
+                [...this.public_type_roots].some((root) => hoistable_interfaces.has(root)));
 
-        if (hoistable.has(this.props_interface.name)) {
-            for (const [name, node] of hoistable) {
-                let pos = node.pos + astOffset;
+        if (!shouldHoist) {
+            return { hoistable: undefined, hoistedPropsUsesGenerics: false };
+        }
 
-                if (name === '$$ComponentProps') {
-                    // So that organize imports doesn't mess with the types
-                    str.prependRight(pos, '\n');
-                } else {
-                    // node.pos includes preceeding whitespace, which could mean we accidentally also move stuff appended to a previous node
-                    if (str.original[pos] === '\r') {
-                        pos++;
-                    }
-                    if (/\s/.test(str.original[pos])) {
-                        pos++;
-                    }
+        for (const name of hoistable_interfaces.keys()) {
+            this.hoisted_names.add(name);
+        }
+        return { hoistable: hoistable_interfaces, hoistedPropsUsesGenerics };
+    }
 
-                    // jsdoc comments would be ignored if they are on the same line as the ;, so we add a newline, too.
-                    // Also helps with organize imports not messing with the types
-                    str.prependRight(pos, ';\n');
-                    str.appendLeft(node.end + astOffset, ';');
+    /**
+     * Moves the previously computed hoistable interfaces/types to the top of the script.
+     */
+    moveComputedHoistable(
+        hoistable: Map<string, ts.Node> | undefined,
+        str: MagicString,
+        astOffset: number,
+        scriptStart: number,
+        alreadyMovedNodes?: Set<ts.Node>
+    ) {
+        if (!hoistable) return;
+
+        for (const [name, node] of hoistable) {
+            if (alreadyMovedNodes?.has(node)) {
+                continue;
+            }
+            let pos = node.pos + astOffset;
+
+            if (name !== '$$ComponentProps') {
+                // node.pos includes preceeding whitespace, which could mean we accidentally also move stuff appended to a previous node
+                if (str.original[pos] === '\r') {
+                    pos++;
+                }
+                if (/\s/.test(str.original[pos])) {
+                    pos++;
                 }
 
-                str.move(pos, node.end + astOffset, scriptStart);
+                // not a `;`, TS would see it as the end of an import without a semicolon
+                str.prependRight(pos, '\n');
+                str.appendLeft(node.end + astOffset, ';');
             }
 
-            return hoistable;
+            str.move(pos, node.end + astOffset, scriptStart);
         }
+
+        return hoistable;
+    }
+
+    private collectTypeParameterDependencies(
+        typeParameters: ts.NodeArray<ts.TypeParameterDeclaration>,
+        type_dependencies: Set<string>,
+        value_dependencies: Set<string>,
+        generics: string[],
+        root_type_name: string
+    ) {
+        typeParameters.forEach((tp) => {
+            if (tp.constraint) {
+                this.collectTypeDependencies(
+                    tp.constraint,
+                    type_dependencies,
+                    value_dependencies,
+                    generics,
+                    root_type_name
+                );
+            }
+            if (tp.default) {
+                this.collectTypeDependencies(
+                    tp.default,
+                    type_dependencies,
+                    value_dependencies,
+                    generics,
+                    root_type_name
+                );
+            }
+        });
     }
 
     isAllowedReference(reference: string) {
@@ -428,33 +632,96 @@ export class HoistableInterfaces {
 
     /**
      * Collects type and value dependencies from a given TypeNode.
-     * @param type_node The TypeNode to analyze.
-     * @param type_dependencies The set to collect type dependencies into.
-     * @param value_dependencies The set to collect value dependencies into.
      */
     private collectTypeDependencies(
-        type_node: ts.TypeNode,
+        type_node: ts.Node,
         type_dependencies: Set<string>,
         value_dependencies: Set<string>,
         generics: string[],
         root_type_name: string | undefined
     ) {
-        const walk = (node: ts.Node) => {
-            if (ts.isTypeReferenceNode(node)) {
+        const walk = (node: ts.Node, localGenerics: string[]) => {
+            if (this.ts.isTypeReferenceNode(node)) {
                 const type_name = this.getEntityNameRoot(node.typeName);
                 const self_reference = type_name === root_type_name;
-                if (!self_reference && !generics.includes(type_name)) {
+                if (!self_reference && !localGenerics.includes(type_name)) {
                     type_dependencies.add(type_name);
                 }
-            } else if (ts.isTypeQueryNode(node)) {
+            } else if (this.ts.isTypeQueryNode(node)) {
                 // Handle 'typeof' expressions: e.g., foo: typeof bar
                 value_dependencies.add(this.getEntityNameRoot(node.exprName));
+            } else if (this.hoistAllPublicTypes && this.ts.isComputedPropertyName(node)) {
+                const collectExprIdentifiers = (expr: ts.Node) => {
+                    if (this.ts.isIdentifier(expr)) {
+                        if (
+                            !this.ts.isPropertyAccessExpression(expr.parent) ||
+                            expr.parent.expression === expr
+                        ) {
+                            value_dependencies.add(expr.text);
+                        }
+                    }
+                    this.ts.forEachChild(expr, collectExprIdentifiers);
+                };
+                collectExprIdentifiers(node.expression);
+                return;
+            } else if (
+                this.hoistAllPublicTypes &&
+                (node.kind === this.ts.SyntaxKind.FunctionType ||
+                    node.kind === this.ts.SyntaxKind.ConstructorType ||
+                    node.kind === this.ts.SyntaxKind.MethodSignature ||
+                    node.kind === this.ts.SyntaxKind.CallSignature ||
+                    node.kind === this.ts.SyntaxKind.ConstructSignature)
+            ) {
+                const sig = node as unknown as ts.SignatureDeclarationBase;
+                if (sig.typeParameters?.length) {
+                    const nextGenerics = [
+                        ...localGenerics,
+                        ...sig.typeParameters.map((p) => p.name.text)
+                    ];
+                    this.ts.forEachChild(node, (child) => walk(child, nextGenerics));
+                    return;
+                }
+            } else if (this.hoistAllPublicTypes && node.kind === this.ts.SyntaxKind.MappedType) {
+                const mapped = node as ts.MappedTypeNode;
+                const paramName = mapped.typeParameter.name.text;
+                if (mapped.typeParameter.constraint) {
+                    walk(mapped.typeParameter.constraint, localGenerics);
+                }
+                const nextGenerics = [...localGenerics, paramName];
+                if (mapped.nameType) {
+                    walk(mapped.nameType, nextGenerics);
+                }
+                if (mapped.type) {
+                    walk(mapped.type, nextGenerics);
+                }
+                return;
+            } else if (
+                this.hoistAllPublicTypes &&
+                node.kind === this.ts.SyntaxKind.ConditionalType
+            ) {
+                const cond = node as ts.ConditionalTypeNode;
+                walk(cond.checkType, localGenerics);
+                const inferred: string[] = [];
+                const collectInfer = (n: ts.Node) => {
+                    if (n.kind === this.ts.SyntaxKind.InferType) {
+                        inferred.push((n as ts.InferTypeNode).typeParameter.name.text);
+                    }
+                    this.ts.forEachChild(n, collectInfer);
+                };
+                collectInfer(cond.extendsType);
+                walk(cond.extendsType, localGenerics);
+                walk(
+                    cond.trueType,
+                    inferred.length ? [...localGenerics, ...inferred] : localGenerics
+                );
+                walk(cond.falseType, localGenerics);
+                return;
             }
 
-            ts.forEachChild(node, walk);
+            this.ts.forEachChild(node, (child) => walk(child, localGenerics));
         };
 
-        walk(type_node);
+        walk(type_node, generics);
     }
 
     /**
@@ -464,7 +731,7 @@ export class HoistableInterfaces {
      * @returns The top-level name as a string.
      */
     private getEntityNameRoot(entity_name: ts.EntityName): string {
-        if (ts.isIdentifier(entity_name)) {
+        if (this.ts.isIdentifier(entity_name)) {
             return entity_name.text;
         } else {
             return this.getEntityNameRoot(entity_name.left);

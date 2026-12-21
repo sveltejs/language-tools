@@ -1,4 +1,5 @@
-import ts from 'typescript';
+import type ts from 'typescript';
+import type { TsFacade } from '../../facade';
 import { EventHandler } from './event-handler';
 import {
     getVariableAtTopLevel,
@@ -6,11 +7,14 @@ import {
     isInterfaceOrTypeDeclaration
 } from '../utils/tsAst';
 import MagicString from 'magic-string';
+import { mapCopy, SpanMapGenerator } from '../../utils/spanMap';
+import type { HoistableInterfaces } from './HoistableInterfaces';
 
 export function is$$EventsDeclaration(
+    ts: TsFacade,
     node: ts.Node
 ): node is ts.TypeAliasDeclaration | ts.InterfaceDeclaration {
-    return isInterfaceOrTypeDeclaration(node) && node.name.text === '$$Events';
+    return isInterfaceOrTypeDeclaration(ts, node) && node.name.text === '$$Events';
 }
 
 /**
@@ -30,7 +34,7 @@ export function is$$EventsDeclaration(
  *   - If no, track all invocations of it to get the event names
  */
 export class ComponentEvents {
-    private componentEventsInterface = new ComponentEventsFromInterface();
+    private componentEventsInterface: ComponentEventsFromInterface;
     private componentEventsFromEventsMap: ComponentEventsFromEventsMap;
 
     private get eventsClass() {
@@ -40,11 +44,13 @@ export class ComponentEvents {
     }
 
     constructor(
+        ts: TsFacade,
         eventHandler: EventHandler,
         private strictEvents: boolean,
         private str: MagicString
     ) {
-        this.componentEventsFromEventsMap = new ComponentEventsFromEventsMap(eventHandler);
+        this.componentEventsInterface = new ComponentEventsFromInterface(ts);
+        this.componentEventsFromEventsMap = new ComponentEventsFromEventsMap(ts, eventHandler);
     }
 
     /**
@@ -68,6 +74,30 @@ export class ComponentEvents {
 
     toDefString(): string {
         return this.eventsClass.toDefString();
+    }
+
+    registerPublicTypes(hoistableInterfaces: HoistableInterfaces, allowedGenerics: string[]): void {
+        if (!this.componentEventsInterface.isPresent()) {
+            this.componentEventsFromEventsMap.registerPublicTypes(
+                hoistableInterfaces,
+                allowedGenerics
+            );
+        }
+    }
+
+    toTypeString(
+        hoistableInterfaces: HoistableInterfaces,
+        isRunesMode: boolean,
+        allowedGenerics: string[]
+    ): string | undefined {
+        if (this.componentEventsInterface.isPresent()) {
+            return undefined;
+        }
+        return this.componentEventsFromEventsMap.toTypeString(
+            hoistableInterfaces,
+            this.hasStrictEvents() || isRunesMode,
+            allowedGenerics
+        );
     }
 
     setComponentEventsInterface(
@@ -94,8 +124,20 @@ export class ComponentEvents {
         this.componentEventsFromEventsMap.checkIfIsStringLiteralDeclaration(node);
     }
 
-    checkIfDeclarationInstantiatedEventDispatcher(node: ts.VariableDeclaration): void {
-        this.componentEventsFromEventsMap.checkIfDeclarationInstantiatedEventDispatcher(node);
+    /**
+     * `astOffset` and `spanMapGenerator`: in declaration mode, the copy of the dispatcher's type
+     * argument in the events type maps to it
+     */
+    checkIfDeclarationInstantiatedEventDispatcher(
+        node: ts.VariableDeclaration,
+        astOffset = 0,
+        spanMapGenerator?: SpanMapGenerator
+    ): void {
+        this.componentEventsFromEventsMap.checkIfDeclarationInstantiatedEventDispatcher(
+            node,
+            astOffset,
+            spanMapGenerator
+        );
         this.componentEventsInterface.checkIfDeclarationInstantiatedEventDispatcher(node);
     }
 
@@ -109,6 +151,8 @@ class ComponentEventsFromInterface {
     private eventDispatcherImport = '';
     private str?: MagicString;
     private astOffset?: number;
+
+    constructor(private readonly ts: TsFacade) {}
 
     setComponentEventsInterface(
         node: ts.InterfaceDeclaration | ts.TypeAliasDeclaration,
@@ -124,7 +168,7 @@ class ComponentEventsFromInterface {
         if (this.eventDispatcherImport) {
             return;
         }
-        this.eventDispatcherImport = checkIfImportIsEventDispatcher(node);
+        this.eventDispatcherImport = checkIfImportIsEventDispatcher(this.ts, node);
     }
 
     checkIfDeclarationInstantiatedEventDispatcher(node: ts.VariableDeclaration) {
@@ -132,6 +176,7 @@ class ComponentEventsFromInterface {
             return;
         }
         const result = checkIfDeclarationInstantiatedEventDispatcher(
+            this.ts,
             node,
             this.eventDispatcherImport
         );
@@ -160,14 +205,14 @@ class ComponentEventsFromInterface {
     private extractEvents(node: ts.InterfaceDeclaration | ts.TypeAliasDeclaration) {
         const map = new Map<string, { type: string; doc?: string }>();
 
-        if (ts.isInterfaceDeclaration(node)) {
+        if (this.ts.isInterfaceDeclaration(node)) {
             this.extractProperties(node.members, map);
         } else {
-            if (ts.isTypeLiteralNode(node.type)) {
+            if (this.ts.isTypeLiteralNode(node.type)) {
                 this.extractProperties(node.type.members, map);
-            } else if (ts.isIntersectionTypeNode(node.type)) {
+            } else if (this.ts.isIntersectionTypeNode(node.type)) {
                 node.type.types.forEach((type) => {
-                    if (ts.isTypeLiteralNode(type)) {
+                    if (this.ts.isTypeLiteralNode(type)) {
                         this.extractProperties(type.members, map);
                     }
                 });
@@ -180,10 +225,10 @@ class ComponentEventsFromInterface {
         members: ts.NodeArray<ts.TypeElement>,
         map: Map<string, { type: string; doc?: string }>
     ) {
-        members.filter(ts.isPropertySignature).forEach((member) => {
-            map.set(getName(member.name), {
+        members.filter(this.ts.isPropertySignature).forEach((member) => {
+            map.set(getName(this.ts, member.name), {
                 type: member.type?.getText() || 'Event',
-                doc: getDoc(member)
+                doc: getDoc(this.ts, member)
             });
         });
     }
@@ -194,9 +239,16 @@ class ComponentEventsFromEventsMap {
     private dispatchedEvents = new Set();
     private stringVars = new Map<string, string>();
     private eventDispatcherImport = '';
-    private eventDispatchers: Array<{ name: string; typing?: string }> = [];
+    private eventDispatchers: Array<{
+        name: string;
+        typing?: string;
+        typingNode?: ts.TypeNode;
+    }> = [];
 
-    constructor(private eventHandler: EventHandler) {
+    constructor(
+        private readonly ts: TsFacade,
+        private eventHandler: EventHandler
+    ) {
         this.events = this.extractEvents(eventHandler);
     }
 
@@ -204,21 +256,26 @@ class ComponentEventsFromEventsMap {
         if (this.eventDispatcherImport) {
             return;
         }
-        this.eventDispatcherImport = checkIfImportIsEventDispatcher(node);
+        this.eventDispatcherImport = checkIfImportIsEventDispatcher(this.ts, node);
     }
 
     checkIfIsStringLiteralDeclaration(node: ts.VariableDeclaration) {
         if (
-            ts.isIdentifier(node.name) &&
+            this.ts.isIdentifier(node.name) &&
             node.initializer &&
-            ts.isStringLiteral(node.initializer)
+            this.ts.isStringLiteral(node.initializer)
         ) {
             this.stringVars.set(node.name.text, node.initializer.text);
         }
     }
 
-    checkIfDeclarationInstantiatedEventDispatcher(node: ts.VariableDeclaration) {
+    checkIfDeclarationInstantiatedEventDispatcher(
+        node: ts.VariableDeclaration,
+        astOffset: number,
+        spanMapGenerator: SpanMapGenerator | undefined
+    ) {
         const result = checkIfDeclarationInstantiatedEventDispatcher(
+            this.ts,
             node,
             this.eventDispatcherImport
         );
@@ -231,14 +288,19 @@ class ComponentEventsFromEventsMap {
         if (dispatcherTyping) {
             this.eventDispatchers.push({
                 name: dispatcherName,
-                typing: dispatcherTyping.getText()
+                typingNode: dispatcherTyping,
+                typing: mapCopy(
+                    spanMapGenerator,
+                    dispatcherTyping.getText(),
+                    astOffset + dispatcherTyping.getStart()
+                )
             });
 
-            if (ts.isTypeLiteralNode(dispatcherTyping)) {
-                dispatcherTyping.members.filter(ts.isPropertySignature).forEach((member) => {
-                    this.addToEvents(getName(member.name), {
+            if (this.ts.isTypeLiteralNode(dispatcherTyping)) {
+                dispatcherTyping.members.filter(this.ts.isPropertySignature).forEach((member) => {
+                    this.addToEvents(getName(this.ts, member.name), {
                         type: `CustomEvent<${member.type?.getText() || 'any'}>`,
-                        doc: getDoc(member)
+                        doc: getDoc(this.ts, member)
                     });
                 });
             }
@@ -258,15 +320,15 @@ class ComponentEventsFromEventsMap {
             this.eventDispatchers.some(
                 (dispatcher) =>
                     !dispatcher.typing &&
-                    ts.isIdentifier(node.expression) &&
+                    this.ts.isIdentifier(node.expression) &&
                     node.expression.text === dispatcher.name
             )
         ) {
             const firstArg = node.arguments[0];
-            if (ts.isStringLiteral(firstArg)) {
+            if (this.ts.isStringLiteral(firstArg)) {
                 this.addToEvents(firstArg.text);
                 this.dispatchedEvents.add(firstArg.text);
-            } else if (ts.isIdentifier(firstArg)) {
+            } else if (this.ts.isIdentifier(firstArg)) {
                 const str = this.stringVars.get(firstArg.text);
                 if (str) {
                     this.addToEvents(str);
@@ -307,6 +369,72 @@ class ComponentEventsFromEventsMap {
         );
     }
 
+    registerPublicTypes(hoistableInterfaces: HoistableInterfaces, allowedGenerics: string[]) {
+        for (const dispatcher of this.eventDispatchers) {
+            if (dispatcher.typingNode) {
+                hoistableInterfaces.addPublicTypeNodes([dispatcher.typingNode], allowedGenerics);
+            }
+        }
+    }
+
+    toTypeString(
+        hoistableInterfaces: HoistableInterfaces,
+        strict: boolean,
+        allowedGenerics: string[]
+    ): string | undefined {
+        const typedDispatchers = this.eventDispatchers.filter((d) => d.typingNode);
+        const bubbled = this.eventHandler.getBubbledEvents();
+        let baseType: string | undefined;
+
+        if (typedDispatchers.length > 0) {
+            // Multiple typed dispatchers or mixing with bubbled/dispatched events uses object
+            // spread overwrite semantics rather than intersection; fall back to inference.
+            if (typedDispatchers.length > 1 || bubbled.size > 0 || this.dispatchedEvents.size > 0) {
+                return undefined;
+            }
+            const dispatcher = typedDispatchers[0];
+            if (
+                !hoistableInterfaces.canReferenceTypeNodeAtModuleLevel(
+                    dispatcher.typingNode!,
+                    allowedGenerics
+                )
+            ) {
+                return undefined;
+            }
+            baseType = `{ [Key in keyof (${dispatcher.typing})]: CustomEvent<(${dispatcher.typing})[Key]> }`;
+        } else {
+            const objEntries: string[] = [];
+            for (const [eventName, expr] of bubbled.entries()) {
+                if (this.dispatchedEvents.has(eventName)) {
+                    return undefined;
+                }
+                const exprs = Array.isArray(expr) ? expr : [expr];
+                const mappedTypes: string[] = [];
+                for (const item of exprs) {
+                    const mapped = mapNonComponentEventExprToType(item);
+                    if (!mapped) {
+                        return undefined;
+                    }
+                    mappedTypes.push(mapped);
+                }
+                objEntries.push(`'${eventName}': ${mappedTypes.join(' | ')}`);
+            }
+            for (const eventName of this.dispatchedEvents.keys()) {
+                objEntries.push(`'${eventName}': CustomEvent<any>`);
+            }
+            if (objEntries.length > 0) {
+                baseType = `{ ${objEntries.join(', ')} }`;
+            }
+        }
+
+        if (!strict) {
+            const anyEvent = '{ [evt: string]: CustomEvent<any> }';
+            return baseType ? `${baseType} & ${anyEvent}` : anyEvent;
+        }
+
+        return baseType ?? '{}';
+    }
+
     private extractEvents(eventHandler: EventHandler) {
         const map = new Map();
         for (const name of eventHandler.getBubbledEvents().keys()) {
@@ -316,7 +444,7 @@ class ComponentEventsFromEventsMap {
     }
 }
 
-function getName(prop: ts.PropertyName) {
+function getName(ts: TsFacade, prop: ts.PropertyName) {
     if (ts.isIdentifier(prop) || ts.isStringLiteral(prop)) {
         return prop.text;
     }
@@ -324,7 +452,7 @@ function getName(prop: ts.PropertyName) {
     if (ts.isComputedPropertyName(prop)) {
         if (ts.isIdentifier(prop.expression)) {
             const identifierName = prop.expression.text;
-            const identifierValue = getIdentifierValue(prop, identifierName);
+            const identifierValue = getIdentifierValue(ts, prop, identifierName);
             if (!identifierValue) {
                 throwError(prop);
             }
@@ -335,8 +463,8 @@ function getName(prop: ts.PropertyName) {
     throwError(prop);
 }
 
-function getIdentifierValue(prop: ts.ComputedPropertyName, identifierName: string) {
-    const variable = getVariableAtTopLevel(prop.getSourceFile(), identifierName);
+function getIdentifierValue(ts: TsFacade, prop: ts.ComputedPropertyName, identifierName: string) {
+    const variable = getVariableAtTopLevel(ts, prop.getSourceFile(), identifierName);
     if (variable && ts.isStringLiteral(variable.initializer)) {
         return variable.initializer.text;
     }
@@ -362,9 +490,9 @@ function throwError(prop: ts.PropertyName) {
     }
 }
 
-function getDoc(member: ts.PropertySignature) {
+function getDoc(ts: TsFacade, member: ts.PropertySignature) {
     let doc = undefined;
-    const comment = getLastLeadingDoc(member);
+    const comment = getLastLeadingDoc(ts, member);
 
     if (comment) {
         doc = comment
@@ -383,7 +511,10 @@ function getDoc(member: ts.PropertySignature) {
     return doc;
 }
 
-function checkIfImportIsEventDispatcher(node: ts.ImportDeclaration): string | undefined {
+function checkIfImportIsEventDispatcher(
+    ts: TsFacade,
+    node: ts.ImportDeclaration
+): string | undefined {
     if (ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text !== 'svelte') {
         return;
     }
@@ -401,6 +532,7 @@ function checkIfImportIsEventDispatcher(node: ts.ImportDeclaration): string | un
 }
 
 function checkIfDeclarationInstantiatedEventDispatcher(
+    ts: TsFacade,
     node: ts.VariableDeclaration,
     eventDispatcherImport: string | undefined
 ):
@@ -428,4 +560,19 @@ function checkIfDeclarationInstantiatedEventDispatcher(
             dispatcherCreationExpr: node.initializer
         };
     }
+}
+
+function mapNonComponentEventExprToType(expr: string): string | undefined {
+    const match = /^__sveltets_2_map(Element|Body|Window)Event\('([^']*)'\)$/.exec(expr);
+    if (!match) {
+        return undefined;
+    }
+    const [, kind, eventName] = match;
+    if (kind === 'Element') {
+        return `HTMLElementEventMap['${eventName}']`;
+    }
+    if (kind === 'Body') {
+        return `WindowEventMap['${eventName}']`;
+    }
+    return `HTMLBodyElementEventMap['${eventName}']`;
 }

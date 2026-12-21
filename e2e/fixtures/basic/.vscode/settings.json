@@ -1,0 +1,15 @@
+{
+    // Opened by the "Run VS Code Extension with TypeScript 7 (e2e fixture)" launch config.
+    "js/ts.experimental.useTsgo": true,
+    "js/ts.contentMappers.enabled": true,
+    // The TypeScript 7 nightly from e2e's `typescript-next` devDependency. The TS7 extension only uses
+    // a workspace tsdk after you confirm its "use the workspace version" prompt; until then it falls
+    // back to `js/ts.tsdk.path` in your user settings (or its bundled 7.0.x without content mappers).
+    "js/ts.tsdk.path": "../../node_modules/typescript-next",
+    "js/ts.inlayHints.parameterNames.enabled": "all",
+    "js/ts.inlayHints.parameterNames.suppressWhenArgumentMatchesName": false,
+    "js/ts.inlayHints.variableTypes.enabled": true,
+    "js/ts.inlayHints.functionLikeReturnTypes.enabled": true
+    // Log raw TS7 LSP traffic (before the middleware) to the "TypeScript 7" output channel:
+    // "js/ts.trace.server": "verbose"
+}

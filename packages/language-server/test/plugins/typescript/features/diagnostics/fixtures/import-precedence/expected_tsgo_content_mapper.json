@@ -3,16 +3,16 @@
         "range": { "start": { "line": 1, "character": 13 }, "end": { "line": 1, "character": 14 } },
         "severity": 1,
         "source": "ts",
-        "message": "Module '\"./a.svelte\"' has no exported member 'a'. Did you mean to use 'import a from \"./a.svelte\"' instead?",
-        "code": 2614,
+        "message": "'\"./a.svelte\"' has no exported member named 'a'. Did you mean 'A'?",
+        "code": 2724,
         "tags": []
     },
     {
         "range": { "start": { "line": 4, "character": 13 }, "end": { "line": 4, "character": 14 } },
         "severity": 1,
         "source": "ts",
-        "message": "Module '\"./c.svelte\"' has no exported member 'c'. Did you mean to use 'import c from \"./c.svelte\"' instead?",
-        "code": 2614,
+        "message": "'\"./c.svelte\"' has no exported member named 'c'. Did you mean 'C'?",
+        "code": 2724,
         "tags": []
     }
 ]

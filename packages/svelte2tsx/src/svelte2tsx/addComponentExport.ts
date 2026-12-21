@@ -8,8 +8,10 @@ import { surroundWithIgnoreComments } from '../utils/ignore';
 import { ComponentEvents } from './nodes/ComponentEvents';
 import { internalHelpers } from '../helpers';
 import { mapGenerated, SpanMapFeature, SpanMapGenerator } from '../utils/spanMap';
+import type { TsFacade } from '../facade';
 
 export interface AddComponentExportPara {
+    ts: TsFacade;
     str: MagicString;
     canHaveAnyProp: boolean;
     /**
@@ -25,6 +27,8 @@ export interface AddComponentExportPara {
     mode: 'ts' | 'dts' | 'tsx';
     generics: Generics;
     usesSlots: boolean;
+    slots?: Map<string, Map<string, string>>;
+    uses$$SlotsInterface?: boolean;
     isSvelte5: boolean;
     hasTopLevelAwait: boolean;
     noSvelteComponentTyped?: boolean;
@@ -33,6 +37,7 @@ export interface AddComponentExportPara {
      */
     emitJsDoc?: boolean;
     spanMapGenerator?: SpanMapGenerator;
+    isolatedDeclarations?: boolean;
 }
 
 /**
@@ -42,8 +47,27 @@ export interface AddComponentExportPara {
 export const COMPONENT_SUFFIX = '__SvelteComponent_';
 
 /**
+ * Global/ambient type names referenced directly by `addComponentExport`'s own generated code
+ * (which is appended after scanning `str`). If a component's filename maps to one of these,
+ * the suffix is kept so the generated `type <Name>` doesn't shadow them.
+ */
+const RESERVED_COMPONENT_NAMES = new Set([
+    'Record',
+    'ReturnType',
+    'InstanceType',
+    'Awaited',
+    'CustomEvent',
+    'HTMLElementEventMap',
+    'WindowEventMap',
+    'HTMLBodyElementEventMap',
+    'SvelteComponent',
+    'SvelteComponentTyped'
+]);
+
+/**
  * Marks the declaration of the default export, so that go to definition of a default import
- * lands at the start of the file
+ * lands at the start of the file. In declaration mode, it places the diagnostics of the declaration
+ * (e.g. TS4094) there; it's an atom, so declaration maps don't use it.
  */
 function defaultExportAnchor(spanMapGenerator: SpanMapGenerator | undefined, text: string) {
     return mapGenerated(spanMapGenerator, text, [0, 0], SpanMapFeature.Definition);
@@ -62,7 +86,32 @@ export function addComponentExport(params: AddComponentExportPara) {
     }
 }
 
+function getStaticSlotsType(
+    slots: Map<string, Map<string, string>> | undefined,
+    uses$$SlotsInterface: boolean | undefined
+): string | undefined {
+    if (uses$$SlotsInterface) {
+        return undefined;
+    }
+    if (!slots || slots.size === 0) {
+        return '{}';
+    }
+    for (const attrs of slots.values()) {
+        if (attrs.size > 0) {
+            return undefined;
+        }
+    }
+    return (
+        '{' +
+        Array.from(slots.keys())
+            .map((name) => `'${name}': {}`)
+            .join(', ') +
+        '}'
+    );
+}
+
 function addGenericsComponentExport({
+    ts,
     events,
     canHaveAnyProp,
     exportedNames,
@@ -74,30 +123,91 @@ function addGenericsComponentExport({
     isTsFile,
     generics,
     usesSlots,
+    slots,
+    uses$$SlotsInterface,
     isSvelte5,
     noSvelteComponentTyped,
     hasTopLevelAwait,
     emitJsDoc,
-    spanMapGenerator
+    spanMapGenerator,
+    isolatedDeclarations
 }: AddComponentExportPara) {
     const genericsDef = generics.toDefinitionString();
+    const typeAliasGenericsDef = generics.toTypeAliasDefinitionString();
     const genericsRef = generics.toReferencesString();
     const useTSSyntax = isTsFile || !emitJsDoc;
-    const templateNames =
-        !useTSSyntax && genericsDef
-            ? genericsDef
-                  .slice(1, -1)
-                  .split(',')
-                  .map((part) => part.trim())
-                  .map((part) => part.split(/\s|=/)[0])
-                  .filter(Boolean)
-            : [];
+    const templateNames = !useTSSyntax ? generics.getReferences() : [];
     const templateComment = templateNames.length
         ? `/** @template ${templateNames.join(', ')} */\n`
         : '';
 
     const doc = componentDocumentation.getFormatted();
-    const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+    const { baseClassName, className } = resolveComponentClassName(
+        ts,
+        str,
+        fileName,
+        mode,
+        spanMapGenerator
+    );
+
+    // Explicit component export annotations are gated on `isolatedDeclarations` because Svelte's
+    // `Component<Props, Exports, Bindings>` constrains `Bindings extends keyof Props | ''`.
+    // Checking that explicit type reference forces TypeScript to evaluate `keyof Props`, which
+    // triggers TS2590 whenever `Props` is a union of large HTML/SVG attribute types (whose
+    // `[key: `data-${string}`]` index signature disables TS's primitive-union intersection fast
+    // path and overflows the 100,000 cross-product cap). The inferred `__sveltets_2_fn_component`
+    // call avoids re-checking `Component`'s constraint. We can remove this `isolatedDeclarations`
+    // gate once Svelte fixes `Component`'s `Bindings` constraint and we know it's safe to rely on.
+    if (
+        spanMapGenerator &&
+        isolatedDeclarations &&
+        isSvelte5 &&
+        useTSSyntax &&
+        (mode !== 'dts' || isTsFile)
+    ) {
+        const genericRefs = generics.getReferences();
+        const staticPropsType = exportedNames.getStaticPropsType(canHaveAnyProp, generics);
+        const staticEventsType = events.toTypeString(
+            exportedNames.hoistableInterfaces,
+            exportedNames.isRunesMode(),
+            genericRefs
+        );
+        const staticSlotsType = getStaticSlotsType(slots, uses$$SlotsInterface);
+        const staticExportsType = exportedNames.getStaticExportsType(generics);
+
+        if (staticPropsType && staticEventsType && staticSlotsType && staticExportsType) {
+            const eventsSlotsType = [];
+            if (events.hasEvents() || !exportedNames.isRunesMode()) {
+                eventsSlotsType.push(`$$events?: ${staticEventsType}`);
+            }
+            if (usesSlots) {
+                eventsSlotsType.push(`$$slots?: ${staticSlotsType}`);
+                eventsSlotsType.push(`children?: any`);
+            }
+            const propsType =
+                !canHaveAnyProp && exportedNames.hasNoProps()
+                    ? `{${eventsSlotsType.join(', ')}}`
+                    : `${staticPropsType} & {${eventsSlotsType.join(', ')}}`;
+            const bindingsType = exportedNames.createBindingsTypeStr();
+            const componentName = className || '$$Component';
+            const initializer =
+                mode === 'dts' ? 'null as any' : `__sveltets_2_any(${internalHelpers.renderName})`;
+
+            str.append(
+                `\ninterface $$IsomorphicComponent {\n` +
+                    `    new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${staticPropsType + (usesSlots ? '& {children?: any}' : '')}>): import('svelte').SvelteComponent<${staticPropsType}, ${staticEventsType}, ${staticSlotsType}> & { $$bindings?: ${bindingsType} } & ${staticExportsType};\n` +
+                    `    ${genericsDef}(internal: unknown, props: ${propsType}): ${staticExportsType};\n` +
+                    `    z_$$bindings?: ${bindingsType};\n` +
+                    `}\n` +
+                    `${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}: $$IsomorphicComponent = ${initializer};\n` +
+                    surroundWithIgnoreComments(
+                        `type ${componentName}${typeAliasGenericsDef} = InstanceType<typeof ${componentName}${genericsRef}>;\n`
+                    ) +
+                    `export default ${componentName};`
+            );
+            return;
+        }
+    }
 
     function returnType(forPart: string) {
         return `ReturnType<__sveltets_Render${genericsRef}['${forPart}']>`;
@@ -156,9 +266,9 @@ ${templateComment}class __sveltets_Render {
     const svelteComponentClass = noSvelteComponentTyped
         ? 'SvelteComponent'
         : 'SvelteComponentTyped';
-    const [PropsName] = addTypeExport(str, className, 'Props');
-    const [EventsName] = addTypeExport(str, className, 'Events');
-    const [SlotsName] = addTypeExport(str, className, 'Slots');
+    const [PropsName] = addTypeExport(str, baseClassName, 'Props');
+    const [EventsName] = addTypeExport(str, baseClassName, 'Events');
+    const [SlotsName] = addTypeExport(str, baseClassName, 'Slots');
 
     if (isSvelte5) {
         // Don't add props/events/slots type exports in dts mode for now, maybe someone asks for it to be back,
@@ -190,7 +300,7 @@ ${templateComment}class __sveltets_Render {
                 `}\n` +
                 `${doc}${defaultExportAnchor(spanMapGenerator, `const ${className || '$$Component'}`)}: $$IsomorphicComponent = null as any;\n` +
                 surroundWithIgnoreComments(
-                    `type ${className || '$$Component'}${genericsDef} = InstanceType<typeof ${className || '$$Component'}${genericsRef}>;\n`
+                    `type ${className || '$$Component'}${typeAliasGenericsDef} = InstanceType<typeof ${className || '$$Component'}${genericsRef}>;\n`
                 ) +
                 `export default ${className || '$$Component'};`;
         } else {
@@ -208,12 +318,10 @@ ${templateComment}class __sveltets_Render {
         }
     } else if (mode === 'dts') {
         statement +=
-            `export type ${PropsName}${genericsDef} = ${returnType('props')};\n` +
-            `export type ${EventsName}${genericsDef} = ${returnType('events')};\n` +
-            `export type ${SlotsName}${genericsDef} = ${returnType('slots')};\n` +
-            `\n${doc}export default class${
-                className ? ` ${className}` : ''
-            }${genericsDef} extends ${svelteComponentClass}<${PropsName}${genericsRef}, ${EventsName}${genericsRef}, ${SlotsName}${genericsRef}> {` +
+            `export type ${PropsName}${typeAliasGenericsDef} = ${returnType('props')};\n` +
+            `export type ${EventsName}${typeAliasGenericsDef} = ${returnType('events')};\n` +
+            `export type ${SlotsName}${typeAliasGenericsDef} = ${returnType('slots')};\n` +
+            `\n${doc}export default class${classNameOf(spanMapGenerator, className)}${genericsDef} extends ${svelteComponentClass}<${PropsName}${genericsRef}, ${EventsName}${genericsRef}, ${SlotsName}${genericsRef}> {` +
             exportedNames.createClassGetters(genericsRef) +
             (usesAccessors ? exportedNames.createClassAccessors() : '') +
             '\n}';
@@ -245,6 +353,7 @@ ${templateComment}class __sveltets_Render {
 }
 
 function addSimpleComponentExport({
+    ts,
     events,
     isTsFile,
     canHaveAnyProp,
@@ -255,11 +364,15 @@ function addSimpleComponentExport({
     usesAccessors,
     str,
     usesSlots,
+    slots,
+    uses$$SlotsInterface,
+    generics,
     noSvelteComponentTyped,
     isSvelte5,
     hasTopLevelAwait,
     emitJsDoc,
-    spanMapGenerator
+    spanMapGenerator,
+    isolatedDeclarations
 }: AddComponentExportPara) {
     const renderCall = hasTopLevelAwait
         ? `$${internalHelpers.renderName}`
@@ -279,14 +392,65 @@ function addSimpleComponentExport({
     );
 
     const doc = componentDocumentation.getFormatted();
-    const className = fileName && classNameFromFilename(fileName, mode !== 'dts');
+    const { baseClassName, className } = resolveComponentClassName(
+        ts,
+        str,
+        fileName,
+        mode,
+        spanMapGenerator
+    );
     const componentName = className || '$$Component';
+
+    const isFnComponent =
+        isSvelte5 && exportedNames.isRunesMode() && !usesSlots && !events.hasEvents();
+    // Explicit component export annotations are gated on `isolatedDeclarations` because Svelte's
+    // `Component<Props, Exports, Bindings>` constrains `Bindings extends keyof Props | ''`.
+    // Checking that explicit type reference forces TypeScript to evaluate `keyof Props`, which
+    // triggers TS2590 whenever `Props` is a union of large HTML/SVG attribute types (whose
+    // `[key: `data-${string}`]` index signature disables TS's primitive-union intersection fast
+    // path and overflows the 100,000 cross-product cap). The inferred `__sveltets_2_fn_component`
+    // call avoids re-checking `Component`'s constraint. We can remove this `isolatedDeclarations`
+    // gate once Svelte fixes `Component`'s `Bindings` constraint and we know it's safe to rely on.
+    const canAnnotate =
+        !!spanMapGenerator && !!isolatedDeclarations && isSvelte5 && (mode !== 'dts' || isTsFile);
+    let staticComponentType: string | undefined;
+    let staticJsDocComponentType: string | undefined;
+    if (canAnnotate) {
+        const staticPropsType = exportedNames.getStaticPropsType(canHaveAnyProp, generics);
+        const staticExportsType = exportedNames.getStaticExportsType(generics);
+        const staticBindingsType = exportedNames.createBindingsTypeStr();
+        if (isFnComponent) {
+            if (staticPropsType && staticExportsType) {
+                const bindingsArg = exportedNames.hasBindings()
+                    ? surroundWithIgnoreComments(staticBindingsType)
+                    : staticBindingsType;
+                staticComponentType = `import("svelte").Component<${staticPropsType}, ${staticExportsType}, ${bindingsArg}>`;
+                staticJsDocComponentType = `import("svelte").Component<${staticPropsType}, ${staticExportsType}, ${staticBindingsType}>`;
+            }
+        } else {
+            const staticEventsType = events.toTypeString(
+                exportedNames.hoistableInterfaces,
+                false,
+                []
+            );
+            const staticSlotsType = getStaticSlotsType(slots, uses$$SlotsInterface);
+            if (staticPropsType && staticEventsType && staticSlotsType && staticExportsType) {
+                const prefix = mode === 'dts' ? '$$__sveltets_2_' : '__sveltets_2_';
+                const effectivePropsType = usesSlots
+                    ? `${prefix}PropsWithChildren<${staticPropsType}, ${staticSlotsType}>`
+                    : staticPropsType;
+                staticComponentType = `${prefix}IsomorphicComponent<${effectivePropsType}, ${staticEventsType}, ${staticSlotsType}, ${staticExportsType}, ${staticBindingsType}>`;
+                staticJsDocComponentType = staticComponentType;
+            }
+        }
+    }
 
     let statement: string;
     if (mode === 'dts') {
-        if (isSvelte5 && exportedNames.isRunesMode() && !usesSlots && !events.hasEvents()) {
+        const typeAnnotation = staticComponentType ? `: ${staticComponentType}` : '';
+        if (isFnComponent) {
             statement =
-                `\n${awaitDeclaration}${doc}const ${componentName} = __sveltets_2_fn_component(${renderCall});\n` +
+                `\n${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${typeAnnotation} = __sveltets_2_fn_component(${renderCall});\n` +
                 `type ${componentName} = ReturnType<typeof ${componentName}>;\n` +
                 `export default ${componentName};`;
         } else if (isSvelte5) {
@@ -311,7 +475,7 @@ function addSimpleComponentExport({
 declare function $$__sveltets_2_isomorphic_component<
     Props extends Record<string, any>, Events extends Record<string, any>, Slots extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
 >(klass: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }): $$__sveltets_2_IsomorphicComponent<Props, Events, Slots, Exports, Bindings>;\n`) +
-                `${awaitDeclaration}${doc}const ${componentName} = $$__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
+                `${awaitDeclaration}${doc}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${typeAnnotation} = $$__sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
                 // TODO for JS files the d.ts output of this type is broken: TypeScript's declaration emit for JS files
                 // re-serializes TS-syntax type aliases and drops the module qualifier of `import('svelte').SvelteComponent`
                 // in the process, so the d.ts references `SvelteComponent` without importing it. This happens even when
@@ -327,30 +491,26 @@ declare function $$__sveltets_2_isomorphic_component<
             const svelteComponentClass = noSvelteComponentTyped
                 ? 'SvelteComponent'
                 : 'SvelteComponentTyped';
-            const [PropsName, PropsExport] = addTypeExport(str, className, 'Props');
-            const [EventsName, EventsExport] = addTypeExport(str, className, 'Events');
-            const [SlotsName, SlotsExport] = addTypeExport(str, className, 'Slots');
+            const [PropsName, PropsExport] = addTypeExport(str, baseClassName, 'Props');
+            const [EventsName, EventsExport] = addTypeExport(str, baseClassName, 'Events');
+            const [SlotsName, SlotsExport] = addTypeExport(str, baseClassName, 'Slots');
 
             statement =
                 `\nconst __propDef = ${propDef};\n` +
                 PropsExport +
                 EventsExport +
                 SlotsExport +
-                `\n${doc}export default class${
-                    className ? ` ${className}` : ''
-                } extends ${svelteComponentClass}<${PropsName}, ${EventsName}, ${SlotsName}> {` +
+                `\n${doc}export default class${classNameOf(spanMapGenerator, className)} extends ${svelteComponentClass}<${PropsName}, ${EventsName}, ${SlotsName}> {` +
                 exportedNames.createClassGetters() +
                 (usesAccessors ? exportedNames.createClassAccessors() : '') +
                 '\n}';
         } else {
             statement =
                 `\nconst __propDef = ${propDef};\n` +
-                `/** @typedef {typeof __propDef.props}  ${className}Props */\n` +
-                `/** @typedef {typeof __propDef.events}  ${className}Events */\n` +
-                `/** @typedef {typeof __propDef.slots}  ${className}Slots */\n` +
-                `\n${doc}export default class${
-                    className ? ` ${className}` : ''
-                } extends __sveltets_2_createSvelte2TsxComponent(${propDef}) {` +
+                `/** @typedef {typeof __propDef.props}  ${baseClassName}Props */\n` +
+                `/** @typedef {typeof __propDef.events}  ${baseClassName}Events */\n` +
+                `/** @typedef {typeof __propDef.slots}  ${baseClassName}Slots */\n` +
+                `\n${doc}export default class${classNameOf(spanMapGenerator, className)} extends __sveltets_2_createSvelte2TsxComponent(${propDef}) {` +
                 exportedNames.createClassGetters() +
                 (usesAccessors ? exportedNames.createClassAccessors() : '') +
                 '\n}';
@@ -360,9 +520,15 @@ declare function $$__sveltets_2_isomorphic_component<
             // When emitting JSDoc (JS files in incremental mode), we use @typedef instead of
             // TS type syntax, and must export the const so declaration-merging with @typedef works.
             const useTypeScriptSyntax = isTsFile || !emitJsDoc;
-            if (exportedNames.isRunesMode() && !usesSlots && !events.hasEvents()) {
+            const jsDocType =
+                !useTypeScriptSyntax && staticJsDocComponentType
+                    ? `/** @type {${staticJsDocComponentType}} */\n`
+                    : '';
+            const tsType =
+                useTypeScriptSyntax && staticComponentType ? `: ${staticComponentType}` : '';
+            if (isFnComponent) {
                 statement =
-                    `\n${awaitDeclaration}${doc}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_fn_component(${renderCall});\n` +
+                    `\n${awaitDeclaration}${doc}${jsDocType}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${tsType} = __sveltets_2_fn_component(${renderCall});\n` +
                     // Surround the type with ignore comments so it is filtered out from go-to-definition etc,
                     // which for some editors can cause duplicates
                     surroundWithIgnoreComments(
@@ -373,7 +539,7 @@ declare function $$__sveltets_2_isomorphic_component<
                     `export default ${componentName};`;
             } else {
                 statement =
-                    `\n${awaitDeclaration}${doc}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)} = __sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
+                    `\n${awaitDeclaration}${doc}${jsDocType}${useTypeScriptSyntax ? '' : 'export '}${defaultExportAnchor(spanMapGenerator, `const ${componentName}`)}${tsType} = __sveltets_2_isomorphic_component${usesSlots ? '_slots' : ''}(${propDef});\n` +
                     surroundWithIgnoreComments(
                         useTypeScriptSyntax
                             ? `type ${componentName} = InstanceType<typeof ${componentName}>;\n`
@@ -454,6 +620,167 @@ function props(
     }
 }
 
+function resolveComponentClassName(
+    ts: TsFacade,
+    str: MagicString,
+    fileName: string | undefined,
+    mode: AddComponentExportPara['mode'],
+    spanMapGenerator: SpanMapGenerator | undefined
+): { baseClassName: string | undefined; className: string | undefined } {
+    const baseClassName = fileName ? classNameFromFilename(fileName, false) : undefined;
+    if (!baseClassName) {
+        return { baseClassName: undefined, className: undefined };
+    }
+    const needsSuffix = spanMapGenerator
+        ? RESERVED_COMPONENT_NAMES.has(baseClassName) ||
+          containsIdentifier(ts, str.toString(), baseClassName)
+        : mode !== 'dts';
+    return {
+        baseClassName,
+        className: needsSuffix ? `${baseClassName}${COMPONENT_SUFFIX}` : baseClassName
+    };
+}
+
+/**
+ * Checks whether `name` appears as an identifier (or inside a JSDoc comment) in `code`,
+ * ignoring string literals, regex literals, non-JSDoc comments, aliased named imports
+ * (`import { Name as Alias }`), and property accesses (`.Name`, `?.Name`).
+ */
+function containsIdentifier(ts: TsFacade, code: string, name: string): boolean {
+    if (!code.includes(name)) {
+        return false;
+    }
+
+    const nameRegex = new RegExp(`\\b${name}\\b`);
+    if (!nameRegex.test(code)) {
+        return false;
+    }
+
+    const sk = ts.SyntaxKind;
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, /* skipTrivia */ false, 0, code);
+    const eofToken = sk.EndOfFileToken ?? (sk as any).EndOfFile;
+    const templateBraceDepths: number[] = [];
+    let prevToken = sk.Unknown;
+    let importState: 'none' | 'clause' | 'named' = 'none';
+    let pendingNamedImportMatch = false;
+
+    while (true) {
+        let token = scanner.scan();
+        if (token === eofToken) {
+            return pendingNamedImportMatch;
+        }
+
+        if (
+            (token === sk.SlashToken || token === sk.SlashEqualsToken) &&
+            !isExpressionEndToken(ts, prevToken)
+        ) {
+            token = scanner.reScanSlashToken();
+        }
+
+        const isTrivia =
+            token === sk.WhitespaceTrivia ||
+            token === sk.NewLineTrivia ||
+            token === sk.SingleLineCommentTrivia ||
+            token === sk.MultiLineCommentTrivia;
+
+        if (token === sk.MultiLineCommentTrivia) {
+            const text = scanner.getTokenText();
+            if (text.startsWith('/**') && nameRegex.test(text)) {
+                return true;
+            }
+        }
+
+        if (isTrivia) {
+            continue;
+        }
+
+        if (pendingNamedImportMatch) {
+            if (token === sk.AsKeyword) {
+                pendingNamedImportMatch = false;
+            } else {
+                return true;
+            }
+        }
+
+        if (token === sk.Identifier) {
+            if (
+                scanner.getTokenText() === name &&
+                prevToken !== sk.DotToken &&
+                prevToken !== sk.QuestionDotToken
+            ) {
+                if (importState === 'named' && prevToken !== sk.AsKeyword) {
+                    // Defer until we see whether the next token is `as` (`import { Name as Alias }`)
+                    pendingNamedImportMatch = true;
+                } else {
+                    return true;
+                }
+            }
+        } else if (token === sk.TemplateHead) {
+            templateBraceDepths.push(0);
+        } else if (token === sk.OpenBraceToken && templateBraceDepths.length > 0) {
+            templateBraceDepths[templateBraceDepths.length - 1]++;
+        } else if (token === sk.CloseBraceToken && templateBraceDepths.length > 0) {
+            if (templateBraceDepths[templateBraceDepths.length - 1] === 0) {
+                token = scanner.reScanTemplateToken(false);
+                if (token === sk.TemplateTail) {
+                    templateBraceDepths.pop();
+                }
+            } else {
+                templateBraceDepths[templateBraceDepths.length - 1]--;
+            }
+        } else if (token === sk.NoSubstitutionTemplateLiteral && scanner.isUnterminated()) {
+            // Unterminated backtick (e.g. incomplete code) — bail out conservatively
+            return true;
+        }
+
+        if (templateBraceDepths.length === 0) {
+            if (
+                token === sk.ImportKeyword &&
+                prevToken !== sk.DotToken &&
+                prevToken !== sk.QuestionDotToken
+            ) {
+                importState = 'clause';
+            } else if (importState === 'clause') {
+                if (token === sk.OpenBraceToken) {
+                    importState = 'named';
+                } else if (
+                    token !== sk.TypeKeyword &&
+                    token !== sk.Identifier &&
+                    token !== sk.CommaToken
+                ) {
+                    importState = 'none';
+                }
+            } else if (importState === 'named' && token === sk.CloseBraceToken) {
+                importState = 'none';
+            }
+        }
+
+        prevToken = token;
+    }
+}
+
+function isExpressionEndToken(ts: TsFacade, token: number): boolean {
+    const sk = ts.SyntaxKind;
+    return (
+        token === sk.Identifier ||
+        token === sk.NumericLiteral ||
+        token === sk.BigIntLiteral ||
+        token === sk.StringLiteral ||
+        token === sk.NoSubstitutionTemplateLiteral ||
+        token === sk.TemplateTail ||
+        token === sk.RegularExpressionLiteral ||
+        token === sk.CloseParenToken ||
+        token === sk.CloseBracketToken ||
+        token === sk.PlusPlusToken ||
+        token === sk.MinusMinusToken ||
+        token === sk.ThisKeyword ||
+        token === sk.SuperKeyword ||
+        token === sk.TrueKeyword ||
+        token === sk.FalseKeyword ||
+        token === sk.NullKeyword
+    );
+}
+
 /**
  * Returns a Svelte-compatible component name from a filename. Svelte
  * components must use capitalized tags, so we try to transform the filename.
@@ -463,17 +790,12 @@ function props(
 function classNameFromFilename(filename: string, appendSuffix: boolean): string | undefined {
     try {
         const withoutExtensions = path.parse(filename).name?.split('.')[0];
-        const withoutInvalidCharacters = withoutExtensions
-            .split('')
-            // Although "-" is invalid, we leave it in, pascal-case-handling will throw it out later
-            .filter((char) => /[A-Za-z_\d-]/.test(char))
-            .join('');
-        const firstValidCharIdx = withoutInvalidCharacters
-            .split('')
-            // Although _ and $ are valid first characters for classes, they are invalid first characters
-            // for tag names. For a better import autocompletion experience, we therefore throw them out.
-            .findIndex((char) => /[A-Za-z]/.test(char));
-        const withoutLeadingInvalidCharacters = withoutInvalidCharacters.substr(firstValidCharIdx);
+        // Although "-" is invalid, we leave it in, pascal-case-handling will throw it out later
+        const withoutInvalidCharacters = withoutExtensions.replace(/[^A-Za-z_\d-]/g, '');
+        // Although _ and $ are valid first characters for classes, they are invalid first characters
+        // for tag names. For a better import autocompletion experience, we therefore throw them out.
+        const firstValidCharIdx = withoutInvalidCharacters.search(/[A-Za-z]/);
+        const withoutLeadingInvalidCharacters = withoutInvalidCharacters.slice(firstValidCharIdx);
         const inPascalCase = pascalCase(withoutLeadingInvalidCharacters);
         const finalName = firstValidCharIdx === -1 ? `A${inPascalCase}` : inPascalCase;
         return `${finalName}${appendSuffix ? COMPONENT_SUFFIX : ''}`;

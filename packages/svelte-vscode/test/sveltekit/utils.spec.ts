@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GenerateConfig } from '../../src/sveltekit/generateFiles/types';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 type MockConfig = {
     tsconfig?: boolean;
@@ -9,7 +12,7 @@ type MockConfig = {
     tsVersion?: string;
 };
 
-function setupMocks(config: MockConfig = {}) {
+function setupMocks(directory: string, config: MockConfig = {}) {
     vi.resetModules(); // Reset modules before setting up new mocks
 
     const { tsconfig, jsconfig, svelteVersion, svelteKitVersion, tsVersion } = config;
@@ -22,32 +25,13 @@ function setupMocks(config: MockConfig = {}) {
         }
     };
 
-    // Mock TypeScript package for version detection if tsVersion is provided
     if (tsVersion) {
-        // Override Module._resolveFilename if available to intercept require.resolve calls
-        const Module = require('module');
-        const originalResolveFilename = Module._resolveFilename;
-
-        Module._resolveFilename = function (
-            request: string,
-            parent: any,
-            isMain: boolean,
-            options?: any
-        ) {
-            if (request === 'typescript/package.json') {
-                return '/fake/typescript/package.json';
-            }
-            return originalResolveFilename.call(this, request, parent, isMain, options);
-        };
-
-        // Override Module._load to provide the mock package.json content
-        const originalLoad = Module._load;
-        Module._load = function (id: string, parent: any, isMain: boolean) {
-            if (id === '/fake/typescript/package.json') {
-                return { version: tsVersion };
-            }
-            return originalLoad.call(this, id, parent, isMain);
-        };
+        const packageDirectory = path.join(directory, 'node_modules', 'typescript');
+        fs.mkdirSync(packageDirectory, { recursive: true });
+        fs.writeFileSync(
+            path.join(packageDirectory, 'package.json'),
+            JSON.stringify({ name: 'typescript', version: tsVersion })
+        );
     }
 
     vi.doMock('vscode', () => ({
@@ -76,9 +60,74 @@ function setupMocks(config: MockConfig = {}) {
 }
 
 describe('checkProjectKind', () => {
+    let directory: string;
+
     beforeEach(() => {
         vi.clearAllMocks();
         vi.resetModules();
+        directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sveltekit-version-'));
+    });
+
+    afterEach(() => {
+        vi.doUnmock('vscode');
+        vi.resetModules();
+        fs.rmSync(directory, { recursive: true, force: true });
+    });
+
+    it('does not execute a package.json export redirected to JavaScript and uses the version fallback', async () => {
+        setupMocks(directory, { tsconfig: true, tsVersion: '3.0.0' });
+        const packageDirectory = path.join(directory, 'node_modules', 'typescript');
+        const marker = path.join(directory, 'executed');
+        fs.writeFileSync(
+            path.join(packageDirectory, 'package.json'),
+            JSON.stringify({
+                name: 'typescript',
+                version: '3.0.0',
+                exports: { './package.json': './manifest.js' }
+            })
+        );
+        fs.writeFileSync(
+            path.join(packageDirectory, 'manifest.js'),
+            `require('fs').writeFileSync(${JSON.stringify(marker)}, 'executed');\n` +
+                'module.exports = { version: "3.0.0" };'
+        );
+
+        const { checkProjectKind } = await import('../../src/sveltekit/utils.js');
+        const result = await checkProjectKind(directory);
+        expect(result.withTs).toBe(true);
+        expect(result.withSatisfies).toBe(true);
+        expect(fs.existsSync(marker)).toBe(false);
+    });
+
+    it('rejects exports to data files not literally named package.json', async () => {
+        setupMocks(directory, { tsconfig: true, tsVersion: '3.0.0' });
+        const packageDirectory = path.join(directory, 'node_modules', 'typescript');
+        fs.writeFileSync(
+            path.join(packageDirectory, 'package.json'),
+            JSON.stringify({
+                name: 'typescript',
+                exports: { './package.json': './other.json' }
+            })
+        );
+        fs.writeFileSync(path.join(packageDirectory, 'other.json'), '{"version":"3.0.0"}');
+
+        const { checkProjectKind } = await import('../../src/sveltekit/utils.js');
+        expect((await checkProjectKind(directory)).withSatisfies).toBe(true);
+    });
+
+    it('reads a normal, explicitly exported package.json as data', async () => {
+        setupMocks(directory, { tsconfig: true, tsVersion: '3.0.0' });
+        fs.writeFileSync(
+            path.join(directory, 'node_modules', 'typescript', 'package.json'),
+            JSON.stringify({
+                name: 'typescript',
+                version: '3.0.0',
+                exports: { './package.json': './package.json' }
+            })
+        );
+
+        const { checkProjectKind } = await import('../../src/sveltekit/utils.js');
+        expect((await checkProjectKind(directory)).withSatisfies).toBe(false);
     });
 
     const combinations: [string, MockConfig, keyof GenerateConfig['kind'], boolean][] = [
@@ -111,10 +160,10 @@ describe('checkProjectKind', () => {
 
     for (const [name, config, ex, toBe] of combinations) {
         it(name, async () => {
-            setupMocks(config);
+            setupMocks(directory, config);
 
             const utils = await import('../../src/sveltekit/utils.js');
-            const result = await utils.checkProjectKind('/test/path');
+            const result = await utils.checkProjectKind(directory);
 
             expect(result[ex]).toBe(toBe);
         });

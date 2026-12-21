@@ -1,10 +1,11 @@
 import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver';
 import { Document } from '../../../lib/documents';
+import { memoize } from '../../../utils';
 import { TemplateAstWalker } from '../../svelte/TemplateASTLoader';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
-import { TsApiService } from '../TsApiService';
+import type { TsApiAccess } from '../TsApiService';
 import type { tsApiAsync, tsAst } from '../types';
-import { TsgoDiagnosticCode } from './diagnostics';
+import { nonBindableMessage, TsgoDiagnosticCode } from './diagnostics';
 import { findSubscriptionUsages, subscriptionOfArgument } from './stores';
 
 /**
@@ -25,13 +26,29 @@ export interface VirtualCodeRelocation {
 }
 
 const ensureComponentName = '__sveltets_2_ensureComponent';
+const IGNORE_START_COMMENT = '/*Ωignore_startΩ*/';
+const IGNORE_END_COMMENT = '/*Ωignore_endΩ*/';
 
 type ApiDiagnostic = tsApiAsync.Diagnostic;
 
+interface RelocationContext {
+    api: TsApiAccess;
+    project: tsApiAsync.Project;
+    sourceFile: tsAst.SourceFile;
+    document: Document;
+    getTemplateAst: () => Promise<TemplateAstWalker | undefined>;
+    mapper: TsApiLocationMapper;
+}
+
+/** Reuse CLI diagnostics when supplied; otherwise fetch them from the editor's API snapshot. */
 export async function relocateVirtualCodeDiagnostics(
-    api: TsApiService,
+    api: TsApiAccess,
     document: Document,
-    ast: TemplateAstWalker | undefined
+    ast:
+        | TemplateAstWalker
+        | undefined
+        | (() => TemplateAstWalker | undefined | Promise<TemplateAstWalker | undefined>),
+    suppliedDiagnostics?: readonly ApiDiagnostic[]
 ): Promise<VirtualCodeRelocation | undefined> {
     return api.withSourceFile(document.uri, async (project, sourceFile) => {
         if (sourceFile.originalText !== document.getText()) {
@@ -39,35 +56,42 @@ export async function relocateVirtualCodeDiagnostics(
             return undefined;
         }
         const file = { uri: document.uri };
-        const all = (
-            await Promise.all([
-                project.program.getSyntacticDiagnostics(file),
-                project.program.getSemanticDiagnostics(file),
-                project.program.getSuggestionDiagnostics(file)
-            ])
-        ).flat();
+        const all =
+            suppliedDiagnostics ??
+            (
+                await Promise.all([
+                    project.program.getSyntacticDiagnostics(file),
+                    project.program.getSemanticDiagnostics(file),
+                    project.program.getSuggestionDiagnostics(file)
+                ])
+            ).flat();
         const unmapped = all.filter(
             (d) => d.fileName === sourceFile.fileName && d.pos >= 0 && isInVirtualCode(d)
         );
 
-        const context = {
+        const context: RelocationContext = {
             api,
             project,
             sourceFile,
             document,
-            ast,
+            getTemplateAst: memoize(async () => (typeof ast === 'function' ? ast() : ast)),
             mapper: new TsApiLocationMapper(api.astModule)
         };
         const diagnostics: Diagnostic[] = [];
         const handledMessages: string[] = [];
         for (const diagnostic of unmapped) {
-            if (isDeprecation(diagnostic)) {
+            // Unmapped virtual code is generated, so deprecations there are about what svelte2tsx uses
+            // (e.g. Svelte 5 class component constructor / `$on`), never about user code.
+            if (
+                diagnostic.code === TsgoDiagnosticCode.DEPRECATED ||
+                diagnostic.code === TsgoDiagnosticCode.DEPRECATED_SIGNATURE
+            ) {
                 handledMessages.push(diagnostic.text);
                 continue;
             }
             const relocated =
                 (await relocateStoreMisuse(context, diagnostic)) ??
-                relocateNonBindableError(context, diagnostic);
+                (await relocateNonBindableError(context, diagnostic));
             if (relocated) {
                 diagnostics.push(...relocated);
                 handledMessages.push(diagnostic.text);
@@ -83,39 +107,13 @@ export async function relocateVirtualCodeDiagnostics(
     });
 }
 
-interface RelocationContext {
-    api: TsApiService;
-    project: tsApiAsync.Project;
-    sourceFile: tsAst.SourceFile;
-    document: Document;
-    ast: TemplateAstWalker | undefined;
-    mapper: TsApiLocationMapper;
-}
-
-function isInVirtualCode(diagnostic: ApiDiagnostic): boolean {
+/** In unmapped virtual code: TS7 adds an 18074 note to the message chain, and its position is virtual */
+export function isInVirtualCode(diagnostic: ApiDiagnostic): boolean {
     return (
         diagnostic.code === TsgoDiagnosticCode.IN_VIRTUAL_CODE ||
-        !!diagnostic.messageChain?.some((chained) => isInVirtualCode(chained))
+        !!diagnostic.messageChain?.some(isInVirtualCode)
     );
 }
-
-/**
- * Unmapped virtual code is generated, so a deprecation there is about what svelte2tsx uses, never
- * about the user's code. E.g. Svelte 5 deprecates the constructor and `$on` of class components,
- * but svelte2tsx uses them for components typed as classes (`new $$_ChildC({ ... })`,
- * `$$_Child.$on('event', ...)`), or `ComponentConstructorOptions` in the component's type.
- * TS6 dropped them, too (no source mapping). Deprecations are suggestions, which `Ignore`
- * directives don't drop. The counterpart of `isGeneratedDeprecation` in `diagnostics.ts`.
- */
-function isDeprecation(diagnostic: ApiDiagnostic): boolean {
-    return (
-        diagnostic.code === TsgoDiagnosticCode.DEPRECATED ||
-        diagnostic.code === TsgoDiagnosticCode.DEPRECATED_SIGNATURE
-    );
-}
-
-const IGNORE_START_COMMENT = '/*Ωignore_startΩ*/';
-const IGNORE_END_COMMENT = '/*Ωignore_endΩ*/';
 
 /**
  * Inside a `/*Ωignore_startΩ*\/…/*Ωignore_endΩ*\/` region of svelte2tsx (purely generated code), like
@@ -161,16 +159,12 @@ async function relocateStoreMisuse(
     // the error sits on the store argument of the hidden declaration
     const token = ast.getTouchingToken(context.sourceFile, diagnostic.pos);
     const subscription = token && subscriptionOfArgument(ast, token);
-    if (!subscription) {
-        return undefined;
-    }
-
     // without a span feature: diagnostics have none, any mapping counts
-    const usages = await findSubscriptionUsages(ast, context, subscription);
-    if (!usages.length) {
+    const usages = subscription && (await findSubscriptionUsages(context, subscription));
+    if (!usages?.length) {
         return undefined;
     }
-    const storeName = subscription.store.text;
+    const storeName = subscription!.store.text;
     const message =
         `Cannot use '${storeName}' as a store. '${storeName}' needs to be an object with a subscribe method on it.\n\n` +
         flattenMessage(diagnostic);
@@ -182,16 +176,14 @@ async function relocateStoreMisuse(
  * fails at `$$_child.$$bindings = 'x'` in the generated code. The component of that block is the
  * argument of its `__sveltets_2_ensureComponent(Child)`, which is mapped to the tag name.
  */
-function relocateNonBindableError(
-    { api, sourceFile, document, ast: templateAst, mapper }: RelocationContext,
+async function relocateNonBindableError(
+    { api, sourceFile, document, getTemplateAst, mapper }: RelocationContext,
     diagnostic: ApiDiagnostic
-): Diagnostic[] | undefined {
+): Promise<Diagnostic[] | undefined> {
     const text = sourceFile.text;
     if (
         diagnostic.code !== TsgoDiagnosticCode.TYPE_X_NOT_ASSIGNABLE_TO_TYPE_Y ||
-        !text.slice(diagnostic.pos, diagnostic.end).endsWith('.$$bindings') ||
-        !templateAst ||
-        templateAst.parserError
+        !text.slice(diagnostic.pos, diagnostic.end).endsWith('.$$bindings')
     ) {
         return undefined;
     }
@@ -205,12 +197,18 @@ function relocateNonBindableError(
     while (block && !ast.isBlock(block)) {
         block = block.parent;
     }
-    const componentName = block && findEnsureComponentArgument(api, block);
-    const tagName = componentName && mapper.toOriginalLocation(componentName);
+    const componentName = block && findEnsureComponentArgument(ast, block);
+    const tagName =
+        componentName &&
+        mapper.toOriginalSpan(sourceFile, componentName.getStart(), componentName.end);
     if (!tagName) {
         return undefined;
     }
 
+    const templateAst = await getTemplateAst();
+    if (!templateAst || templateAst.parserError) {
+        return undefined;
+    }
     let component: any;
     templateAst.walkSvelteAst({
         enter(node) {
@@ -238,18 +236,13 @@ function relocateNonBindableError(
                 start: document.positionAt(binding.start),
                 end: document.positionAt(binding.end)
             },
-            "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\n" +
-                `To mark a property as bindable: 'let { ${name} = $bindable() } = $props()'`
+            nonBindableMessage(name)
         )
     ];
 }
 
 /** `X` of `const $$_xC = __sveltets_2_ensureComponent(X);` in `block` */
-function findEnsureComponentArgument(api: TsApiService, block: tsAst.Node) {
-    const ast = api.astModule;
-    if (!ast.isBlock(block)) {
-        return undefined;
-    }
+function findEnsureComponentArgument(ast: typeof tsAst, block: tsAst.Block) {
     for (const statement of block.statements) {
         if (!ast.isVariableStatement(statement)) {
             continue;
@@ -270,6 +263,18 @@ function findEnsureComponentArgument(api: TsApiService, block: tsAst.Node) {
     return undefined;
 }
 
+/** TS `DiagnosticCategory`: Warning (0), Error (1), Suggestion (2), Message (3) */
+const severities = [
+    DiagnosticSeverity.Warning,
+    DiagnosticSeverity.Error,
+    DiagnosticSeverity.Hint,
+    DiagnosticSeverity.Information
+];
+
+export function toSeverity(category: number): DiagnosticSeverity {
+    return severities[category] ?? DiagnosticSeverity.Error;
+}
+
 function toDiagnostic(
     diagnostic: ApiDiagnostic,
     range: Diagnostic['range'],
@@ -284,22 +289,8 @@ function toDiagnostic(
     };
 }
 
-/** TS `DiagnosticCategory`: Warning, Error, Suggestion, Message */
-function toSeverity(category: number): DiagnosticSeverity {
-    switch (category) {
-        case 0:
-            return DiagnosticSeverity.Warning;
-        case 2:
-            return DiagnosticSeverity.Hint;
-        case 3:
-            return DiagnosticSeverity.Information;
-        default:
-            return DiagnosticSeverity.Error;
-    }
-}
-
 /** The message chain, without TS7's "this location is in virtual code" notes */
-function flattenMessage(diagnostic: ApiDiagnostic, level = 0): string {
+export function flattenMessage(diagnostic: ApiDiagnostic, level = 0): string {
     const lines = [diagnostic.text];
     for (const chained of diagnostic.messageChain ?? []) {
         if (chained.code !== TsgoDiagnosticCode.IN_VIRTUAL_CODE) {

@@ -1,0 +1,4 @@
+.cache
+.vscode-test
+.results
+node_modules
