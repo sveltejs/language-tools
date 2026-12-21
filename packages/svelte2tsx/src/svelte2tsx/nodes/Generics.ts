@@ -155,8 +155,8 @@ export class Generics {
         return this.references.length ? `<${this.references.join(',')}>` : '';
     }
 
-    toReferencesAnyString() {
-        return this.references.length ? `<${this.references.map(() => 'any').join(',')}>` : '';
+    toReferencesNeverString() {
+        return this.references.length ? `<${this.references.map(() => 'never').join(',')}>` : '';
     }
 
     has() {

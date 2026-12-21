@@ -285,7 +285,7 @@ ${templateComment}class __sveltets_Render {
             !canHaveAnyProp && exportedNames.hasNoProps()
                 ? `{${eventsSlotsType.join(', ')}}`
                 : `${returnType('props')} & {${eventsSlotsType.join(', ')}}`;
-        const bindingsType = `ReturnType<__sveltets_Render${generics.toReferencesAnyString()}['bindings']>`;
+        const bindingsType = `ReturnType<__sveltets_Render${generics.toReferencesNeverString()}['bindings']>`;
 
         // Sadly, due to a combination of requirements and TypeScript limitations, we need to always create both a legacy class component and function component type.
         // - Constraints: Need to support Svelte 4 class component types, therefore we need to use __sveltets_2_ensureComponent to transform function components to classes
