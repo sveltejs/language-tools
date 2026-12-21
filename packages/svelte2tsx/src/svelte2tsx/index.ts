@@ -378,15 +378,23 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
 
     if (options.mode === 'dts') {
         // Prepend the import which is used for TS files
-        // The other shims need to be provided by the user ambient-style,
-        // for example through filenames.push(require.resolve('svelte2tsx/svelte-shims.d.ts'))
         // TODO replace with SvelteComponent for Svelte 5, keep old for backwards compatibility with Svelte 3
         if (options.noSvelteComponentTyped) {
             str.prepend('import { SvelteComponent } from "svelte"\n' + '\n');
         } else {
             str.prepend('import { SvelteComponentTyped } from "svelte"\n' + '\n');
         }
+    }
 
+    if (options.shimPaths) {
+        // a copy: callers like the content mapper pass the same array to every call
+        for (const shimPath of [...options.shimPaths].reverse()) {
+            const normalizedPath = shimPath.replace(/\\/g, '/');
+            str.prepend(`///<reference path="${normalizedPath}" />\n`);
+        }
+    }
+
+    if (options.mode === 'dts') {
         // All edits went through `str`, so that the span map describes the returned code. (The
         // string replacements that once removed the TSX template from the output are gone along with
         // that template: the template code is the unchecked `async () => {..}` in the render function.)
@@ -407,13 +415,6 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
             isTsFile
         };
     } else {
-        if (options.shimPaths) {
-            // a copy: callers like the content mapper pass the same array to every call
-            for (const shimPath of [...options.shimPaths].reverse()) {
-                const normalizedPath = shimPath.replace(/\\/g, '/');
-                str.prepend(`///<reference path="${normalizedPath}" />\n`);
-            }
-        }
         str.prepend('///<reference types="svelte" />\n');
 
         const scriptOrModule = scriptTag || moduleScriptTag;

@@ -298,6 +298,8 @@ export class ExportedNames {
 
         // Easy mode: User uses TypeScript and typed the $props() rune
         if (node.type) {
+            // Leave invalid JS annotations in place for TypeScript to diagnose at source.
+            if (!this.isTsFile && this.spanMapGenerator?.declarationMode) return;
             this.hoistableInterfaces.analyze$propsRune(node);
 
             const props_type = node.type;

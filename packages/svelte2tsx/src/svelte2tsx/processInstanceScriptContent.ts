@@ -307,6 +307,7 @@ export function processInstanceScriptContent(
                 break;
             case SK.TypeAliasDeclaration:
             case SK.InterfaceDeclaration: {
+                if (mode === 'dts' && !isTSFile && emitJsDoc) break;
                 const decl = node as ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
                 generics.addIfIsGeneric(decl);
                 if (is$$EventsDeclaration(ts, decl)) {
@@ -426,7 +427,7 @@ export function processInstanceScriptContent(
         exportedNames.finalizeUntypedPropsType(script.start + 1);
     }
 
-    if (mode === 'dts') {
+    if (mode === 'dts' && (isTSFile || !emitJsDoc)) {
         // Transform interface declarations to type declarations because indirectly
         // using interfaces inside the return type of a function is forbidden.
         // This is not a problem for intellisense/type inference but it will
