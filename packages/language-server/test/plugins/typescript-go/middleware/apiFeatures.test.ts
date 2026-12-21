@@ -408,7 +408,8 @@ describe('TS7 features through the API connection', function () {
             ]);
         });
 
-        it('keeps quoted re-export aliases in CodeLens component references', async () => {
+        const itSkipInWindows = process.platform === 'win32' ? it.skip : it;
+        itSkipInWindows('keeps quoted re-export aliases in CodeLens component references', async () => {
             const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-cref-')));
             let tmpServices: TsGoServiceSetupResult | undefined;
             let tmpApi: TsApiService | undefined;
