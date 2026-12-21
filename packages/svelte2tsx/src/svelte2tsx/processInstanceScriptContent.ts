@@ -398,7 +398,7 @@ export function processInstanceScriptContent(
         moveNode(ts, node, str, astOffset, script.start, tsAst);
     }
 
-    exportedNames.hoistableInterfaces.addDisallowed(implicitStoreValues.getAccessedStores());
+    exportedNames.hoistableInterfaces.setStoreReferences(implicitStoreValues.getAccessedStores());
     if (spanMapGenerator) {
         exportedNames.hoistableInterfaces.addDisallowed(implicitReactiveNames);
         const genericRefs = generics.getReferences();

@@ -297,17 +297,18 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
 
     // we need to process the module script after the instance script has moved otherwise we get warnings about moving edited items
     if (moduleScriptTag) {
+        const moduleStoreValues = new ImplicitStoreValues(
+            ts,
+            implicitStoreValues.getAccessedStores(),
+            renderFunctionStart,
+            svelte5Plus,
+            spanMapGenerator
+        );
         processModuleScriptTag(
             ts,
             str,
             moduleScriptTag,
-            new ImplicitStoreValues(
-                ts,
-                implicitStoreValues.getAccessedStores(),
-                renderFunctionStart,
-                svelte5Plus,
-                spanMapGenerator
-            ),
+            moduleStoreValues,
             moduleAst,
             rewriteExternalImportsOptions
         );
@@ -316,10 +317,16 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
                 exportedNames.hoistableInterfaces.analyzeModuleScriptNode(node)
             );
         }
-    }
 
-    if (moduleScriptTag && rootSnippets.length > 0) {
-        exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets);
+        if (rootSnippets.length > 0) {
+            // Only emitted store subscriptions constrain snippet hoisting. A rune such as
+            // $derived can otherwise appear to be a store access during template analysis.
+            exportedNames.hoistableInterfaces.setStoreReferences([
+                ...implicitStoreValues.getDeclaredStores(),
+                ...moduleStoreValues.getDeclaredStores()
+            ]);
+            exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets);
+        }
     }
 
     if (moduleScriptTag || scriptTag) {

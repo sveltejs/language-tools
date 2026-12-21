@@ -18,6 +18,40 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
+    if (isSvelte5Plus) {
+        it('hoists exported snippets with derived declaration tags', () => {
+            for (const expression of ['$derived(1)', '$derived.by(() => 1)']) {
+                const { code } = svelte2tsx(
+                    `<script module lang="ts">export { example };</script>
+<script lang="ts"></script>
+{#snippet example()}
+    {const value = ${expression}}
+    {value}
+{/snippet}`,
+                    { isTsFile: true }
+                );
+
+                assert.match(code, /const example\b[\s\S]*function \$\$render\(/);
+            }
+        });
+
+        it('keeps snippets that read a store named derived in the render function', () => {
+            const { code } = svelte2tsx(
+                `<script module lang="ts"></script>
+<script lang="ts">
+    import { writable } from 'svelte/store';
+    const derived = writable(1);
+</script>
+{#snippet example()}
+    {$derived}
+{/snippet}`,
+                { isTsFile: true }
+            );
+
+            assert.match(code, /function \$\$render\([\s\S]*const example\b/);
+        });
+    }
+
     it('keeps the order of shimPaths and leaves the array as it is', () => {
         const shimPaths = ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts'];
         const references = () =>
