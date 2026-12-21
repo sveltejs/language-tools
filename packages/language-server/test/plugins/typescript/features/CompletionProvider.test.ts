@@ -92,7 +92,8 @@ describe('CompletionProviderImpl', function () {
             commitCharacters: ['.', ',', ';', '('],
             preselect: undefined,
             textEdit: undefined,
-            labelDetails: undefined
+            labelDetails: undefined,
+            filterText: undefined
         });
     });
 
@@ -120,7 +121,8 @@ describe('CompletionProviderImpl', function () {
             commitCharacters: ['.', ',', ';', '('],
             preselect: undefined,
             textEdit: undefined,
-            labelDetails: undefined
+            labelDetails: undefined,
+            filterText: undefined
         });
     });
 
@@ -277,7 +279,8 @@ describe('CompletionProviderImpl', function () {
             },
             preselect: undefined,
             insertText: undefined,
-            insertTextFormat: undefined
+            insertTextFormat: undefined,
+            filterText: undefined
         });
     });
 
@@ -1209,23 +1212,9 @@ describe('CompletionProviderImpl', function () {
         delete item?.data;
 
         assert.deepStrictEqual(item, {
-            additionalTextEdits: [
-                {
-                    newText: 'import ',
-                    range: {
-                        end: {
-                            character: 11,
-                            line: 1
-                        },
-                        start: {
-                            character: 4,
-                            line: 1
-                        }
-                    }
-                }
-            ],
             label: 'blubb',
             insertText: 'import { blubb$1 } from "../definitions";',
+            filterText: 'import { blubb$1 } from "../definitions";',
             insertTextFormat: 2,
             kind: CompletionItemKind.Function,
             sortText: '11',
@@ -1235,14 +1224,14 @@ describe('CompletionProviderImpl', function () {
                 description: '../definitions'
             },
             textEdit: {
-                newText: '{ blubb$1 } from "../definitions";',
+                newText: 'import { blubb$1 } from "../definitions";',
                 range: {
                     end: {
                         character: 14,
                         line: 1
                     },
                     start: {
-                        character: 11,
+                        character: 4,
                         line: 1
                     }
                 }
@@ -1269,23 +1258,9 @@ describe('CompletionProviderImpl', function () {
         delete item?.data;
 
         assert.deepStrictEqual(item, {
-            additionalTextEdits: [
-                {
-                    newText: 'import ',
-                    range: {
-                        end: {
-                            character: 11,
-                            line: 1
-                        },
-                        start: {
-                            character: 4,
-                            line: 1
-                        }
-                    }
-                }
-            ],
             label: 'blubb',
             insertText: 'import { blubb$1 } from "../definitions";',
+            filterText: 'import { blubb$1 } from "../definitions";',
             insertTextFormat: 2,
             kind: CompletionItemKind.Function,
             sortText: '11',
@@ -1295,14 +1270,14 @@ describe('CompletionProviderImpl', function () {
                 description: '../definitions'
             },
             textEdit: {
-                newText: '{ blubb$1 } from "../definitions";',
+                newText: 'import { blubb$1 } from "../definitions";',
                 range: {
                     end: {
                         character: 16,
                         line: 1
                     },
                     start: {
-                        character: 11,
+                        character: 4,
                         line: 1
                     }
                 }
@@ -1329,38 +1304,24 @@ describe('CompletionProviderImpl', function () {
         delete item?.data;
 
         assert.deepStrictEqual(item, {
-            additionalTextEdits: [
-                {
-                    newText: '?',
-                    range: {
-                        end: {
-                            character: 6,
-                            line: 3
-                        },
-                        start: {
-                            character: 5,
-                            line: 3
-                        }
-                    }
-                }
-            ],
             label: 'toString',
             insertText: '?.toString',
             insertTextFormat: undefined,
+            filterText: '.toString',
             kind: CompletionItemKind.Method,
             sortText: '11',
             commitCharacters: ['.', ',', ';', '('],
             preselect: undefined,
             labelDetails: undefined,
             textEdit: {
-                newText: '.toString',
+                newText: '?.toString',
                 range: {
                     end: {
                         character: 6,
                         line: 3
                     },
                     start: {
-                        character: 6,
+                        character: 5,
                         line: 3
                     }
                 }
@@ -1393,6 +1354,7 @@ describe('CompletionProviderImpl', function () {
             preselect: undefined,
             insertText: undefined,
             insertTextFormat: undefined,
+            filterText: undefined,
             labelDetails: undefined,
             commitCharacters: [],
             textEdit: {
@@ -1735,7 +1697,8 @@ describe('CompletionProviderImpl', function () {
             insertText: `hi(name) {${newLine}${indent}$0${newLine}},`,
             insertTextFormat: 2,
             commitCharacters: ['.', ',', ';', '('],
-            textEdit: undefined
+            textEdit: undefined,
+            filterText: 'hi(name) {\n    $0\n},'
         });
     });
 
@@ -1767,8 +1730,59 @@ describe('CompletionProviderImpl', function () {
             insertTextFormat: 2,
             commitCharacters: undefined,
             textEdit: undefined,
-            labelDetails: undefined
+            labelDetails: undefined,
+            filterText: 'hi'
         });
+    });
+
+    it('provides completions with element access', async () => {
+        const { completionProvider, document } = setup('element-access.svelte');
+
+        const completions = await completionProvider.getCompletions(
+            document,
+            {
+                line: 3,
+                character: 2
+            },
+            {
+                triggerKind: CompletionTriggerKind.Invoked
+            }
+        );
+
+        const item = completions?.items.find((item) => item.label === '1');
+        assert.equal(item?.filterText, '.1');
+        assert.deepStrictEqual(item?.textEdit, {
+            range: {
+                start: { line: 3, character: 1 },
+                end: { line: 3, character: 2 }
+            },
+            newText: '[1]'
+        })
+    });
+
+    it('provides completions with element access and optional chaining', async () => {
+        const { completionProvider, document } = setup('element-access.svelte');
+
+        const completions = await completionProvider.getCompletions(
+            document,
+            {
+                line: 5,
+                character: 2
+            },
+            {
+                triggerKind: CompletionTriggerKind.Invoked
+            }
+        );
+
+        const item = completions?.items.find((item) => item.label === '1');
+        assert.equal(item?.filterText, '.1');
+        assert.deepStrictEqual(item?.textEdit, {
+            range: {
+                start: { line: 5, character: 1 },
+                end: { line: 5, character: 2 }
+            },
+            newText: '?.[1]'
+        })
     });
 
     it('marks optional object literal members with a trailing ? in the label', async () => {
@@ -1821,6 +1835,7 @@ describe('CompletionProviderImpl', function () {
             preselect: undefined,
             insertText: undefined,
             insertTextFormat: undefined,
+            filterText: undefined,
             commitCharacters: ['.', ',', ';', '('],
             textEdit: undefined,
             labelDetails: {
