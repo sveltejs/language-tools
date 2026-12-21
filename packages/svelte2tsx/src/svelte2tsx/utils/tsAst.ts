@@ -214,7 +214,11 @@ export function getLastLeadingDocComment(
             .filter((tag) => tag.pos >= comment.pos)
             .map((tag) => nodeText.substring(tag.pos, tag.end))
             .forEach((comment) => {
-                commentText = commentText.replace(comment, '');
+                // Keep the offsets of any import tags that are omitted later when copying the doc.
+                commentText = commentText.replace(
+                    comment,
+                    commentText.includes('@import') ? ' '.repeat(comment.length) : ''
+                );
             });
 
         return { text: commentText, pos: node.pos + comment.pos };

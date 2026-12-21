@@ -17,7 +17,7 @@ import { handleTypeAssertion } from './nodes/handleTypeAssertion';
 import { ImplicitStoreValues } from './nodes/ImplicitStoreValues';
 import { Generics } from './nodes/Generics';
 import { is$$SlotsDeclaration } from './nodes/slot';
-import { moveAllInstanceImports } from './nodes/handleImportDeclaration';
+import { moveAllInstanceImports, moveJsDocImports } from './nodes/handleImportDeclaration';
 import { InterfacesAndTypes } from './nodes/InterfacesAndTypes';
 import { ModuleAst } from './processModuleScriptTag';
 import {
@@ -216,6 +216,16 @@ export function processInstanceScriptContent(
         script.content.end,
         spanMapGenerator
     );
+    if (!isTSFile) {
+        exportedNames.hoistedJsDocImports = moveJsDocImports(
+            ts,
+            tsAst,
+            astOffset,
+            script.start,
+            str,
+            spanMapGenerator
+        );
+    }
 
     const SK = ts.SyntaxKind;
     // Reuse one callback for every recursive `forEachChild` call; safe because traversal is
