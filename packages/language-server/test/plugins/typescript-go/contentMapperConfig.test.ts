@@ -62,6 +62,7 @@ describe('findContentMapperCandidates', () => {
             assert.deepStrictEqual(found(), ['tsconfig.json', 'tsconfig.app.json']);
             // the workspace config is reported, not the extended one
             assert.deepStrictEqual(checkContentMapperConfig(folders()), {
+                // only normalize drive letter because pathToUrl in folders returns a URL with normalized drive letter
                 configFile: path.join(normalizePath(root), 'tsconfig.json')
             });
         });
@@ -116,6 +117,7 @@ describe('findContentMapperCandidates', () => {
         assert.deepStrictEqual(checkContentMapperConfig(folders), { configFile: undefined });
         write(path.join(root, 'tsconfig.app.json'), { contentMappers: [mapper] });
         assert.deepStrictEqual(checkContentMapperConfig(folders), {
+            // only normalize drive letter because pathToUrl in folders returns a URL with normalized drive letter
             configFile: path.join(normalizePath(root), 'tsconfig.app.json')
         });
     });
