@@ -13,7 +13,8 @@ import {
 import { createMessageConnection } from 'vscode-jsonrpc';
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js';
 import { loadProjectSvelteConfig, type SvelteCompilerOptions } from './svelte-config.js';
-import { findTypeScript } from './typescript.js';
+import { cacheEntry } from './cache.js';
+import { findTypeScript, type FoundTypeScript } from './typescript.js';
 
 // stdout is the protocol channel: only the message writer gets the real stdout. Everything else
 // written to it (`console.log` and `process.stdout.write` in svelte2tsx, a Svelte config or its
@@ -103,7 +104,7 @@ function startServer() {
                 path.dirname(resolveTarget),
                 () => createProjectContext(resolveTarget)
             );
-            const { compiler, isSvelte3, globalTypes, typescript } = context;
+            const { compiler, isSvelte3, globalTypes } = context;
 
             const svelteOptions = await (project?.svelteOptions ??
                 loadProjectSvelteConfig(path.dirname(fileName)).then((c) => c.compilerOptions));
@@ -111,8 +112,7 @@ function startServer() {
                 return { text: '', extension: '.js', diagnostics: [] };
             }
             const mode = project?.params.options?.mode === 'dts' ? 'dts' : 'ts';
-            const res = await svelte2tsx(content, {
-                typescript,
+            const options = {
                 filename: fileName,
                 isTsFile: 'infer',
                 mode,
@@ -125,7 +125,6 @@ function startServer() {
                 namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,
                 accessors: getAccessors(svelteOptions, fileName),
-                parse: compiler.parse,
                 version: compiler.VERSION,
                 shimPaths: globalTypes,
                 generateSpanMapping: true,
@@ -134,6 +133,22 @@ function startServer() {
                 ),
                 // @ts-expect-error internal
                 noSvelteComponentTyped: !isSvelte3
+            } satisfies Omit<NonNullable<Parameters<typeof svelte2tsx>[1]>, 'typescript' | 'parse'>;
+            const entry = cacheDir
+                ? cacheEntry(cacheDir, project?.params.configFileName ?? '', fileName, [
+                      context.identity,
+                      options,
+                      content
+                  ])
+                : undefined;
+            const cached = entry?.get();
+            if (cached) {
+                return cached;
+            }
+            const res = await svelte2tsx(content, {
+                ...options,
+                typescript: await context.getTypeScript(),
+                parse: compiler.parse
             });
             // invalid segments or directives that svelte2tsx dropped (a bug), the rest still works
             const spanMapIssues: string[] | undefined = (res as any).spanMapIssues;
@@ -141,13 +156,18 @@ function startServer() {
                 console.warn(`Invalid span map for ${fileName}:\n${spanMapIssues.join('\n')}`);
             }
 
-            return {
+            const result: TransformResult = {
                 text: res.code,
                 extension: res.isTsFile ? '.ts' : '.js',
                 mappings: res.spanMappings ?? [],
                 diagnosticDirectives: res.diagnosticDirectives,
                 diagnostics: []
             };
+            // Not a result that warned: a cached one would not warn again
+            if (!spanMapIssues) {
+                entry?.set(result);
+            }
+            return result;
         } catch (error: any) {
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
@@ -227,8 +247,13 @@ interface ProjectContext {
     compiler: { parse: any; VERSION: string };
     isSvelte3: boolean;
     globalTypes: string[];
-    /** The facade svelte2tsx parses the scripts with: TypeScript 7's */
-    typescript: TsgoFacade;
+    /**
+     * The facade svelte2tsx parses the scripts with: TypeScript 7's. Loaded on the first transform
+     * that isn't cached; it starts a `tsc --api` process on its first parse.
+     */
+    getTypeScript(): Promise<TsgoFacade>;
+    /** Packages affecting the transform, by location and version */
+    identity: string[];
 }
 
 const require = createRequire(import.meta.url);
@@ -236,6 +261,9 @@ const mapperDir = path.dirname(fileURLToPath(import.meta.url));
 const svelte2tsxDir = path.dirname(require.resolve('svelte2tsx/package.json'));
 /** Keyed by the TypeScript package directory, so projects using the same TypeScript share it */
 const typescriptFacades = new Map<string, Promise<TsgoFacade>>();
+
+// Only svelte-check --incremental opts into the on-disk transform cache.
+const cacheDir = process.env.SVELTE_TS_CONTENT_MAPPER_CACHE;
 
 async function createProjectContext(resolveTarget: string): Promise<ProjectContext> {
     const paths = [path.dirname(resolveTarget), mapperDir];
@@ -249,18 +277,31 @@ async function createProjectContext(resolveTarget: string): Promise<ProjectConte
         svelte2tsxDir,
         resolveTarget
     );
-    const typescript = await getTypeScriptFacade(paths);
-    return { compiler, isSvelte3, globalTypes, typescript };
+    // Throws if there is no usable TypeScript; the transform then fails
+    const typescript = findTypeScript(paths);
+    return {
+        compiler,
+        isSvelte3,
+        globalTypes,
+        getTypeScript: () => getTypeScriptFacade(typescript),
+        identity: [
+            mapperDir,
+            require('../package.json').version,
+            svelte2tsxDir,
+            require('svelte2tsx/package.json').version,
+            compilerPath,
+            compiler.VERSION,
+            typescript.packageDir,
+            typescript.version
+        ]
+    };
 }
 
 /**
  * svelte2tsx parses the scripts with the project's TypeScript 7.1+ (see `findTypeScript`), so that
  * it understands the same syntax as the TypeScript running this mapper.
- *
- * Throws if there is none; the transform then reports that as a diagnostic.
  */
-function getTypeScriptFacade(paths: string[]): Promise<TsgoFacade> {
-    const { packageDir, version } = findTypeScript(paths);
+function getTypeScriptFacade({ packageDir, version }: FoundTypeScript): Promise<TsgoFacade> {
     return getOrCreate(typescriptFacades, packageDir, async () => {
         const typescript = await createTsgoFacade({ typescript: packageDir });
         console.warn(`Parsing with TypeScript ${version} (${packageDir})`);
@@ -459,7 +500,7 @@ interface TransformParams {
     projectHandle: string;
 }
 
-interface TransformResult {
+export interface TransformResult {
     /** Valid JS or TS text that TypeScript can parse. */
     text: string;
     /** The virtual file extension that determines how TypeScript parses this output. */
