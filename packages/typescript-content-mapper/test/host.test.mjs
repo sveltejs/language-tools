@@ -49,12 +49,11 @@ function createHostProject(mapper) {
     return dir;
 }
 
-describe('with TypeScript 7', () => {
-    it("checks Svelte files with a registration without `extensions` (the manifest's default)", () => {
-        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
-        let output = '';
-        try {
-            execFileSync(
+function runTsc(dir) {
+    try {
+        return {
+            ok: true,
+            output: execFileSync(
                 process.execPath,
                 [
                     path.join(typescript7, 'bin', 'tsc'),
@@ -68,39 +67,27 @@ describe('with TypeScript 7', () => {
                     encoding: 'utf-8',
                     env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
                 }
-            );
-        } catch (error) {
-            output = error.stdout;
-        }
+            )
+        };
+    } catch (error) {
+        return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
+    }
+}
+
+describe('with TypeScript 7', () => {
+    it("checks Svelte files with a registration without `extensions` (the manifest's default)", () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        const { output } = runTsc(dir);
         assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
     });
 
-    it('accepts generics whose constraint is `never` for `any`', () => {
+    it('accepts generics whose constraint depends on another generic', () => {
         const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
         writeFile(
             path.join(dir, 'src', 'Picker.svelte'),
             '<script lang="ts" generics="T, K extends (unknown extends T ? never : keyof T)">\n    let { key }: { item: T; key: K } = $props();\n</script>\n\n<p>{String(key)}</p>\n'
         );
-        let output = '';
-        try {
-            execFileSync(
-                process.execPath,
-                [
-                    path.join(typescript7, 'bin', 'tsc'),
-                    '-p',
-                    dir,
-                    '--runExternalCode',
-                    '--pretty',
-                    'false'
-                ],
-                {
-                    encoding: 'utf-8',
-                    env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
-                }
-            );
-        } catch (error) {
-            output = error.stdout;
-        }
+        const { output } = runTsc(dir);
         assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
         assert.doesNotMatch(output, /Picker\.svelte/);
     });
@@ -854,31 +841,6 @@ describe('with TypeScript 7: isolatedDeclarations', () => {
         fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
         fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
         return dir;
-    }
-
-    function runTsc(dir) {
-        try {
-            return {
-                ok: true,
-                output: execFileSync(
-                    process.execPath,
-                    [
-                        path.join(typescript7, 'bin', 'tsc'),
-                        '-p',
-                        dir,
-                        '--runExternalCode',
-                        '--pretty',
-                        'false'
-                    ],
-                    {
-                        encoding: 'utf-8',
-                        env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
-                    }
-                )
-            };
-        } catch (error) {
-            return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
-        }
     }
 
     it('checks Svelte components with statically knowable types without isolatedDeclarations errors', () => {

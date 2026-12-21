@@ -25,12 +25,11 @@ class __sveltets_Render {
     events() { return /** @type {any} */ (null); }
     /** @returns {ReturnType<typeof $$render<T>>['slots']} */
     slots() { return /** @type {any} */ (null); }
-    bindings() { return __sveltets_$$bindings(''); }
     exports() { return {}; }
 }
 
 /** @template T */
-/** @typedef {(new <T>(options: import('svelte').ComponentConstructorOptions<ReturnType<__sveltets_Render<T>['props']>& {children?: any}>) => import('svelte').SvelteComponent<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> & { $$bindings?: ReturnType<__sveltets_Render<T>['bindings']> } & ReturnType<__sveltets_Render<T>['exports']>) & (<T>(internal: unknown, props: ReturnType<__sveltets_Render<T>['props']> & {$$slots?: ReturnType<__sveltets_Render<T>['slots']>, children?: any}) => ReturnType<__sveltets_Render<T>['exports']>) & {z_$$bindings?: ReturnType<__sveltets_Render<never>['bindings']>}} $$IsomorphicComponent */
+/** @typedef {(new <T>(options: import('svelte').ComponentConstructorOptions<ReturnType<__sveltets_Render<T>['props']>& {children?: any}>) => import('svelte').SvelteComponent<ReturnType<__sveltets_Render<T>['props']>, ReturnType<__sveltets_Render<T>['events']>, ReturnType<__sveltets_Render<T>['slots']>> & { $$bindings?: "" } & ReturnType<__sveltets_Render<T>['exports']>) & (<T>(internal: unknown, props: ReturnType<__sveltets_Render<T>['props']> & {$$slots?: ReturnType<__sveltets_Render<T>['slots']>, children?: any}) => ReturnType<__sveltets_Render<T>['exports']>) & {z_$$bindings?: ""}} $$IsomorphicComponent */
 /** @type {$$IsomorphicComponent} */ export const Input__SvelteComponent_ = /** @type {any} */(null);
 /** @typedef {InstanceType<typeof Input__SvelteComponent_>} Input__SvelteComponent_ */
 export default Input__SvelteComponent_;

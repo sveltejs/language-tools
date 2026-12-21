@@ -155,10 +155,6 @@ export class Generics {
         return this.references.length ? `<${this.references.join(',')}>` : '';
     }
 
-    toReferencesNeverString() {
-        return this.references.length ? `<${this.references.map(() => 'never').join(',')}>` : '';
-    }
-
     has() {
         return this.definitions.length > 0;
     }
