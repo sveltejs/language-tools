@@ -1,5 +1,13 @@
 # @sveltejs/ts-content-mapper
 
+## 0.2.2
+
+### Patch Changes
+
+-   fix: include the required shims in declaration mode, preserve authored syntax error locations and quote non-identifier slot props ([#3335](https://github.com/sveltejs/language-tools/pull/3335))
+
+-   perf: reuse cached Svelte transformations across `svelte-check --tsgo --incremental` runs ([#3319](https://github.com/sveltejs/language-tools/pull/3319))
+
 ## 0.2.1
 
 ### Patch Changes
