@@ -193,10 +193,6 @@ describe('with TypeScript 7', () => {
     });
 });
 
-// Declarations through the mapper's declaration mode, the way @sveltejs/package emits them: a
-// configured project with the mapper (`options.mode: 'dts'`) and the ambient svelte2tsx shims,
-// `emitToString(EmitOnly.OnlyDts)` without type checking (`noCheck`)
-
 const typescript6 = fs.realpathSync(
     path.dirname(fromSvelte2tsx.resolve('typescript/package.json'))
 );
@@ -263,7 +259,7 @@ const declarationFixtures = {
     }
 </script>
 
-<p>{name}{age}</p>
+<p>{name}{age}</p><slot data-id={name} />
 `,
     'src/JsRunes.svelte': `<script>
     /** @type {{ label: string, size?: number }} */
@@ -304,13 +300,12 @@ function createDeclarationProject(files, { mapper = true } = {}) {
                     allowJs: true,
                     noCheck: true,
                     declaration: true,
-                    emitDeclarationOnly: true,
+                    rewriteRelativeImportExtensions: true,
                     declarationMap: mapper,
                     rootDir: 'src',
-                    outDir: 'dist',
+                    outDir: 'dist/src',
                     declarationDir: 'dist'
                 },
-                files: [svelteShims],
                 include: ['src/**/*'],
                 ...(mapper
                     ? {
@@ -321,7 +316,7 @@ function createDeclarationProject(files, { mapper = true } = {}) {
                               }
                           ]
                       }
-                    : {})
+                    : { files: [svelteShims] })
             }),
             ...files
         }
@@ -334,7 +329,7 @@ function createDeclarationProject(files, { mapper = true } = {}) {
     return dir;
 }
 
-/** `emitToString(EmitOnly.OnlyDts)` of the project, and its syntactic diagnostics */
+/** `emitToString()` of the project, and its syntactic diagnostics */
 async function emitDeclarations(dir) {
     const requireTs = createRequire(path.join(typescript7, 'package.json'));
     const ts = await import(pathToFileURL(requireTs.resolve('typescript/async')).href);
@@ -344,7 +339,7 @@ async function emitDeclarations(dir) {
     try {
         const program = snapshot.getConfiguredProject(tsconfig).program;
         const syntactic = await program.getSyntacticDiagnostics();
-        const result = await program.emitToString(ts.EmitOnly.OnlyDts);
+        const result = await program.emitToString();
         const outputs = new Map();
         for (const [fileName, output] of result.outputFiles) {
             outputs.set(path.relative(path.join(dir, 'dist'), fileName), output.text);
@@ -482,6 +477,7 @@ export function check(internals: ComponentInternals, target: HTMLElement) {
     Runes(internals, { count: 1 });
 
     // JSDoc types
+    expect<Equal<JsProps['$$slot_def']['default']['data-id'], string>>();
     const js = JsProps(internals, { name: 'x', age: 1 });
     expect<Equal<ReturnType<typeof js.greet>, string>>();
     expect<Equal<ComponentProps<typeof JsProps>['name'], string>>();
@@ -660,6 +656,14 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
         }
     });
 
+    it('emits JS for ordinary modules and only declarations for components', async () => {
+        const emit = await emitMapped();
+        assert.ok(emit.outputs.has(path.join('src', 'index.js')));
+        for (const file of svelteFiles) {
+            assert.ok(!emit.outputs.has(path.normalize(file + '.js')));
+        }
+    });
+
     it('keeps the generated TypeScript in JS files unmapped', async () => {
         const emit = await emitMapped();
         const js = new Set(['JsProps.svelte', 'JsRunes.svelte']);
@@ -674,9 +678,11 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
 
     it('reports authored TypeScript in JS at its place, and declaration errors (TS4094)', async () => {
         const authored = '<script>\n    export let count: number = 1;\n</script>\n\n{count}\n';
+        const props = '<script>let { name }: { name: string } = $props();</script>';
         const emit = await emitDeclarations(
             createDeclarationProject({
                 'src/JsAuthoredTs.svelte': authored,
+                'src/JsProps.svelte': props,
                 'src/Private.svelte': `<script lang="ts">
     let { a }: { a: string } = $props();
     export const Thing = class { private secret = 1; };
@@ -686,16 +692,22 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
 `
             })
         );
-        const typeAnnotation = emit.syntactic.filter((d) => d.code === 8010 && !isUnmapped(d));
         assert.deepEqual(
-            typeAnnotation.map((d) => [path.basename(d.fileName), d.pos, d.end]),
-            [['JsAuthoredTs.svelte', authored.indexOf('number'), authored.indexOf('number') + 6]]
+            emit.syntactic
+                .filter((d) => !isUnmapped(d))
+                .map((d) => [path.basename(d.fileName), d.code, d.pos, d.end]),
+            [
+                [
+                    'JsAuthoredTs.svelte',
+                    8010,
+                    authored.indexOf('number'),
+                    authored.indexOf('number') + 6
+                ],
+                ['JsProps.svelte', 8010, props.indexOf('{ name:'), props.indexOf(' =')]
+            ]
         );
-        for (const diagnostic of emit.syntactic.filter((d) => !typeAnnotation.includes(d))) {
-            assert.ok(
-                generatedJsDiagnostics.has(diagnostic.code) && isUnmapped(diagnostic),
-                diagnostic.text
-            );
+        for (const diagnostic of emit.syntactic.filter(isUnmapped)) {
+            assert.ok(generatedJsDiagnostics.has(diagnostic.code), diagnostic.text);
         }
         // still an error, at the default export's anchor (the start of the file)
         assert.deepEqual(
@@ -764,6 +776,7 @@ describe('with TypeScript 7: declaration maps of the declaration mode', () => {
                         module: 'esnext',
                         moduleResolution: 'bundler',
                         allowArbitraryExtensions: true,
+                        verbatimModuleSyntax: true,
                         lib: ['esnext', 'dom'],
                         types: []
                     },
@@ -1068,7 +1081,6 @@ export { default as NoScript } from "./NoScript.svelte";
                         moduleResolution: 'bundler',
                         types: []
                     },
-                    files: [svelteShims],
                     include: ['src/**/*'],
                     contentMappers: [
                         { package: '@sveltejs/ts-content-mapper', options: { mode: 'dts' } }

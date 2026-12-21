@@ -146,8 +146,13 @@ export function createRenderFunction({
 
 function slotAttributesToString(attrs: Map<string, string>) {
     return Array.from(attrs.entries())
-        .map(([exportName, expr]) =>
-            exportName.startsWith('__spread__') ? `...${expr}` : `${exportName}:${expr}`
-        )
+        .map(([exportName, expr]) => {
+            if (exportName.startsWith('__spread__')) return `...${expr}`;
+            // Slot attributes such as data-id aren't necessarily JS identifiers.
+            const key = /^[a-zA-Z_$][\w$]*$/.test(exportName)
+                ? exportName
+                : JSON.stringify(exportName);
+            return `${key}:${expr}`;
+        })
         .join(', ');
 }
