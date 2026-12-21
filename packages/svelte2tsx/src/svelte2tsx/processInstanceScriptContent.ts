@@ -217,7 +217,14 @@ export function processInstanceScriptContent(
         spanMapGenerator
     );
     if (!isTSFile) {
-        moveJsDocImports(ts, tsAst, astOffset, script.start, str, spanMapGenerator);
+        exportedNames.hoistedJsDocImports = moveJsDocImports(
+            ts,
+            tsAst,
+            astOffset,
+            script.start,
+            str,
+            spanMapGenerator
+        );
     }
 
     const SK = ts.SyntaxKind;

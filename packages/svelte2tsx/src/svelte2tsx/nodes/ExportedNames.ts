@@ -54,6 +54,7 @@ interface SynthesizedStaticType {
 
 export class ExportedNames {
     public hoistableInterfaces: HoistableInterfaces;
+    public hoistedJsDocImports?: [number, number][];
     public usesAccessors = false;
     /**
      * Uses the `$$Props` type
@@ -672,14 +673,17 @@ export class ExportedNames {
 
     /** Like `copy`, but without `@import` tags: those are hoisted, a copy would import twice */
     private copyComment(text: string, originalStart: number | undefined): string {
-        return text
-            .split(/(@import\b[^@]*?\bfrom\s*(?:'[^']*'|"[^"]*"))/)
-            .map((part, i) => {
-                const copied = i % 2 ? '' : this.copy(part, originalStart);
-                originalStart += part.length;
-                return copied;
-            })
-            .join('');
+        if (originalStart === undefined || !this.hoistedJsDocImports?.length) {
+            return this.copy(text, originalStart);
+        }
+        let result = '';
+        let offset = originalStart;
+        for (const [start, end] of this.hoistedJsDocImports) {
+            if (start < offset || end > originalStart + text.length) continue;
+            result += this.copy(text.slice(offset - originalStart, start - originalStart), offset);
+            offset = end;
+        }
+        return result + this.copy(text.slice(offset - originalStart), offset);
     }
 
     createClassGetters(generics = ''): string {

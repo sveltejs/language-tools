@@ -125,7 +125,13 @@ describe('with TypeScript 7', () => {
         config.compilerOptions.checkJs = true;
         fs.writeFileSync(tsconfig, JSON.stringify(config));
         const files = {
-            'App.svelte': '',
+            'App.svelte': `<script>// @ts-expect-error types generated later
+    /** @import { Foo } from './missing.js' */
+    /** @type {Foo} */
+    let foo;
+</script>
+{#snippet test()}{foo}{/snippet}
+`,
             'props.ts': 'export interface Props { label: string }\n',
             'Separate.svelte': `<script>
     /** @import { Props } from './props.js' */
@@ -145,6 +151,7 @@ describe('with TypeScript 7', () => {
 `,
             'CombinedLegacy.svelte': `<script>
     /**
+     * @typedef {string} Hello
      * @import { Props } from './props.js'
      * @type {Props}
      */
@@ -198,7 +205,7 @@ describe('with TypeScript 7', () => {
         // only the wrong accesses, which also show that the imported type isn't `any`
         assert.deepEqual(output.match(/src\/.*error TS\d+/g)?.sort(), [
             'src/Combined.svelte(8,8): error TS2339',
-            'src/CombinedLegacy.svelte(8,7): error TS2339',
+            'src/CombinedLegacy.svelte(9,7): error TS2339',
             'src/Declarator.svelte(7,14): error TS2339',
             'src/End.svelte(4,48): error TS2339',
             'src/Parenthesized.svelte(6,14): error TS2339',
@@ -362,8 +369,10 @@ const declarationFixtures = {
 `,
     'src/props.ts': 'export interface Props { label: string }\n',
     'src/JsImport.svelte': `<script>
-    /** @import { Props } from './props.js' */
-    /** @type {Props} */
+    /**
+     * @import { Props } from './props.js'
+     * @type {Props & { example?: "@import { A } from './a.js'" }}
+     */
     let { label } = $props();
 </script>
 
@@ -594,7 +603,7 @@ export function check(internals: ComponentInternals, target: HTMLElement) {
     JsRunes(internals, { label: 1 });
     // @ts-expect-error required prop
     JsRunes(internals, {});
-    JsImport(internals, { label: 'a' });
+    JsImport(internals, { label: 'a', example: "@import { A } from './a.js'" });
     // @ts-expect-error the imported Props requires a string
     JsImport(internals, { label: 42 });
 
