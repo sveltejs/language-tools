@@ -214,17 +214,19 @@ export class PluginHost implements LSProvider, OnWatchFileChanges {
         const document = this.getDocument(textDocument.uri);
 
         const completions = await Promise.all(
-            this.plugins.map(async (plugin) => {
-                const result = await this.tryExecutePlugin(
-                    plugin,
-                    'getCompletions',
-                    [document, position, completionContext, cancellationToken],
-                    null
-                );
-                if (result) {
-                    return { result: result as CompletionList, plugin: plugin.__name };
-                }
-            })
+            this.plugins
+                .filter((plugin) => typeof plugin.getCompletions === 'function')
+                .map(async (plugin) => {
+                    const result = await this.tryExecutePlugin(
+                        plugin,
+                        'getCompletions',
+                        [document, position, completionContext, cancellationToken],
+                        null
+                    );
+                    if (result) {
+                        return { result: result as CompletionList, plugin: plugin.__name };
+                    }
+                })
         ).then((completions) => completions.filter(isNotNullOrUndefined));
 
         const html = completions.find((completion) => completion.plugin === 'html');
