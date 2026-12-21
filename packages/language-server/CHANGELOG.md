@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.3
+
+### Patch Changes
+
+-   fix: skip plugins without completion support in ts 7 ([#3301](https://github.com/sveltejs/language-tools/pull/3301))
+
 ## 0.19.2
 
 ### Patch Changes

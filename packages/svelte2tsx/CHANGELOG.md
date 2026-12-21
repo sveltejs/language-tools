@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.68
+
+### Patch Changes
+
+-   fix: include the required shims in declaration mode, preserve authored syntax error locations and quote non-identifier slot props ([#3335](https://github.com/sveltejs/language-tools/pull/3335))
+
+-   fix: hoist `@import` jsdoc statements ([#3325](https://github.com/sveltejs/language-tools/pull/3325))
+
 ## 0.7.67
 
 ### Patch Changes
