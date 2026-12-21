@@ -75,6 +75,9 @@ export class LSAndTSDocResolver {
         // where multiple files and their dependencies
         // being loaded in a short period of times
         docManager.on('documentOpen', (document) => {
+            if (!document.getFilePath()) {
+                return;
+            }
             if (document.openedByClient) {
                 this.getOrCreateSnapshot(document);
             } else {

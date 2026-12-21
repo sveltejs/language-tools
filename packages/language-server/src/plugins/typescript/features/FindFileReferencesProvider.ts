@@ -1,17 +1,18 @@
 import { Location } from 'vscode-languageserver';
-import { URI } from 'vscode-uri';
 import { FileReferencesProvider } from '../../interfaces';
 import { LSAndTSDocResolver } from '../LSAndTSDocResolver';
 import { convertToLocationRange, hasNonZeroRange } from '../utils';
 import { SnapshotMap } from './utils';
-import { pathToUrl } from '../../../utils';
+import { pathToUrl, urlToPath } from '../../../utils';
 
 export class FindFileReferencesProviderImpl implements FileReferencesProvider {
     constructor(private readonly lsAndTsDocResolver: LSAndTSDocResolver) {}
 
     async fileReferences(uri: string): Promise<Location[] | null> {
-        const u = URI.parse(uri);
-        const fileName = u.fsPath;
+        const fileName = urlToPath(uri);
+        if (!fileName) {
+            return null;
+        }
 
         const lsContainer = await this.lsAndTsDocResolver.getTSService(fileName);
         const lang = lsContainer.getService();

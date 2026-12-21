@@ -231,7 +231,7 @@ export class TypeScriptPlugin
         document: Document,
         cancellationToken?: CancellationToken
     ): Promise<Diagnostic[]> {
-        if (!this.featureEnabled('diagnostics')) {
+        if (!this.featureEnabled('diagnostics') || !document.getFilePath()) {
             return [];
         }
 
@@ -243,7 +243,7 @@ export class TypeScriptPlugin
         previousResultId?: string,
         cancellationToken?: CancellationToken
     ): Promise<DocumentDiagnosticReport> {
-        if (!this.featureEnabled('diagnostics')) {
+        if (!this.featureEnabled('diagnostics') || !document.getFilePath()) {
             return {
                 kind: 'full',
                 items: []
@@ -258,7 +258,7 @@ export class TypeScriptPlugin
     }
 
     async doHover(document: Document, position: Position): Promise<Hover | null> {
-        if (!this.featureEnabled('hover')) {
+        if (!this.featureEnabled('hover') || !document.getFilePath()) {
             return null;
         }
 
@@ -269,7 +269,7 @@ export class TypeScriptPlugin
         document: Document,
         cancellationToken?: CancellationToken
     ): Promise<SymbolInformation[]> {
-        if (!this.featureEnabled('documentSymbols')) {
+        if (!this.featureEnabled('documentSymbols') || !document.getFilePath()) {
             return [];
         }
 
@@ -419,7 +419,7 @@ export class TypeScriptPlugin
         completionContext?: CompletionContext,
         cancellationToken?: CancellationToken
     ): Promise<AppCompletionList<CompletionResolveInfo> | null> {
-        if (!this.featureEnabled('completions')) {
+        if (!this.featureEnabled('completions') || !document.getFilePath()) {
             return null;
         }
 
@@ -451,6 +451,10 @@ export class TypeScriptPlugin
         completionItem: AppCompletionItem<CompletionResolveInfo>,
         cancellationToken?: CancellationToken
     ): Promise<AppCompletionItem<CompletionResolveInfo>> {
+        if (!document.getFilePath()) {
+            return completionItem;
+        }
+
         return this.completionProvider.resolveCompletion(
             document,
             completionItem,
@@ -459,6 +463,10 @@ export class TypeScriptPlugin
     }
 
     async getDefinitions(document: Document, position: Position): Promise<DefinitionLink[]> {
+        if (!document.getFilePath()) {
+            return [];
+        }
+
         const { lang, tsDoc, lsContainer } = await this.lsAndTsDocResolver.getLSAndTSDoc(document);
 
         const defs = lang.getDefinitionAndBoundSpan(
@@ -515,6 +523,10 @@ export class TypeScriptPlugin
     }
 
     async prepareRename(document: Document, position: Position): Promise<Range | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.renameProvider.prepareRename(document, position);
     }
 
@@ -523,6 +535,10 @@ export class TypeScriptPlugin
         position: Position,
         newName: string
     ): Promise<WorkspaceEdit | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.renameProvider.rename(document, position, newName);
     }
 
@@ -532,7 +548,7 @@ export class TypeScriptPlugin
         context: CodeActionContext,
         cancellationToken?: CancellationToken
     ): Promise<CodeAction[]> {
-        if (!this.featureEnabled('codeActions')) {
+        if (!this.featureEnabled('codeActions') || !document.getFilePath()) {
             return [];
         }
 
@@ -544,6 +560,10 @@ export class TypeScriptPlugin
         codeAction: CodeAction,
         cancellationToken?: CancellationToken | undefined
     ): Promise<CodeAction> {
+        if (!document.getFilePath()) {
+            return codeAction;
+        }
+
         return this.codeActionsProvider.resolveCodeAction(document, codeAction, cancellationToken);
     }
 
@@ -552,7 +572,7 @@ export class TypeScriptPlugin
         command: string,
         args?: any[]
     ): Promise<WorkspaceEdit | null> {
-        if (!this.featureEnabled('codeActions')) {
+        if (!this.featureEnabled('codeActions') || !document.getFilePath()) {
             return null;
         }
 
@@ -577,6 +597,10 @@ export class TypeScriptPlugin
         position: Position,
         context: ReferenceContext
     ): Promise<Location[] | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.findReferencesProvider.findReferences(document, position, context);
     }
 
@@ -652,7 +676,7 @@ export class TypeScriptPlugin
         document: Document,
         position: Position
     ): Promise<SelectionRange | null> {
-        if (!this.featureEnabled('selectionRange')) {
+        if (!this.featureEnabled('selectionRange') || !document.getFilePath()) {
             return null;
         }
 
@@ -665,7 +689,7 @@ export class TypeScriptPlugin
         context: SignatureHelpContext | undefined,
         cancellationToken?: CancellationToken
     ): Promise<SignatureHelp | null> {
-        if (!this.featureEnabled('signatureHelp')) {
+        if (!this.featureEnabled('signatureHelp') || !document.getFilePath()) {
             return null;
         }
 
@@ -682,7 +706,7 @@ export class TypeScriptPlugin
         range?: Range,
         cancellationToken?: CancellationToken
     ): Promise<SemanticTokens | null> {
-        if (!this.featureEnabled('semanticTokens')) {
+        if (!this.featureEnabled('semanticTokens') || !textDocument.getFilePath()) {
             return {
                 data: []
             };
@@ -700,10 +724,18 @@ export class TypeScriptPlugin
         position: Position,
         cancellationToken?: CancellationToken
     ): Promise<Location[] | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.implementationProvider.getImplementation(document, position, cancellationToken);
     }
 
     async getTypeDefinition(document: Document, position: Position): Promise<Location[] | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.typeDefinitionProvider.getTypeDefinition(document, position);
     }
 
@@ -712,18 +744,22 @@ export class TypeScriptPlugin
         range: Range,
         cancellationToken?: CancellationToken
     ): Promise<InlayHint[] | null> {
-        if (!this.configManager.enabled('typescript.enable')) {
+        if (!this.configManager.enabled('typescript.enable') || !document.getFilePath()) {
             return null;
         }
 
         return this.inlayHintProvider.getInlayHints(document, range, cancellationToken);
     }
 
-    prepareCallHierarchy(
+    async prepareCallHierarchy(
         document: Document,
         position: Position,
         cancellationToken?: CancellationToken
     ): Promise<CallHierarchyItem[] | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.callHierarchyProvider.prepareCallHierarchy(
             document,
             position,
@@ -746,18 +782,30 @@ export class TypeScriptPlugin
     }
 
     async getFoldingRanges(document: Document): Promise<FoldingRange[]> {
+        if (!document.getFilePath()) {
+            return [];
+        }
+
         return this.foldingRangeProvider.getFoldingRanges(document);
     }
 
-    getCodeLens(document: Document): Promise<CodeLens[] | null> {
+    async getCodeLens(document: Document): Promise<CodeLens[] | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.codLensProvider.getCodeLens(document);
     }
 
-    resolveCodeLens(
+    async resolveCodeLens(
         document: Document,
         codeLensToResolve: CodeLens,
         cancellationToken?: CancellationToken
     ): Promise<CodeLens> {
+        if (!document.getFilePath()) {
+            return codeLensToResolve;
+        }
+
         return this.codLensProvider.resolveCodeLens(document, codeLensToResolve, cancellationToken);
     }
 
@@ -765,6 +813,10 @@ export class TypeScriptPlugin
         document: Document,
         position: Position
     ): Promise<DocumentHighlight[] | null> {
+        if (!document.getFilePath()) {
+            return null;
+        }
+
         return this.documentHeightProvider.findDocumentHighlight(document, position);
     }
 

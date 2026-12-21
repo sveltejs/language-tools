@@ -848,6 +848,80 @@ describe('TypescriptPlugin', function () {
         assert.equal(document?.openedByClient, true);
     });
 
+    it('does not crash on non-file URIs', async () => {
+        const docManager = new DocumentManager(
+            (args) => new Document(args.uri, harmonizeNewLines(args.text))
+        );
+        const lsConfigManager = new LSConfigManager();
+        const workspaceUris = [pathToUrl(testDir)];
+        const lsAndTsDocResolver = new LSAndTSDocResolver(
+            docManager,
+            workspaceUris,
+            lsConfigManager
+        );
+        const plugin = new TypeScriptPlugin(
+            lsConfigManager,
+            lsAndTsDocResolver,
+            workspaceUris,
+            docManager
+        );
+
+        let unhandledRejection: unknown;
+        const onUnhandledRejection = (err: unknown) => {
+            unhandledRejection = err;
+        };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            const document = docManager.openClientDocument({
+                uri: 'foo://bar.svelte',
+                text: '<script lang="ts">let count = 0;</script>{count}'
+            });
+
+            await new Promise((resolve) => setImmediate(resolve));
+            assert.strictEqual(unhandledRejection, undefined);
+
+            const pos = Position.create(0, 22);
+            const range = Range.create(pos, pos);
+
+            assert.deepStrictEqual(await plugin.getDiagnostics(document), []);
+            assert.deepStrictEqual(await plugin.getDiagnosticsForPullMode(document), {
+                kind: 'full',
+                items: []
+            });
+            assert.strictEqual(await plugin.doHover(document, pos), null);
+            assert.deepStrictEqual(await plugin.getDocumentSymbols(document), []);
+            assert.strictEqual(await plugin.getCompletions(document, pos), null);
+            assert.deepStrictEqual(await plugin.getDefinitions(document, pos), []);
+            assert.strictEqual(await plugin.prepareRename(document, pos), null);
+            assert.strictEqual(await plugin.rename(document, pos, 'next'), null);
+            assert.deepStrictEqual(
+                await plugin.getCodeActions(document, range, { diagnostics: [] }),
+                []
+            );
+            assert.strictEqual(
+                await plugin.findReferences(document, pos, { includeDeclaration: true }),
+                null
+            );
+            assert.strictEqual(await plugin.fileReferences('foo://bar.svelte'), null);
+            assert.strictEqual(await plugin.getSelectionRange(document, pos), null);
+            assert.strictEqual(await plugin.getSignatureHelp(document, pos, undefined), null);
+            assert.deepStrictEqual(await plugin.getSemanticTokens(document), { data: [] });
+            assert.strictEqual(await plugin.getImplementation(document, pos), null);
+            assert.strictEqual(await plugin.getTypeDefinition(document, pos), null);
+            assert.strictEqual(await plugin.getInlayHints(document, range), null);
+            assert.strictEqual(await plugin.prepareCallHierarchy(document, pos), null);
+            assert.deepStrictEqual(await plugin.getFoldingRanges(document), []);
+            assert.strictEqual(await plugin.getCodeLens(document), null);
+            assert.strictEqual(await plugin.findDocumentHighlight(document, pos), null);
+
+            docManager.closeDocument('foo://bar.svelte');
+            assert.strictEqual(docManager.get('foo://bar.svelte'), undefined);
+        } finally {
+            process.off('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
     // Hacky, but it works. Needed due to testing both new and old transformation
     after(() => {
         __resetCache();
