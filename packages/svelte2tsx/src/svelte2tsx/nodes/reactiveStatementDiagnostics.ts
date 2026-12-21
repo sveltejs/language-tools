@@ -67,10 +67,13 @@ export function handleReactiveStatementDiagnostics(
     }
 }
 
-/** `a, b, c` → `[a, b, c]` (commas are left-associative). Not a comma expression → `[expression]` */
+/** `a, b, c` or `(a, b, c)` → `[a, b, c]` (commas are left-associative). */
 function getCommaOperands(ts: TsFacade, expression: ts.Expression): ts.Expression[] {
     const operands: ts.Expression[] = [];
     let current: ts.Expression = expression;
+    while (ts.isParenthesizedExpression(current)) {
+        current = current.expression;
+    }
     while (isComma(ts, current)) {
         operands.unshift(current.right);
         current = current.left;
