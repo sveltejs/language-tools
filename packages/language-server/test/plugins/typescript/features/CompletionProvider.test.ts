@@ -1757,7 +1757,7 @@ describe('CompletionProviderImpl', function () {
                 end: { line: 3, character: 2 }
             },
             newText: '[1]'
-        })
+        });
     });
 
     it('provides completions with element access and optional chaining', async () => {
@@ -1782,7 +1782,7 @@ describe('CompletionProviderImpl', function () {
                 end: { line: 5, character: 2 }
             },
             newText: '?.[1]'
-        })
+        });
     });
 
     it('marks optional object literal members with a trailing ? in the label', async () => {
