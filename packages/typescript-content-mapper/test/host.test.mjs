@@ -118,6 +118,94 @@ describe('with TypeScript 7', () => {
         );
     });
 
+    it('resolves JSDoc `@import`s in the instance script', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        const tsconfig = path.join(dir, 'tsconfig.json');
+        const config = JSON.parse(fs.readFileSync(tsconfig, 'utf-8'));
+        config.compilerOptions.checkJs = true;
+        fs.writeFileSync(tsconfig, JSON.stringify(config));
+        const files = {
+            'App.svelte': '',
+            'props.ts': 'export interface Props { label: string }\n',
+            'Separate.svelte': `<script>
+    /** @import { Props } from './props.js' */
+    /** @type {Props} */
+    let { label } = $props();
+</script>
+{label.missing}
+`,
+            'Combined.svelte': `<script>
+    /**
+     * @import { Props } from './props.js'
+     * @type {Props}
+     */
+    let { label } = $props();
+</script>
+{label.missing}
+`,
+            'CombinedLegacy.svelte': `<script>
+    /**
+     * @import { Props } from './props.js'
+     * @type {Props}
+     */
+    export let item;
+</script>
+{item.missing}
+`,
+            'Declarator.svelte': `<script>
+    export let title = '',
+        /** @import { Props } from './props.js' */
+        /** @type {Props} */
+        item;
+</script>
+{title}{item.missing}
+`,
+            'Parenthesized.svelte': `<script>
+    /** @import { Props } from './props.js' */
+    (() => {
+        /** @type {Props} */
+        const item = { label: '' };
+        item.missing;
+    })();
+</script>
+`,
+            'End.svelte': `<script>
+    /** @import { Props } from './props.js' */
+</script>
+{#snippet foo(/** @type {Props} */ item)}{item.missing}{/snippet}
+`
+        };
+        for (const [name, content] of Object.entries(files)) {
+            writeFile(path.join(dir, 'src', name), content);
+        }
+        let output = '';
+        try {
+            execFileSync(
+                process.execPath,
+                [
+                    path.join(typescript7, 'bin', 'tsc'),
+                    '-p',
+                    dir,
+                    '--runExternalCode',
+                    '--pretty',
+                    'false'
+                ],
+                { encoding: 'utf-8' }
+            );
+        } catch (error) {
+            output = error.stdout;
+        }
+        // only the wrong accesses, which also show that the imported type isn't `any`
+        assert.deepEqual(output.match(/src\/.*error TS\d+/g)?.sort(), [
+            'src/Combined.svelte(8,8): error TS2339',
+            'src/CombinedLegacy.svelte(8,7): error TS2339',
+            'src/Declarator.svelte(7,14): error TS2339',
+            'src/End.svelte(4,48): error TS2339',
+            'src/Parenthesized.svelte(6,14): error TS2339',
+            'src/Separate.svelte(6,8): error TS2339'
+        ]);
+    });
+
     it("reports only the parse error when the template doesn't parse, like TS6", async () => {
         const dir = createHostProject({
             package: '@sveltejs/ts-content-mapper',

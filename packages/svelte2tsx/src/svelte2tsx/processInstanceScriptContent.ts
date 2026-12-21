@@ -216,6 +216,9 @@ export function processInstanceScriptContent(
         script.content.end,
         spanMapGenerator
     );
+    if (!isTSFile) {
+        moveJsDocImports(ts, tsAst, astOffset, script.start, str, spanMapGenerator);
+    }
 
     const SK = ts.SyntaxKind;
     // Reuse one callback for every recursive `forEachChild` call; safe because traversal is
@@ -235,9 +238,6 @@ export function processInstanceScriptContent(
         }
 
         if (parent === tsAst) {
-            if (mode === 'dts' && !isTSFile) {
-                moveJsDocImports(ts, node, str, astOffset, script.start);
-            }
             exportedNames.hoistableInterfaces.analyzeInstanceScriptNode(node);
         }
 

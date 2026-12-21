@@ -670,6 +670,18 @@ export class ExportedNames {
         return mapCopy(this.spanMapGenerator, text, originalStart);
     }
 
+    /** Like `copy`, but without `@import` tags: those are hoisted, a copy would import twice */
+    private copyComment(text: string, originalStart: number | undefined): string {
+        return text
+            .split(/(@import\b[^@]*?\bfrom\s*(?:'[^']*'|"[^"]*"))/)
+            .map((part, i) => {
+                const copied = i % 2 ? '' : this.copy(part, originalStart);
+                originalStart += part.length;
+                return copied;
+            })
+            .join('');
+    }
+
     createClassGetters(generics = ''): string {
         if (this.isRunesMode()) {
             // In runes mode, exports are no longer part of props
@@ -863,7 +875,7 @@ export class ExportedNames {
             }
 
             if (this.$props.comment) {
-                return this.copy(this.$props.comment, this.$props.start) + '({})';
+                return this.copyComment(this.$props.comment, this.$props.start) + '({})';
             }
 
             // Necessary, because {} roughly equals to any
@@ -995,7 +1007,7 @@ export class ExportedNames {
             .map(([key, value]) => {
                 if (onlyTyped && !value.type) return;
                 // Important to not use shorthand props for rename functionality
-                return `${dontAddTypeDef && value.doc ? `\n${this.copy(value.doc, value.docStart)}` : ''}${this.copy(
+                return `${dontAddTypeDef && value.doc ? `\n${this.copyComment(value.doc, value.docStart)}` : ''}${this.copy(
                     value.identifierText || key,
                     value.nameStart
                 )}: ${key}`;
@@ -1009,7 +1021,7 @@ export class ExportedNames {
         forceRequired = false
     ) {
         return names.map(([key, value]) => {
-            const identifier = `${value.doc && addDoc ? `\n${this.copy(value.doc, value.docStart)}` : ''}${this.copy(
+            const identifier = `${value.doc && addDoc ? `\n${this.copyComment(value.doc, value.docStart)}` : ''}${this.copy(
                 value.identifierText || key,
                 value.nameStart
             )}${value.required || forceRequired ? '' : '?'}`;
@@ -1262,7 +1274,7 @@ export class ExportedNames {
     ): string | undefined {
         const parts: string[] = [];
         for (const [key, value] of entries) {
-            const identifier = `${value.doc ? `\n${this.copy(value.doc, value.docStart)}` : ''}${this.copy(
+            const identifier = `${value.doc ? `\n${this.copyComment(value.doc, value.docStart)}` : ''}${this.copy(
                 value.identifierText || key,
                 value.nameStart
             )}${value.required || forceRequired ? '' : '?'}`;
