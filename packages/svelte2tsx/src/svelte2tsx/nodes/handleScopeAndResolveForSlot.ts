@@ -57,10 +57,12 @@ export function handleScopeAndResolveLetVarForSlot({
     if (!expression) {
         templateScope.add(letNode, component);
         slotHandler.resolveLet(letNode, letNode, component, slotName);
+        return [letNode];
     } else {
         if (isIdentifier(expression)) {
             templateScope.add(expression, component);
             slotHandler.resolveLet(letNode, expression, component, slotName);
+            return [expression];
         }
         const expForExtract = { ...expression };
 
@@ -81,6 +83,8 @@ export function handleScopeAndResolveLetVarForSlot({
                 component,
                 slotName
             );
+            return identifiers;
         }
     }
+    return [];
 }

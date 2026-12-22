@@ -64,7 +64,7 @@ export function handleBinding(
     emitJsDoc: boolean,
     isTsFile: boolean,
     spanMapGenerator?: SpanMapGenerator
-): void {
+): 'statement' | 'property' {
     const isGetSetBinding = attr.expression.type === 'SequenceExpression';
     const [get, set] = isGetSetBinding ? (attr.expression as SequenceExpression).expressions : [];
     const leadingComments = getLeadingCommentTransformation(attr);
@@ -94,7 +94,7 @@ export function handleBinding(
                 trailingComments
             );
         }
-        return;
+        return 'statement';
     }
 
     if (!isGetSetBinding) {
@@ -108,7 +108,7 @@ export function handleBinding(
                 leadingComments,
                 trailingComments
             );
-            return;
+            return 'statement';
         }
 
         // one way binding
@@ -120,7 +120,7 @@ export function handleBinding(
                 leadingComments,
                 trailingComments
             );
-            return;
+            return 'statement';
         }
 
         // one way binding whose property is not on the element
@@ -137,7 +137,7 @@ export function handleBinding(
                 `= ${surroundWithIgnoreComments(bindingValue)};`,
                 ...trailingComments
             ]);
-            return;
+            return 'statement';
         }
 
         // add reassignment to force TS to widen the type of the declaration (in case it's never reassigned anywhere else)
@@ -229,6 +229,7 @@ export function handleBinding(
     } else {
         element.addProp(name, value);
     }
+    return 'property';
 }
 
 function appendOneWayBinding(

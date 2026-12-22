@@ -108,14 +108,15 @@ const IGNORE_END = '/*Ωignore_endΩ*/';
 
 /**
  * Each position inside an ignore region (TS6's `isInGeneratedCode`, outermost regions) is
- * covered by an `Ignore` directive, except for the arguments of `__sveltets_2_store_get(x)`,
- * whose diagnostics the language server post-processes. So is the `$` of each top-level `$:`
+ * covered by an `Ignore` directive, except for inverted store checks (in declaration mode,
+ * the argument of the original store lookup instead). So is the `$` of each top-level `$:`
  * statement (at a line start, or right after the `;() => {` svelte2tsx wraps blocks with).
  * Nothing else is covered.
  */
 export function assertDirectivesCoverIgnoreRegions(
     code: string,
-    directives: Directive[] | undefined
+    directives: Directive[] | undefined,
+    declarationMode = false
 ) {
     const expected = new Uint8Array(code.length);
     let depth = 0;
@@ -131,9 +132,14 @@ export function assertDirectivesCoverIgnoreRegions(
         const labelStart = match.index + match[0].indexOf('$');
         expected[labelStart] = 1;
     }
-    for (const match of code.matchAll(/__sveltets_2_store_get\(([^)]*)\)/g)) {
-        const argumentStart = match.index + '__sveltets_2_store_get('.length;
-        expected.fill(0, argumentStart, argumentStart + match[1].length);
+    if (declarationMode) {
+        for (const match of code.matchAll(/__sveltets_2_store_get\(([^)]*)\)/g)) {
+            const argumentStart = match.index + '__sveltets_2_store_get('.length;
+            expected.fill(0, argumentStart, argumentStart + match[1].length);
+        }
+    }
+    for (const match of code.matchAll(/\$\$check\(\);/g)) {
+        expected.fill(0, match.index, match.index + match[0].length);
     }
 
     const actual = new Uint8Array(code.length);

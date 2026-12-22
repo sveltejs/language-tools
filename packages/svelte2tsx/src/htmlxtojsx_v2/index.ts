@@ -10,6 +10,7 @@ import {
     ConstTag,
     DeclarationTag
 } from '../interfaces';
+import { getSlotName } from '../utils/svelteAst';
 import { parseHtmlx } from '../utils/htmlxparser';
 import { handleActionDirective } from './nodes/Action';
 import { handleAnimateDirective } from './nodes/Animation';
@@ -18,6 +19,8 @@ import { handleAwait } from './nodes/AwaitPendingCatchBlock';
 import { handleBinding } from './nodes/Binding';
 import { handleClassDirective } from './nodes/Class';
 import {
+    getLeadingCommentTransformation,
+    getTrailingCommentTransformation,
     handleComment,
     handleLeadingStartComment,
     handleTrailingEndComment
@@ -47,7 +50,7 @@ import {
 import { handleRenderTag } from './nodes/RenderTag';
 import { ComponentDocumentation } from '../svelte2tsx/nodes/ComponentDocumentation';
 import { ScopeStack } from '../svelte2tsx/utils/Scope';
-import { Stores } from '../svelte2tsx/nodes/Stores';
+import { DirectiveTarget, StoreAccesses, Stores } from '../svelte2tsx/nodes/Stores';
 import { Scripts } from '../svelte2tsx/nodes/Scripts';
 import { SlotHandler } from '../svelte2tsx/nodes/slot';
 import TemplateScope from '../svelte2tsx/nodes/TemplateScope';
@@ -64,7 +67,44 @@ import {
     getExternalImportRewrite,
     RewriteExternalImportsOptions
 } from '../helpers/rewriteExternalImports';
-import { SpanMapGenerator } from '../utils/spanMap';
+import { hasTsDirective, SpanMapGenerator } from '../utils/spanMap';
+
+function getInlineDirectiveTarget(
+    node: BaseNode,
+    parent: BaseNode,
+    grandparent: BaseNode,
+    prop: string
+): DirectiveTarget | undefined {
+    if (
+        parent.type === 'BlockStatement' ||
+        (parent.type === 'SwitchCase' && prop === 'consequent')
+    ) {
+        return { kind: 'statement', start: node.start };
+    }
+    if (parent.type === 'ObjectExpression') {
+        return { kind: 'property', start: node.start };
+    }
+    // Only wrap expression positions, never a binding or an assignment target.
+    if (
+        parent.type === 'ArrayExpression' ||
+        (parent.type === 'SwitchCase' && prop === 'test') ||
+        prop === 'arguments' ||
+        parent.type === 'MustacheTag' ||
+        parent.type === 'EventHandler' ||
+        (parent.type === 'VariableDeclarator' && prop === 'init') ||
+        (parent.type === 'ArrowFunctionExpression' &&
+            prop === 'body' &&
+            node.type !== 'BlockStatement') ||
+        parent.type === 'ConditionalExpression' ||
+        parent.type === 'LogicalExpression' ||
+        parent.type === 'BinaryExpression' ||
+        (parent.type === 'AssignmentExpression' && prop === 'right') ||
+        (parent.type === 'Property' && grandparent.type === 'ObjectExpression' && prop === 'value')
+    ) {
+        const { start, end } = node.type === 'SpreadElement' ? node.argument : node;
+        return { kind: 'expression', start, end };
+    }
+}
 
 export interface TemplateProcessResult {
     /**
@@ -82,7 +122,7 @@ export interface TemplateProcessResult {
     /** To be added later as a comment on the default class export */
     componentDocumentation: ComponentDocumentation;
     events: ComponentEvents;
-    resolvedStores: string[];
+    resolvedStores: StoreAccesses;
     usesAccessors: boolean;
     isRunes: boolean;
 }
@@ -128,14 +168,11 @@ export function convertHtmlxToJsx(
 
     const componentDocumentation = new ComponentDocumentation();
 
-    //track if we are in a declaration scope
-    const isDeclaration = { value: false };
-
     //track $store variables since we are only supposed to give top level scopes special treatment, and users can declare $blah variables at higher scopes
     //which prevents us just changing all instances of Identity that start with $
 
     const scopeStack = new ScopeStack();
-    const stores = new Stores(scopeStack, isDeclaration);
+    const stores = new Stores(scopeStack);
     const scripts = new Scripts(ast);
 
     const handleSvelteOptions = (node: BaseNode) => {
@@ -245,13 +282,23 @@ export function convertHtmlxToJsx(
         const lets = slotHandler.getSlotConsumerOfComponent(component);
 
         for (const { letNode, slotName } of lets) {
-            handleScopeAndResolveLetVarForSlot({
+            const bindings = handleScopeAndResolveLetVarForSlot({
                 letNode,
                 slotName,
                 slotHandler,
                 templateScope,
                 component
             });
+            // A let: alias binds only its own slot, not the component props or sibling slots.
+            for (const { name } of bindings) {
+                if (!name.startsWith('$')) continue;
+                stores.declareLocal(name, letNode);
+                for (const child of component.children) {
+                    if ((getSlotName(child) ?? 'default') === slotName) {
+                        stores.declareLocal(name, child);
+                    }
+                }
+            }
         }
     };
 
@@ -269,8 +316,36 @@ export function convertHtmlxToJsx(
         });
     };
 
+    function handleAttributeComments(node: BaseNode, parent: BaseNode) {
+        handleLeadingStartComment(str, node, ast);
+        handleTrailingEndComment(str, node, parent, ast);
+    }
+
+    // Leading comments move with the generated property or statement. Anchor the
+    // check to the comment, even when the property name is entirely generated.
+    function registerAttributeCheck(node: BaseNode, kind: 'property' | 'statement') {
+        const comments = node.leadingComments;
+        if (
+            options.spanMapGenerator &&
+            comments?.length &&
+            hasTsDirective(str.original, node.start)
+        ) {
+            stores.directiveTargets.set(str.original.lastIndexOf('\n', node.start), {
+                kind,
+                start: comments[comments.length - 1].end
+            });
+        }
+    }
+
     const eventHandler = new EventHandler();
     const path: BaseNode[] = [];
+    let pendingTsDirective: BaseNode | undefined;
+    const isParameter = (prop: string, parent: BaseNode) =>
+        (prop === 'parameters' && parent.type === 'SnippetBlock') ||
+        (prop === 'params' &&
+            (parent.type === 'FunctionDeclaration' ||
+                parent.type === 'ArrowFunctionExpression' ||
+                parent.type === 'FunctionExpression'));
 
     walk(ast as any, {
         enter: (estreeTypedNode, estreeTypedParent, prop: string) => {
@@ -279,15 +354,29 @@ export function convertHtmlxToJsx(
 
             path.push(node);
 
+            // Template text and ordinary comments are erased, so the next generated
+            // statement is the first safe place to add a directive's store checks.
+            if (pendingTsDirective && node.type !== 'Text' && node.type !== 'Comment') {
+                stores.directiveTargets.set(str.original.lastIndexOf('\n', node.start), {
+                    kind: 'statement',
+                    start: node.start
+                });
+                pendingTsDirective = undefined;
+            }
+
+            // Comments inside template JavaScript stay on their original statements or
+            // expressions, unlike comments preceding an attribute or template tag.
             if (
-                prop == 'params' &&
-                (parent.type == 'FunctionDeclaration' || parent.type == 'ArrowFunctionExpression')
+                options.spanMapGenerator &&
+                node.leadingComments?.length &&
+                hasTsDirective(str.original, node.start)
             ) {
-                isDeclaration.value = true;
+                const target = getInlineDirectiveTarget(node, parent, path[path.length - 3], prop);
+                if (target)
+                    stores.directiveTargets.set(str.original.lastIndexOf('\n', node.start), target);
             }
-            if (prop == 'id' && parent.type == 'VariableDeclarator') {
-                isDeclaration.value = true;
-            }
+
+            if (isParameter(prop, parent)) stores.declare(node as import('estree').Pattern);
 
             try {
                 rewriteNodeCommentImports(node as BaseNode);
@@ -322,6 +411,12 @@ export function convertHtmlxToJsx(
                         templateScope = templateScope.child();
 
                         if (node.context) {
+                            const body = {
+                                start: node.context.start,
+                                end: node.else?.start ?? node.end
+                            };
+                            stores.declare(node.context, body);
+                            if (node.index) stores.declareLocal(node.index, body);
                             handleScopeAndResolveForSlotInner(node.context, node.expression, node);
                         }
                         handleEach(str, node, options.spanMapGenerator);
@@ -334,6 +429,7 @@ export function convertHtmlxToJsx(
                         break;
                     case 'BlockStatement':
                     case 'FunctionDeclaration':
+                    case 'FunctionExpression':
                     case 'ArrowFunctionExpression':
                         scopeStack.push();
                         break;
@@ -400,6 +496,11 @@ export function convertHtmlxToJsx(
                         handleDebug(str, node);
                         break;
                     case 'ConstTag':
+                        // The block header and any alternate branch are outside this scope.
+                        stores.declare(node.expression.left, {
+                            start: parent.children[0].start,
+                            end: parent.children[parent.children.length - 1].end
+                        });
                         handleConstTag(str, node as ConstTag);
                         break;
                     case 'DeclarationTag':
@@ -409,8 +510,8 @@ export function convertHtmlxToJsx(
                         handleRenderTag(str, node);
                         break;
                     case 'AttachTag':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'property');
                         handleAttachTag(node, element);
                         break;
                     case 'InlineComponent':
@@ -472,12 +573,12 @@ export function convertHtmlxToJsx(
                         break;
                     case 'Comment':
                         componentDocumentation.handleComment(node);
-                        handleComment(str, node, options.spanMapGenerator);
+                        if (handleComment(str, node, options.spanMapGenerator))
+                            pendingTsDirective = parent;
                         break;
                     case 'Binding':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
-                        handleBinding(
+                        handleAttributeComments(node, parent);
+                        const bindingKind = handleBinding(
                             str,
                             node as BaseDirective,
                             parent,
@@ -488,22 +589,29 @@ export function convertHtmlxToJsx(
                             isTsFile,
                             options.spanMapGenerator
                         );
+                        registerAttributeCheck(node, bindingKind);
                         break;
                     case 'Class':
-                        handleClassDirective(str, node as BaseDirective, element as Element);
-                        break;
                     case 'StyleDirective':
-                        handleStyleDirective(str, node as StyleDirective, element as Element);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'statement');
+                        element.appendToStartEnd(getLeadingCommentTransformation(node));
+                        if (node.type === 'Class') {
+                            handleClassDirective(str, node as BaseDirective, element as Element);
+                        } else {
+                            handleStyleDirective(str, node as StyleDirective, element as Element);
+                        }
+                        element.appendToStartEnd(getTrailingCommentTransformation(node));
                         break;
                     case 'Action':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'statement');
                         stores.handleDirective(node, str);
                         handleActionDirective(node as BaseDirective, element as Element);
                         break;
                     case 'Transition':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'statement');
                         stores.handleDirective(node, str);
                         handleTransitionDirective(
                             str,
@@ -513,8 +621,8 @@ export function convertHtmlxToJsx(
                         );
                         break;
                     case 'Animation':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'statement');
                         stores.handleDirective(node, str);
                         handleAnimateDirective(
                             str,
@@ -524,8 +632,8 @@ export function convertHtmlxToJsx(
                         );
                         break;
                     case 'Attribute':
-                        handleLeadingStartComment(str, node, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'property');
                         handleAttribute(
                             str,
                             node as Attribute,
@@ -537,13 +645,16 @@ export function convertHtmlxToJsx(
                         );
                         break;
                     case 'Spread':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'property');
                         handleSpread(node, element);
                         break;
                     case 'EventHandler':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(
+                            node,
+                            element instanceof Element ? 'property' : 'statement'
+                        );
                         eventHandler.handleEventHandler(node, parent);
                         handleEventHandler(
                             str,
@@ -553,8 +664,7 @@ export function convertHtmlxToJsx(
                         );
                         break;
                     case 'Let':
-                        handleLeadingStartComment(str, node as BaseNode, ast);
-                        handleTrailingEndComment(str, node as BaseNode, parent, ast);
+                        handleAttributeComments(node, parent);
                         handleLet(
                             str,
                             node,
@@ -571,11 +681,15 @@ export function convertHtmlxToJsx(
                         handleStyleTag(node);
                         break;
                     case 'VariableDeclarator':
-                        isDeclaration.value = true;
+                        stores.declare(node.id);
                         break;
                     case 'AwaitBlock':
                         templateScope = templateScope.child();
                         if (node.value) {
+                            stores.declare(node.value, {
+                                start: node.value.start,
+                                end: node.then.end
+                            });
                             handleScopeAndResolveForSlotInner(
                                 node.value,
                                 node.expression,
@@ -583,6 +697,10 @@ export function convertHtmlxToJsx(
                             );
                         }
                         if (node.error) {
+                            stores.declare(node.error, {
+                                start: node.error.start,
+                                end: node.catch.end
+                            });
                             handleScopeAndResolveForSlotInner(
                                 node.error,
                                 node.expression,
@@ -604,22 +722,12 @@ export function convertHtmlxToJsx(
             }
         },
 
-        leave: (estreeTypedNode, estreeTypedParent, prop: string) => {
+        leave: (estreeTypedNode) => {
             const node = estreeTypedNode as TemplateNode;
-            const parent = estreeTypedParent as BaseNode;
 
             path.pop();
 
-            if (
-                prop == 'params' &&
-                (parent.type == 'FunctionDeclaration' || parent.type == 'ArrowFunctionExpression')
-            ) {
-                isDeclaration.value = false;
-            }
-
-            if (prop == 'id' && parent.type == 'VariableDeclarator') {
-                isDeclaration.value = false;
-            }
+            if (node === pendingTsDirective) pendingTsDirective = undefined;
             const onTemplateScopeLeave = () => {
                 templateScope = templateScope.parent;
             };
@@ -628,6 +736,7 @@ export function convertHtmlxToJsx(
                 switch (node.type) {
                     case 'BlockStatement':
                     case 'FunctionDeclaration':
+                    case 'FunctionExpression':
                     case 'ArrowFunctionExpression':
                         scopeStack.pop();
                         break;
@@ -681,7 +790,7 @@ export function convertHtmlxToJsx(
     }
 
     //resolve stores
-    const resolvedStores = stores.getStoreNames();
+    const resolvedStores = stores.getStoreAccesses(str.original);
 
     return {
         htmlAst: ast,

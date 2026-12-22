@@ -1,26 +1,62 @@
 import { Node } from 'estree-walker';
 import MagicString from 'magic-string';
-import { isMember, isObjectKey } from '../../utils/svelteAst';
+import type { NodeRange } from '../../interfaces';
+import { isMember } from '../../utils/svelteAst';
 import { Scope, ScopeStack } from '../utils/Scope';
+import { extract_identifiers } from 'periscopic';
 
 type PossibleStore = {
     node: Node;
-    parent: Node;
     scope: Scope;
 };
 
 const reservedNames = new Set(['$$props', '$$restProps', '$$slots']);
 
+/** Where a store check can be inserted on the line protected by a TS directive. */
+export type DirectiveTarget =
+    | { kind: 'statement' | 'property'; start: number }
+    | { kind: 'expression'; start: number; end: number };
+
+/** Original positions of each subscription, shared by the template and both scripts. */
+export class StoreAccesses extends Map<string, Map<number, DirectiveTarget | undefined>> {
+    add(name: string, start: number, directiveTarget?: DirectiveTarget) {
+        let positions = this.get(name);
+        if (!positions) {
+            positions = new Map();
+            this.set(name, positions);
+        }
+        positions.set(start, directiveTarget);
+    }
+}
+
 export class Stores {
     possibleStores: PossibleStore[] = [];
+    readonly directiveTargets = new Map<number, DirectiveTarget>();
 
-    constructor(
-        private scope: ScopeStack,
-        private isDeclaration: { value: boolean }
-    ) {}
+    private locals = new Map<string, NodeRange[]>();
+
+    constructor(private scope: ScopeStack) {}
+
+    // Only the identifiers bound by a pattern are declarations. Default values and
+    // computed keys can themselves contain subscriptions.
+    declare(pattern: import('estree').Pattern, region?: NodeRange) {
+        if (!pattern) return;
+        for (const id of extract_identifiers(pattern)) {
+            if (this.notAStore(id.name)) continue;
+            if (region) this.declareLocal(id.name, region);
+            else this.scope.current.declared.add(id.name);
+        }
+    }
+
+    declareLocal(name: string, region: NodeRange) {
+        if (this.notAStore(name)) return;
+        const regions = this.locals.get(name);
+        if (regions) regions.push(region);
+        else this.locals.set(name, [region]);
+    }
 
     handleDirective(node: Node, str: MagicString): void {
-        if (this.notAStore(node.name) || this.isDeclaration.value) {
+        if (this.notAStore(node.name)) {
             return;
         }
 
@@ -28,42 +64,36 @@ export class Stores {
         const end = start + node.name.length;
         this.possibleStores.push({
             node: { type: 'Identifier', start, end, name: node.name },
-            parent: { start: 0, end: 0, type: '' },
             scope: this.scope.current
         });
     }
 
     handleIdentifier(node: Node, parent: Node, prop: string): void {
-        if (this.notAStore(node.name)) {
-            return;
-        }
-
-        //handle potential store
-        if (this.isDeclaration.value) {
-            if (isObjectKey(parent, prop)) {
-                return;
-            }
-            this.scope.current.declared.add(node.name);
-        } else {
-            if (isMember(parent, prop) && !parent.computed) {
-                return;
-            }
-            if (isObjectKey(parent, prop)) {
-                return;
-            }
-            this.possibleStores.push({ node, parent, scope: this.scope.current });
-        }
+        if (this.notAStore(node.name)) return;
+        // ESTree properties, class members and TS signatures have a boolean `computed`.
+        // An each block's `key` is an expression and has no such flag.
+        if (parent.computed === false && (isMember(parent, prop) || prop === 'key')) return;
+        this.possibleStores.push({ node, scope: this.scope.current });
     }
 
-    getStoreNames(): string[] {
-        const stores = this.possibleStores.filter(({ node, scope }) => {
-            const name = node.name;
-            // if variable starting with '$' was manually declared by the user,
-            // this isn't a store access.
-            return !scope.hasDefined(name);
-        });
-
-        return stores.map(({ node }) => node.name.slice(1));
+    getStoreAccesses(source: string): StoreAccesses {
+        const accesses = new StoreAccesses();
+        for (const { node, scope } of this.possibleStores) {
+            // A manually declared $name isn't a store access.
+            if (
+                this.locals
+                    .get(node.name)
+                    ?.some(({ start, end }) => node.start >= start && node.start < end)
+            )
+                continue;
+            if (!scope.hasDefined(node.name)) {
+                const target = this.directiveTargets.size
+                    ? this.directiveTargets.get(source.lastIndexOf('\n', node.start))
+                    : undefined;
+                accesses.add(node.name.slice(1), node.start, target);
+            }
+        }
+        return accesses;
     }
 
     private notAStore(name: string): boolean {

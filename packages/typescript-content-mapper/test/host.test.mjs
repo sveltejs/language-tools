@@ -131,6 +131,205 @@ plain text
         assert.equal(output.match(/: error /g)?.length, 3, output);
     });
 
+    it('reports invalid store subscriptions at authored uses and keeps store value inference', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import { writable } from 'svelte/store';
+    const ok = writable(42);
+    const count = 1;
+    const wrong: string = $ok;
+    console.log($count, '$count', wrong);
+</script>
+<!-- $count -->
+{$count} {$count}
+{#if true}
+    {#snippet show(value = $ok)}{value}{/snippet}
+    {@render show()}
+{/if}
+<script module lang="ts">
+    export const ok = 1;
+    export function f() { const count = 2; return count; }
+</script>`
+        );
+        const { output } = runTsc(dir);
+        assert.match(
+            output,
+            /App\.svelte\(5,11\): error TS2322: Type 'number' is not assignable to type 'string'/
+        );
+        for (const position of ['6,17', '9,2', '9,11']) {
+            assert.ok(
+                output.includes(
+                    `App.svelte(${position}): error svelte1002: Cannot use 'count' as a store.`
+                ),
+                output
+            );
+        }
+        assert.equal(output.match(/: error /g)?.length, 4, output);
+        assert.doesNotMatch(output, /virtual code|__sveltets_/);
+    });
+
+    it('checks only real store uses, even before assignment or under a TS directive', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    let count: number;
+    count = 1;
+    const obj = { $count() {} };
+    function f(value = $count) { return value; }
+    // @ts-expect-error
+    // Deliberately not a store
+    console.log($count, obj, f);
+</script>
+{#each [42] as $count}{$count}{/each}
+{#snippet foo($count: number)}{$count}{/snippet}{@render foo(1)}
+<!-- @ts-expect-error -->
+{$count}
+{#each [42] as item, $count}{$count}{/each}
+{#await Promise.resolve(1) then $count}{$count}{/await}
+<div>
+    <!-- @ts-ignore -->
+</div>
+{JSON.stringify({[$count]: 1})}`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(5,24\): error svelte1002/);
+        assert.match(output, /App\.svelte\(19,19\): error svelte1002/);
+        assert.equal(output.match(/: error /g)?.length, 2, output);
+    });
+
+    it('distinguishes store reads from property names and template locals', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'Form.svelte'),
+            `<script lang="ts">export let value: number;</script>
+<slot form={value}/>`
+        );
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Form from './Form.svelte';
+    const id = 1;
+    class Example { value = $id; }
+    function getId({ $id: n }: { $id: number }) { return n; }
+    const docs = [{ $id: id }];
+</script>
+{docs.map((doc: { $id: number }) => doc.$id)}
+{#if $id}
+    {@const $id = 0}
+    {$id}
+{:else}
+    {$id}
+{/if}
+<Form value={$id} let:form={$id}>{$id}</Form>
+{#each docs as doc ($id)}{doc.$id}{/each}`
+        );
+        const { output } = runTsc(dir);
+        for (const position of ['4,29', '9,6', '13,6', '15,14', '16,21']) {
+            assert.ok(output.includes(`App.svelte(${position}): error svelte1002`), output);
+        }
+        assert.equal(output.match(/: error /g)?.length, 5, output);
+    });
+
+    it('does not subscribe to type-only imports or re-exports', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'stores.ts'),
+            `import { writable } from 'svelte/store';
+export const count = writable(1);`
+        );
+        writeFile(path.join(dir, 'src', 'barrel.ts'), `export type { count } from './stores';`);
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import type { count } from './stores';
+    import { type count as alias } from './stores';
+    import { count as indirect } from './barrel';
+</script>
+{$count} {$alias}
+{$indirect}`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(6,2\): error TS\d+: Cannot find name '\$count'/);
+        assert.match(output, /App\.svelte\(6,11\): error TS\d+: Cannot find name '\$alias'/);
+        assert.match(output, /App\.svelte\(7,2\): error TS1362/);
+        assert.doesNotMatch(output, /virtual code/);
+    });
+
+    it('honors store directives inside expressions without eagerly reading a later store', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import { writable } from 'svelte/store';
+    // @ts-expect-error
+    const read = () => $ok;
+    const ok = writable(1);
+    const count = 1;
+    const values = [
+        // @ts-expect-error
+        $count, $count,
+        // @ts-expect-error
+        () => { return $count; }
+    ];
+    [
+        // @ts-expect-error
+        $ok
+    ] = [1];
+    ({ values: [
+        // @ts-expect-error
+        $ok
+    ] } = { values: [1] });
+    const obj = {
+        // @ts-expect-error
+        read() { return $count; }
+    };
+    switch (1) {
+        case
+            // @ts-expect-error
+            $count: break;
+    }
+</script>
+<div
+    // @ts-expect-error
+    title={$count}
+    // @ts-expect-error
+    bind:this={$count}
+    // @ts-expect-error
+    on:click={() => $count}
+    // @ts-expect-error
+    class:active={$count}
+    // @ts-expect-error
+    style:color={$count}
+></div>
+<button onclick={() => {
+    // @ts-expect-error
+    console.log($count);
+}}>Log</button>
+{[
+    // @ts-expect-error
+    $count,
+    // @ts-expect-error
+    $ok
+]}
+<div title={
+    // @ts-expect-error
+    $count
+}></div>
+<button on:click={
+    // @ts-expect-error
+    () => $count
+}>Log</button>`
+        );
+        const { output } = runTsc(dir);
+        for (const position of ['3,5', '14,9', '18,9', '50,5']) {
+            assert.ok(output.includes(`App.svelte(${position}): error TS2578`), output);
+        }
+        assert.equal(output.match(/: error /g)?.length, 4, output);
+    });
+
     it('checks bindability when the binding names are generic', () => {
         const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
         writeFile(

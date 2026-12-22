@@ -49,7 +49,8 @@ describe('span maps: declaration mode', function () {
                 assertValidSpanMap(input, result);
                 assertDirectivesCoverIgnoreRegions(
                     result.code,
-                    result.diagnosticDirectives?.directives
+                    result.diagnosticDirectives?.directives,
+                    true
                 );
                 assertGeneratedDeclarationsUnmapped(result.code, result.spanMappings);
             });
@@ -498,7 +499,7 @@ function transform(input: string, options: { isTsFile?: boolean; filename?: stri
     const plain = svelte2tsx(input, config);
     const result = svelte2tsx(input, { ...config, generateSpanMapping: true }) as any;
     assertValidSpanMap(input, result);
-    assertDirectivesCoverIgnoreRegions(result.code, result.diagnosticDirectives?.directives);
+    assertDirectivesCoverIgnoreRegions(result.code, result.diagnosticDirectives?.directives, true);
     const code: string = result.code;
     const mappings: SpanMapping[] = result.spanMappings;
     const virtual = (at: string | number) => (typeof at === 'number' ? at : offsetOf(code, at));

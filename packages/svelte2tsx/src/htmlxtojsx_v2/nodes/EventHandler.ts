@@ -30,6 +30,9 @@ export function handleEventHandler(
     const nameEnd = nameStart + attr.name.length;
     const leadingComments = getLeadingCommentTransformation(attr);
     const trailingComments = getTrailingCommentTransformation(attr);
+    const expression = attr.expression
+        ? rangeWithTrailingPropertyAccess(str.original, attr.expression, spanMapGenerator)
+        : undefined;
     spanMapGenerator?.addSourceSpan(nameStart, nameEnd);
     // the generated prefix of the name maps to its start
     const prefix = (text: string) =>
@@ -46,20 +49,13 @@ export function handleEventHandler(
         surroundWith(str, [nameStart, nameEnd], prefix('"on:'), '"');
         element.addAttribute(
             [...leadingComments, [nameStart, nameEnd]],
-            attr.expression
-                ? [
-                      rangeWithTrailingPropertyAccess(str.original, attr.expression),
-                      ...trailingComments
-                  ]
-                : ['undefined', ...trailingComments],
+            [expression ?? 'undefined', ...trailingComments],
             `on:${attr.name}`
         );
     } else {
         element.addEvent(
             [nameStart, nameEnd],
-            attr.expression
-                ? rangeWithTrailingPropertyAccess(str.original, attr.expression)
-                : undefined,
+            expression,
             leadingComments,
             trailingComments,
             prefix('"')

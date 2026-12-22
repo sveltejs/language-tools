@@ -136,6 +136,7 @@ export class SpanMapGenerator {
      * Both checks must be single-line generated text without nested markers. A user's TS
      * directive can consume the intentional error before the mapper sees it, so keep the
      * ordinary check instead on those lines. Only the final virtual text tells us which.
+     * Pass an empty fallback for checks on a dedicated generated line.
      */
     expectDiagnostic(
         text: string,
@@ -190,12 +191,17 @@ export class SpanMapGenerator {
             mappings
         );
         const unusedExpectDirectiveDiagnostics: ExpectDiagnostic[] = [];
+        const indices = new Map<ExpectDiagnostic, number>();
         for (const {
             original: [start, end],
             virtual,
             diagnostic
         } of markers.expect) {
-            const index = unusedExpectDirectiveDiagnostics.push(diagnostic) - 1;
+            let index = indices.get(diagnostic);
+            if (index === undefined) {
+                index = unusedExpectDirectiveDiagnostics.push(diagnostic) - 1;
+                indices.set(diagnostic, index);
+            }
             directives.push([
                 start,
                 end - start,
@@ -280,7 +286,11 @@ export class SpanMapGenerator {
             } else if (annotation.type === 'expect') {
                 // Extend one of the markers to strip the unused check along with it.
                 const split = textStart + annotation.fallbackLength;
-                if (mayHaveDirectives && hasTsDirective(marked, textStart)) {
+                if (
+                    annotation.fallbackLength &&
+                    mayHaveDirectives &&
+                    hasTsDirective(marked, textStart)
+                ) {
                     closing[0] = split;
                     const [from, to] = annotation.original;
                     segments.push([
@@ -480,7 +490,7 @@ interface Chunk {
 type Range = [start: number, end: number];
 
 /** TS skips blank and line-comment-only lines between a directive and its target. */
-function hasTsDirective(code: string, position: number): boolean {
+export function hasTsDirective(code: string, position = code.length): boolean {
     let end = code.lastIndexOf('\n', position);
     while (end >= 0) {
         const start = end === 0 ? 0 : code.lastIndexOf('\n', end - 1) + 1;
@@ -681,8 +691,18 @@ function createIgnoreDirectives(
 
     const sortedKeep = [...keep].sort((a, b) => a[0] - b[0]);
     const ranges: Range[] = ignore.filter(([start, end]) => start < end);
-    for (const region of regions) {
-        ranges.push(...subtract(region, sortedKeep));
+    // Both lists are sorted. Don't rescan every subscription for every ignore region.
+    let hole = 0;
+    for (const [start, end] of regions) {
+        let current = start;
+        while (hole < sortedKeep.length && sortedKeep[hole][0] < end) {
+            const [from, to] = sortedKeep[hole];
+            if (from > current) ranges.push([current, from]);
+            current = Math.max(current, to);
+            if (to > end) break;
+            hole++;
+        }
+        if (current < end) ranges.push([current, end]);
     }
     ranges.sort((a, b) => a[0] - b[0]);
 
@@ -711,24 +731,6 @@ function createIgnoreDirectives(
         directives.push([anchor, 0, start, end, DiagnosticDirectivePolicy.Ignore]);
     }
     return directives;
-}
-
-function subtract([start, end]: Range, holes: Range[]): Range[] {
-    const result: Range[] = [];
-    let current = start;
-    for (const [holeStart, holeEnd] of holes) {
-        if (holeEnd <= current || holeStart >= end) {
-            continue;
-        }
-        if (holeStart > current) {
-            result.push([current, holeStart]);
-        }
-        current = Math.max(current, holeEnd);
-    }
-    if (current < end) {
-        result.push([current, end]);
-    }
-    return result;
 }
 
 /** Validates, and drops what's invalid (invalid segments, all directives if one is invalid) */

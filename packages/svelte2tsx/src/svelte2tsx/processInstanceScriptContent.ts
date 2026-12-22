@@ -24,7 +24,8 @@ import {
     rewriteExternalImportsInNode,
     RewriteExternalImportsOptions
 } from '../helpers/rewriteExternalImports';
-import { SpanMapGenerator } from '../utils/spanMap';
+import { hasTsDirective, SpanMapGenerator } from '../utils/spanMap';
+import type { DirectiveTarget } from './nodes/Stores';
 import { handleReactiveStatementDiagnostics } from './nodes/reactiveStatementDiagnostics';
 
 export interface InstanceScriptProcessResult {
@@ -113,6 +114,8 @@ export function processInstanceScriptContent(
     const pushScope = () => (scope = new Scope(scope));
     const popScope = () => (scope = scope.parent);
 
+    const hasDirectives =
+        spanMapGenerator && !spanMapGenerator.declarationMode && htmlx.includes('@ts-');
     const resolveStore = (pending: PendingStoreResolution) => {
         let { node, scope } = pending;
         const name = (node as ts.Identifier).text;
@@ -124,7 +127,11 @@ export function processInstanceScriptContent(
             scope = scope.parent;
         }
         const storename = node.getText().slice(1);
-        implicitStoreValues.addStoreAccess(storename);
+        const start = astOffset + node.getStart(tsAst);
+        const target = hasDirectives
+            ? getDirectiveTarget(ts, node, tsAst, htmlx, astOffset, start)
+            : undefined;
+        implicitStoreValues.accessedStores.add(storename, start, target);
     };
 
     const handleIdentifier = (ident: ts.Identifier, parent: ts.Node) => {
@@ -159,7 +166,7 @@ export function processInstanceScriptContent(
             isPropsDeclarationRune = true;
         }
 
-        if (isDeclaration || ts.isParameter(parent)) {
+        if (isDeclaration || (ts.isParameter(parent) && parent.name === ident)) {
             if (
                 isNotPropertyNameOfImport(ts, ident) &&
                 (!ts.isBindingElement(ident.parent) || ident.parent.name == ident)
@@ -176,8 +183,10 @@ export function processInstanceScriptContent(
                 if (
                     (!ts.isPropertyAccessExpression(parent) || parent.expression == ident) &&
                     (!ts.isPropertyAssignment(parent) || parent.initializer == ident) &&
+                    !(ts.isFunctionLike(parent) && parent.name === ident) &&
+                    !(ts.isBindingElement(parent) && parent.propertyName === ident) &&
                     !ts.isPropertySignature(parent) &&
-                    !ts.isPropertyDeclaration(parent) &&
+                    (!ts.isPropertyDeclaration(parent) || parent.initializer === ident) &&
                     !ts.isTypeReferenceNode(parent) &&
                     !ts.isTypeAliasDeclaration(parent) &&
                     !ts.isInterfaceDeclaration(parent)
@@ -249,13 +258,13 @@ export function processInstanceScriptContent(
         }
 
         if (ts.isVariableDeclaration(parent) && parent.name == node) {
-            isDeclaration = true;
+            isDeclaration = ts.isIdentifier(node);
             variableDeclarationNode = parent;
             resetDeclaration = true;
             resetVarDecl = true;
         }
 
-        if (ts.isBindingElement(parent) && parent.name == node) {
+        if (ts.isBindingElement(parent) && parent.name == node && ts.isIdentifier(node)) {
             isDeclaration = true;
             resetDeclaration = true;
         }
@@ -288,10 +297,7 @@ export function processInstanceScriptContent(
                     astOffset,
                     spanMapGenerator
                 );
-                // Only top level declarations can be stores
-                if (decl.parent?.parent?.parent === tsAst) {
-                    implicitStoreValues.addVariableDeclaration(decl);
-                }
+                implicitStoreValues.addVariableDeclaration(decl);
                 break;
             }
             case SK.CallExpression:
@@ -398,7 +404,7 @@ export function processInstanceScriptContent(
         moveNode(ts, node, str, astOffset, script.start, tsAst);
     }
 
-    exportedNames.hoistableInterfaces.addDisallowed(implicitStoreValues.getAccessedStores());
+    exportedNames.hoistableInterfaces.addDisallowed([...implicitStoreValues.accessedStores.keys()]);
     if (spanMapGenerator) {
         exportedNames.hoistableInterfaces.addDisallowed(implicitReactiveNames);
         const genericRefs = generics.getReferences();
@@ -454,6 +460,90 @@ export function processInstanceScriptContent(
         generics,
         hasTopLevelAwait
     };
+}
+
+/** Find the outermost node on the protected line, without inserting a statement inside an expression. */
+function getDirectiveTarget(
+    ts: TsFacade,
+    node: ts.Node,
+    file: ts.SourceFile,
+    source: string,
+    offset: number,
+    start: number
+): DirectiveTarget | undefined {
+    if (!hasTsDirective(source, start)) return;
+    const line = source.lastIndexOf('\n', start);
+    while (node.parent !== file && offset + node.parent.getStart(file) > line) {
+        node = node.parent;
+    }
+    const parent = node.parent;
+
+    // The directive covers the whole line. Check the first node's trivia to rule
+    // out strings containing a directive, even when the store is a later argument.
+    let first = node;
+    if (offset + first.pos > line) {
+        first = parent;
+        do {
+            first = first.forEachChild((child) =>
+                offset + child.end > line + 1 ? child : undefined
+            );
+        } while (first && offset + first.getStart(file) <= line);
+    }
+    if (
+        !first ||
+        !hasTsDirective(source.slice(offset + first.pos, offset + first.getStart(file)))
+    ) {
+        return;
+    }
+
+    const pos = offset + node.getStart(file);
+    if (
+        parent === file ||
+        ts.isBlock(parent) ||
+        (parent.kind === ts.SyntaxKind.CaseClause && !ts.isExpression(node)) ||
+        parent.kind === ts.SyntaxKind.DefaultClause
+    ) {
+        return { kind: 'statement', start: pos };
+    }
+    // A comma expression or spread is not a legal assignment target, even in a
+    // nested pattern. The resulting TS error would consume a valid store's directive.
+    let target = node;
+    while (
+        ts.isArrayLiteralExpression(target.parent) ||
+        ts.isObjectLiteralExpression(target.parent) ||
+        ts.isPropertyAssignment(target.parent) ||
+        ts.isParenthesizedExpression(target.parent)
+    ) {
+        target = target.parent;
+    }
+    const owner = target.parent;
+    if (
+        (ts.isBinaryExpression(owner) &&
+            owner.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            owner.left === target) ||
+        ((ts.isForOfStatement(owner) || ts.isForInStatement(owner)) && owner.initializer === target)
+    ) {
+        return;
+    }
+    if (ts.isObjectLiteralExpression(parent)) {
+        return { kind: 'property', start: pos };
+    }
+    if (ts.isSpreadElement(node) || ts.isExpressionStatement(node)) {
+        node = node.expression;
+    } else if (
+        ts.isParameter(node) ||
+        ts.isPropertyDeclaration(node) ||
+        ts.isVariableDeclaration(node)
+    ) {
+        node = node.initializer;
+    }
+    if (node && ts.isExpression(node)) {
+        return {
+            kind: 'expression',
+            start: offset + node.getStart(file),
+            end: offset + node.end
+        };
+    }
 }
 
 function transformInterfacesToTypes(
