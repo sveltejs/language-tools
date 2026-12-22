@@ -19,7 +19,7 @@ import { TemplateASTParseLoader } from '../../../../src/plugins/svelte/TemplateA
 import { TsgoResponseTransformer } from '../../../../src/plugins/typescript-go/middleware';
 import { TsApiService } from '../../../../src/plugins/typescript-go/TsApiService';
 import { TypeScriptGoPlugin } from '../../../../src/plugins/typescript-go/TypeScriptGoPlugin';
-import { pathToUrl } from '../../../../src/utils';
+import { pathToUrl, urlToPath } from '../../../../src/utils';
 import {
     createTsApiServiceForTest,
     createTsGoServiceForTest,
@@ -409,70 +409,26 @@ describe('TS7 features through the API connection', function () {
         });
 
         it('keeps quoted re-export aliases in CodeLens component references', async () => {
-            const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'svelte-cref-')));
-            let tmpServices: TsGoServiceSetupResult | undefined;
-            let tmpApi: TsApiService | undefined;
-            try {
-                fs.symlinkSync(
-                    path.resolve(__dirname, '../../../../node_modules'),
-                    path.join(tmpDir, 'node_modules'),
-                    'dir'
-                );
-                fs.writeFileSync(
-                    path.join(tmpDir, 'tsconfig.json'),
-                    JSON.stringify({
-                        compilerOptions: {
-                            module: 'NodeNext',
-                            moduleResolution: 'NodeNext',
-                            target: 'ESNext'
-                        },
-                        include: ['./**/*'],
-                        contentMappers: [
-                            { package: '@sveltejs/ts-content-mapper', extensions: ['.svelte'] }
-                        ]
-                    })
-                );
-                const tmpFiles: Record<string, string> = {
-                    'Component.svelte': `<script lang="ts">let label = 'hello';</script><p>{label}</p>\n`,
-                    'reexport.ts': `export { default as "StringComponent" } from './Component.svelte';\n`,
-                    'use.ts': `import { "StringComponent" as C } from './reexport';\nnew C();\n`
-                };
-                for (const [name, text] of Object.entries(tmpFiles)) {
-                    fs.writeFileSync(path.join(tmpDir, name), text);
-                }
-                tmpServices = await createTsGoServiceForTest(tmpDir);
-                for (const [name, text] of Object.entries(tmpFiles)) {
-                    tmpServices.docManager.openClientDocument({
-                        uri: pathToUrl(path.join(tmpDir, name)),
-                        text
-                    });
-                }
-                tmpApi = await createTsApiServiceForTest(
-                    tmpServices.service,
-                    tmpServices.lsConfigManager
-                );
-                const plugin = new TypeScriptGoPlugin(tmpApi, tmpServices.lsConfigManager);
-                const compUri = pathToUrl(path.join(tmpDir, 'Component.svelte'));
-                const document = tmpServices.docManager.get(compUri)!;
-                const lens = CodeLens.create(Range.create(0, 0, 0, 1));
-                const resolved = await plugin.resolveCodeLens(document, lens);
-                const locations = resolved.command?.arguments?.[2] as Location[];
-                const reexportUri = pathToUrl(path.join(tmpDir, 'reexport.ts'));
-                const quotedStart = tmpFiles['reexport.ts'].indexOf('"StringComponent"');
-                assert.ok(
-                    locations.some(
-                        (l) =>
-                            l.uri === reexportUri &&
-                            l.range.start.line === 0 &&
-                            l.range.start.character === quotedStart
-                    ),
-                    `Expected quoted export alias in ${JSON.stringify(locations)}`
-                );
-            } finally {
-                await tmpApi?.dispose().catch(() => {});
-                tmpServices?.service.dispose();
-                fs.rmSync(tmpDir, { recursive: true, force: true });
-            }
+            const plugin = new TypeScriptGoPlugin(api, services.lsConfigManager);
+            const uri = uriOf('componentRef/Component.svelte');
+            services.docManager.openClientDocument({
+                uri,
+                text: fs.readFileSync(urlToPath(uri)!, 'utf-8')
+            });
+            const document = services.docManager.get(uri)!;
+
+            const lens = CodeLens.create(Range.create(0, 0, 0, 1));
+            const resolved = await plugin.resolveCodeLens(document, lens);
+            const locations = resolved.command?.arguments?.[2] as Location[];
+            const reexportUri = uriOf('componentRef/reexport.ts');
+
+            assert.deepStrictEqual(
+                locations.filter((v) => v.uri === reexportUri),
+                [
+                    Location.create(reexportUri, Range.create(0, 9, 0, 16)),
+                    Location.create(reexportUri, Range.create(0, 20, 0, 37))
+                ]
+            );
         });
     });
 

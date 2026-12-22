@@ -14,7 +14,7 @@ import { SpanMapGenerator } from '../../utils/spanMap';
  */
 export class ImplicitStoreValues {
     private accessedStores = new Set<string>();
-    private declaredStores = new Set<string>();
+    private topLevelStores = new Set<string>();
     private variableDeclarations: ts.VariableDeclaration[] = [];
     private reactiveDeclarations: ts.LabeledStatement[] = [];
     private importStatements: Array<ts.ImportClause | ts.ImportSpecifier> = [];
@@ -55,7 +55,7 @@ export class ImplicitStoreValues {
     }
 
     public getDeclaredStores(): ReadonlySet<string> {
-        return this.declaredStores;
+        return this.topLevelStores;
     }
 
     public getGlobals(): string[] {
@@ -82,6 +82,10 @@ export class ImplicitStoreValues {
             return;
         }
 
+        const statement = node.parent.parent;
+        if (this.ts.isVariableStatement(statement) && this.ts.isSourceFile(statement.parent)) {
+            storeNames.forEach((name) => this.topLevelStores.add(name));
+        }
         const storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames)
         );
@@ -113,6 +117,7 @@ export class ImplicitStoreValues {
             return;
         }
 
+        storeNames.forEach((name) => this.topLevelStores.add(name));
         const storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames)
         );
@@ -142,6 +147,7 @@ export class ImplicitStoreValues {
             return;
         }
 
+        storeNames.forEach((name) => this.topLevelStores.add(name));
         const storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames)
         );
@@ -172,7 +178,6 @@ export class ImplicitStoreValues {
     }
 
     private createStoreDeclaration(storeName: string): string {
-        this.declaredStores.add(storeName);
         // The language server reports misused stores (errors at the argument) at the $store usages
         const argument = this.spanMapGenerator
             ? this.spanMapGenerator.keepDiagnostics(storeName)

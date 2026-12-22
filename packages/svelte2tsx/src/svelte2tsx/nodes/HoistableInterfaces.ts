@@ -9,7 +9,6 @@ export class HoistableInterfaces {
     private module_types: Set<string> = new Set();
     private disallowed_types = new Set<string>();
     private disallowed_values = new Set<string>();
-    private store_references = new Set<string>();
     private interface_map: Map<
         string,
         { type_deps: Set<string>; value_deps: Set<string>; node: ts.Node }
@@ -430,9 +429,6 @@ export class HoistableInterfaces {
         }
     }
 
-    setStoreReferences(storeNames: string[]) {
-        this.store_references = new Set(storeNames.map((name) => `$${name}`));
-    }
 
     /**
      * Traverses the AST to collect import statements and top-level interfaces,
@@ -625,7 +621,6 @@ export class HoistableInterfaces {
     isAllowedReference(reference: string) {
         return !(
             this.disallowed_values.has(reference) ||
-            this.store_references.has(reference) ||
             reference === '$$props' ||
             reference === '$$restProps' ||
             reference === '$$slots' ||

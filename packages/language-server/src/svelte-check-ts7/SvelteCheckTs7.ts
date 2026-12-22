@@ -642,7 +642,7 @@ export class SvelteCheckTs7 {
             }
             const cache = this.options.diagnosticCache;
             const context = group.cacheContext;
-            const cached = context ? cache?.get(file, context) : undefined;
+            const cached = context ? cache?.get(key, context) : undefined;
             const diagnostics =
                 cached !== undefined
                     ? Promise.resolve(cached)
@@ -651,7 +651,7 @@ export class SvelteCheckTs7 {
                               uri: this.getDocument(group, file).uri
                           })
                           .then((diagnostics) => {
-                              if (context) cache?.set(file, context, diagnostics);
+                              if (context) cache?.set(key, context, diagnostics);
                               return diagnostics;
                           });
             group.diagnostics.set(key, diagnostics);

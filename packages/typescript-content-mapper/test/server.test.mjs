@@ -237,6 +237,7 @@ describe('mapper process', () => {
 
             assert.deepEqual(declaration.diagnostics, []);
             assert.equal(declaration.extension, extension);
+            assert.match(declaration.text, /svelte-shims-v4\.d\.ts/);
             assert.match(declaration.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
             assert.doesNotMatch(checking.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
             assert.ok(checking.mappings.length > 0);
