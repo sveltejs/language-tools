@@ -142,17 +142,7 @@ export class CSSPlugin
             return [];
         }
 
-        const cssDocument = this.getCSSDoc(document);
-        const kind = extractLanguage(cssDocument);
-
-        if (shouldExcludeValidation(kind)) {
-            return [];
-        }
-
-        return this.getLanguageService(kind)
-            .doValidation(cssDocument, cssDocument.stylesheet)
-            .map((diagnostic) => ({ ...diagnostic, source: getLanguage(kind) }))
-            .map((diagnostic) => mapObjWithRangeToOriginal(cssDocument, diagnostic));
+        return this.getCSSDoc(document).getDiagnostics(this.cssLanguageServices);
     }
 
     getDiagnosticsForPullMode(
@@ -575,18 +565,6 @@ export class CSSPlugin
 
     private getLanguageService(kind: string) {
         return getLanguageService(this.cssLanguageServices, kind);
-    }
-}
-
-function shouldExcludeValidation(kind?: string) {
-    switch (kind) {
-        case 'postcss':
-        case 'sass':
-        case 'stylus':
-        case 'styl':
-            return true;
-        default:
-            return false;
     }
 }
 

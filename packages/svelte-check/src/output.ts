@@ -1,4 +1,4 @@
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-protocol';
+import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 import * as path from 'path';
 import { URI } from 'vscode-uri';
 import { SvelteCheckCliOptions } from './options';
@@ -9,10 +9,6 @@ import {
     MachineFriendlyWriter,
     Writer
 } from './writers';
-
-/**
- * Output and exit code, shared by the TypeScript 6 (`ts6.ts`) and TypeScript 7 (`ts7/`) paths.
- */
 
 export type Result = {
     fileCount: number;

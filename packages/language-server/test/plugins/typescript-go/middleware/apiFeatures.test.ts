@@ -365,11 +365,10 @@ describe('TS7 features through the API connection', function () {
                     {
                         range: rangeOf('BindParent.svelte', 'bind:value={count}', 1),
                         severity: 1,
-                        source: 'ts',
-                        code: 2322,
+                        source: 'svelte',
+                        code: 1001,
                         message:
-                            "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\n" +
-                            "To mark a property as bindable: 'let { value = $bindable() } = $props()'"
+                            "Cannot bind to 'value'. Only props declared with $bindable() in the child component can be bound."
                     }
                 ]);
             }

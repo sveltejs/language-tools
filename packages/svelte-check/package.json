@@ -23,48 +23,33 @@
     },
     "homepage": "https://github.com/sveltejs/language-tools#readme",
     "engines": {
-        "node": ">= 18.0.0"
+        "node": ">=24"
     },
     "dependencies": {
         "@jridgewell/trace-mapping": "^0.3.25",
         "@sveltejs/load-config": "workspace:^",
-        "chokidar": "^4.0.1",
-        "fdir": "^6.2.0",
+        "ignore": "^5.3.2",
         "picocolors": "^1.0.0",
         "sade": "^1.7.4"
     },
     "peerDependencies": {
-        "svelte": "^4.0.0 || ^5.0.0",
-        "typescript": "^5.0.0 || ^6.0.0 || ^7.1.0"
+        "svelte": "^5.0.0"
     },
     "scripts": {
-        "build": "cd ../load-config && pnpm build && cd ../svelte2tsx && pnpm build && cd ../language-server && pnpm build && cd ../svelte-check && rollup -c && pnpm test:sanity",
+        "build": "pnpm --filter svelte-language-server... build && tsc --noEmit && rolldown -c && pnpm test:sanity",
         "prepublishOnly": "pnpm build",
-        "test": "pnpm build && pnpm test:ts7:unit && pnpm test:ts7 && pnpm test:flush",
+        "test": "pnpm build && node test-watch.js && pnpm test:flush",
         "test:sanity": "node test-sanity.js",
-        "test:ts7": "node test-ts7.js",
-        "test:ts7:unit": "node test-ts7-svelte-types.js && node test-ts7-diagnostics.js && node test-ts7-projects.js && node test-diagnostic-cache.js",
         "test:flush": "node test-flush.js"
     },
     "devDependencies": {
-        "@rollup/plugin-commonjs": "^29.1.2",
-        "@rollup/plugin-json": "^6.0.0",
-        "@rollup/plugin-node-resolve": "^15.0.0",
-        "@rollup/plugin-replace": "5.0.2",
-        "@rollup/plugin-typescript": "^10.0.0",
-        "@sveltejs/ts-content-mapper": "workspace:^",
+        "@types/node": "^24.0.0",
         "@types/sade": "^1.7.2",
-        "@typescript/native": "npm:typescript@7.1.1-rc",
-        "rollup": "3.30.0",
-        "rollup-plugin-cleanup": "^3.2.0",
-        "rollup-plugin-copy": "^3.5.0",
+        "rolldown": "^1.5.1",
         "svelte": "^5.57.0",
         "svelte-language-server": "workspace:*",
-        "svelte2tsx": "workspace:*",
         "typescript": "^6.0.3",
-        "vscode-languageserver": "8.0.2",
-        "vscode-languageserver-protocol": "3.17.2",
-        "vscode-languageserver-types": "3.17.2",
+        "vscode-languageserver-types": "3.17.5",
         "vscode-uri": "~3.1.0"
     }
 }

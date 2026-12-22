@@ -5,7 +5,7 @@ import assert from 'assert';
  * (independent of svelte2tsx's own validation):
  * - segments sorted, non-overlapping, non-empty and in bounds; `Verbatim` text identical on both sides
  * - no segment boundary between the two code units of a surrogate pair (an emoji)
- * - directives in bounds, sorted and non-overlapping, only `Ignore` (svelte2tsx doesn't create others)
+ * - directives in bounds, sorted and non-overlapping, with valid policies and diagnostic indices
  * - no marker comments left in the output
  * - the Formatting feature off for every segment (svelte2tsx's own rule)
  */
@@ -14,7 +14,10 @@ export function assertValidSpanMap(
     result: {
         code: string;
         spanMappings: SpanMapping[];
-        diagnosticDirectives?: { directives: Directive[] };
+        diagnosticDirectives?: {
+            directives: Directive[];
+            unusedExpectDirectiveDiagnostics: unknown[];
+        };
         spanMapIssues?: string[];
     }
 ) {
@@ -79,8 +82,18 @@ export function assertValidSpanMap(
         assert.ok(originalStart + originalLength <= original.length, `${message}: out of bounds`);
         assert.ok(virtualStart < virtualEnd && virtualEnd <= code.length, `${message}: range`);
         assert.ok(virtualStart >= previousEnd, `${message}: unsorted or overlapping`);
-        assert.strictEqual(policy, 0, `${message}: policy`);
-        assert.strictEqual(index, undefined, `${message}: index`);
+        if (policy === 1) {
+            assert.ok(
+                index !== undefined &&
+                    Number.isInteger(index) &&
+                    index >= 0 &&
+                    index < result.diagnosticDirectives!.unusedExpectDirectiveDiagnostics.length,
+                `${message}: index`
+            );
+        } else {
+            assert.strictEqual(policy, 0, `${message}: policy`);
+            assert.strictEqual(index, undefined, `${message}: index`);
+        }
         previousEnd = virtualEnd;
     }
 }
@@ -124,8 +137,8 @@ export function assertDirectivesCoverIgnoreRegions(
     }
 
     const actual = new Uint8Array(code.length);
-    for (const [, , virtualStart, virtualEnd] of directives ?? []) {
-        actual.fill(1, virtualStart, virtualEnd);
+    for (const [, , virtualStart, virtualEnd, policy] of directives ?? []) {
+        if (policy === 0) actual.fill(1, virtualStart, virtualEnd);
     }
     for (let i = 0; i < code.length; i++) {
         if (actual[i] !== expected[i]) {

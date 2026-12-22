@@ -57,7 +57,7 @@ pnpm watch
 -   [`packages/language-server`](packages/language-server) - The language server for Svelte.
 -   [`packages/svelte-vscode`](packages/svelte-vscode) - The official VSCode extension for Svelte
 -   [`packages/svelte2tsx`](packages/svelte2tsx) - Converts `.svelte` files into legal TypeScript/JSX. Want to see how it's transformed? [Check out this REPL](https://embed.plnkr.co/plunk/JPye9tlsqwMrWHGv?show=preview&autoCloseSidebar)
--   [`packages/svelte-check`](packages/svelte-check) - CLI tool for type checking and diagnostics
+-   [`packages/svelte-check`](packages/svelte-check) - CLI tool for Svelte compiler and CSS diagnostics
 
 #### Key entry points
 

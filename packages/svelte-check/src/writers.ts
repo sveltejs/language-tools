@@ -1,9 +1,9 @@
 import pc from 'picocolors';
 import { sep } from 'path';
 import { Writable } from 'stream';
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-protocol';
+import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver-types';
 // not from the package's main entry, which would load TypeScript 6
-import { offsetAt } from 'svelte-language-server/svelte-check-ts7';
+import { offsetAt } from 'svelte-language-server/component-diagnostics';
 
 export interface Writer {
     start: (workspaceDir: string) => void;

@@ -49,8 +49,8 @@ jobs:
       - run: pnpm bootstrap
       - run: pnpm build
 
-      # Run any tests, except the content mapper's: it doesn't support Svelte 4
-      - run: pnpm -r --filter '!@sveltejs/ts-content-mapper' test
+      # The content mapper and standalone checker require Svelte 5
+      - run: pnpm -r --filter '!@sveltejs/ts-content-mapper' --filter '!svelte-check' test
         env:
           CI: true
 

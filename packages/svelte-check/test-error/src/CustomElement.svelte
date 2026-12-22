@@ -1,1 +1,0 @@
-<custom-counter count="nope" />

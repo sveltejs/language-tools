@@ -217,8 +217,7 @@ namespace print {
                         tab_indexes.push(i + line.start);
                     }
                 }
-                for (const [, , virtual_start, virtual_end] of line_directives) {
-                    // Ignore directives: drop TS's semantic diagnostics that start in the range
+                for (const [, , virtual_start, virtual_end, policy] of line_directives) {
                     const range_start = Math.max(virtual_start, line.start);
                     const range_end = Math.min(virtual_end, line.end);
                     if (range_end <= range_start) {
@@ -231,7 +230,7 @@ namespace print {
                     yield '#' +
                         ' '.repeat(range_start - line.start + tabs_before * 3) +
                         '~'.repeat(range_end - range_start + tabs_inside * 3) +
-                        (virtual_end > line.end ? '' : ' [Ignore]');
+                        (virtual_end > line.end ? '' : policy === 1 ? ' [Expect]' : ' [Ignore]');
                 }
                 for (const mapping of mappings) {
                     const [

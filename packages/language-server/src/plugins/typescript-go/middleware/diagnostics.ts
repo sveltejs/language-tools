@@ -34,8 +34,10 @@ export const enum TsgoDiagnosticCode {
 /** "declared but never read" & friends. Meaningless if the template couldn't be transformed. */
 const UNUSED_CODES = new Set([6133, 6138, 6192, 6196, 6198, 6199, 6205]);
 
-/** The content mapper reports svelte2tsx parse failures with this source (see `diagnosticSource` in the mapper). */
-const MAPPER_DIAGNOSTIC_SOURCE = 'svelte';
+/** Only the script-only fallback reports -1. Mapper semantic diagnostics must survive. */
+export function isMapperParseError(diagnostic: { source?: string; code?: number | string }) {
+    return diagnostic.source === 'svelte' && diagnostic.code === -1;
+}
 
 const generatedVarRegex = /'\$\$_\w+(\.\$on)?'/;
 
@@ -66,12 +68,12 @@ export function transformDiagnostics(
     // over it (like TS6, only the parse error counts). Directives don't cover suggestions, so the
     // "unused" hints (template usages are unknown) are dropped here. The parse error itself is
     // already reported by the Svelte plugin (svelte compiler diagnostics), so drop the duplicate, too.
-    const mapperParseFailed = items.some((d) => d.source === MAPPER_DIAGNOSTIC_SOURCE);
+    const mapperParseFailed = items.some(isMapperParseError);
 
     const result: Diagnostic[] = [];
     for (const diagnostic of items) {
         if (
-            diagnostic.source === MAPPER_DIAGNOSTIC_SOURCE ||
+            isMapperParseError(diagnostic) ||
             (mapperParseFailed && UNUSED_CODES.has(diagnostic.code as number)) ||
             isReactiveStatementLabel(diagnostic, document, text) ||
             // Svelte 5: `$on` and class constructor deprecations on generated variables (unmapped ones are dropped in `virtualCodeDiagnostics.ts`)
@@ -164,10 +166,8 @@ function resolveVirtualCodeDiagnostic(
 }
 
 /**
- * `bind:x` on a component prop that isn't `$bindable()`: svelte2tsx maps the failing
- * `$$_child.$$bindings = 'x'` to the directive, and TS reports `Type '"x"' is not assignable to type
- * ...` there. TS6's message instead (`moveBindingErrorMessage`). Older mappers leave the access
- * unmapped, `virtualCodeDiagnostics.ts` places those.
+ * Older mappers and bindings under a TS comment directive still use the assignment
+ * `$$_child.$$bindings = 'x'`. Give that TS2322 the same message as TS6.
  */
 function withNonBindableMessage(diagnostic: Diagnostic, document: Document): Diagnostic {
     if (diagnostic.code !== TsgoDiagnosticCode.TYPE_X_NOT_ASSIGNABLE_TO_TYPE_Y) {

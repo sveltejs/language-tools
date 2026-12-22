@@ -110,8 +110,7 @@ As you can see, the `language-server` is mostly doing position transformations a
 
 ## svelte-check
 
-As mentioned above, preprocessors cannot do type checking. That's why we added `svelte-check`, a command line tool to get diagnostics for Svelte code.
-The tool is using the `language-server` to do this work. Inside the `language-server` we added an [entry point](/packages/language-server/src/svelte-check.ts) for `svelte-check` which spins up the language server and just executes diagnostics.
+`svelte-check` uses the [component diagnostics entry point](/packages/language-server/src/component-diagnostics.ts) to run Svelte and CSS checks without starting the language server. Type checking runs separately with `tsc` and the Svelte content mapper.
 
 ## svelte-vscode
 

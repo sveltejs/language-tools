@@ -1,6 +1,6 @@
 # @sveltejs/ts-content-mapper
 
-Type checks Svelte files with TypeScript 7.1+: a content mapper that turns `.svelte` files into TypeScript (with svelte2tsx) for `tsc`, svelte-check and editors.
+Type checks Svelte files with TypeScript 7.1+: a content mapper that turns `.svelte` files into TypeScript (with svelte2tsx) for `tsc` and editors.
 
 ## Setup
 
@@ -39,7 +39,7 @@ With `declarationMap`, the declaration maps of Svelte files point into the `.sve
 
 Each TypeScript project has one Svelte config: the first `vite.config.*` with a Svelte (or SvelteKit) plugin, or `svelte.config.*`, in the directory of its tsconfig or above.
 
-With svelte-check's `--config`, TypeScript projects whose tsconfig is in the explicit config's directory or any subdirectory use only that config, ignoring normal discovery and any nearer configs. This includes every tsconfig in the subtree, not just the entry project. Projects outside that subtree discover configs normally, exactly as without `--config`.
+`svelte-check --config` only affects the separate compiler and CSS checks, not the mapper.
 
 ## Which TypeScript parses the scripts
 
