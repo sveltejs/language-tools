@@ -160,16 +160,6 @@ export function startServer(options?: LSOptions) {
             Logger.error('No workspace path set');
         }
 
-        if (!evt.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration) {
-            const workspacePaths = workspaceUris.map(urlToPath).filter(isNotNullOrUndefined);
-            watcher = new FallbackWatcher(watchExtensions, workspacePaths);
-            watcher.onDidChangeWatchedFiles(onDidChangeWatchedFiles);
-
-            watchDirectory = (patterns) => {
-                watcher?.watchDirectory(patterns);
-            };
-        }
-
         const isTrusted: boolean = evt.initializationOptions?.isTrusted ?? true;
         configLoader.setDisabled(!isTrusted);
         setIsTrusted(isTrusted);
@@ -241,6 +231,19 @@ export function startServer(options?: LSOptions) {
                     ? `on (${contentMapperConfig.configFile})`
                     : 'off, no tsconfig/jsconfig registers the Svelte content mapper'
             );
+        }
+
+        if (
+            enableTs6Features &&
+            !evt.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration
+        ) {
+            const workspacePaths = workspaceUris.map(urlToPath).filter(isNotNullOrUndefined);
+            watcher = new FallbackWatcher(watchExtensions, workspacePaths);
+            watcher.onDidChangeWatchedFiles(onDidChangeWatchedFiles);
+
+            watchDirectory = (patterns) => {
+                watcher?.watchDirectory(patterns);
+            };
         }
 
         const templateAstLoader = enableTs6Features
