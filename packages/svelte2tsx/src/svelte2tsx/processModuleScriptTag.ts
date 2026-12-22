@@ -61,7 +61,11 @@ export function processModuleScriptTag(
             });
         }
 
-        resolveImplicitStoreValue(ts, node, implicitStoreValues, str, astOffset);
+        resolveImplicitStoreValue(ts, node, implicitStoreValues);
+
+        if (ts.isTypeAssertionExpression?.(node)) {
+            handleTypeAssertion(str, node, astOffset);
+        }
 
         generics.throwIfIsGeneric(node);
         throwIfIs$$EventsDeclaration(ts, node, str, astOffset);
@@ -91,12 +95,16 @@ export function processModuleScriptTag(
 function resolveImplicitStoreValue(
     ts: TsFacade,
     node: ts.Node,
-    implicitStoreValues: ImplicitStoreValues,
-    str: MagicString,
-    astOffset: any
+    implicitStoreValues: ImplicitStoreValues
 ) {
     if (ts.isVariableDeclaration(node)) {
-        implicitStoreValues.addVariableDeclaration(node);
+        if (
+            ts.isVariableDeclarationList(node.parent) &&
+            ts.isVariableStatement(node.parent.parent) &&
+            ts.isSourceFile(node.parent.parent.parent)
+        ) {
+            implicitStoreValues.addVariableDeclaration(node);
+        }
     }
 
     if (ts.isImportClause(node)) {
@@ -105,10 +113,6 @@ function resolveImplicitStoreValue(
 
     if (ts.isImportSpecifier(node)) {
         implicitStoreValues.addImportStatement(node);
-    }
-
-    if (ts.isTypeAssertionExpression?.(node)) {
-        handleTypeAssertion(str, node, astOffset);
     }
 }
 

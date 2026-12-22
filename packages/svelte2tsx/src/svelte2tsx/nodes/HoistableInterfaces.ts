@@ -429,7 +429,6 @@ export class HoistableInterfaces {
         }
     }
 
-
     /**
      * Traverses the AST to collect import statements and top-level interfaces,
      * then determines which interfaces can be hoisted.

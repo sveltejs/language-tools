@@ -82,10 +82,6 @@ export class ImplicitStoreValues {
             return;
         }
 
-        const statement = node.parent.parent;
-        if (this.ts.isVariableStatement(statement) && this.ts.isSourceFile(statement.parent)) {
-            storeNames.forEach((name) => this.topLevelStores.add(name));
-        }
         const storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames)
         );
