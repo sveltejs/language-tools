@@ -142,9 +142,22 @@ export class ImplicitStoreValues {
             return;
         }
 
-        const storeDeclarations = surroundWithIgnoreComments(
+        let storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames, str)
         );
+
+        // Only TypeScript knows whether an ordinary import resolves to a type-only export.
+        // Check it as a value outside the ignored store lookup, at the first unprotected use.
+        const mapper = this.spanMapGenerator;
+        if (mapper && !mapper.declarationMode) {
+            for (const name of storeNames) {
+                for (const [start, target] of this.accessedStores.get(name)) {
+                    if (target !== undefined) continue;
+                    storeDeclarations += `void ${mapper.mapGenerated(name, [start, start + name.length + 1])};`;
+                    break;
+                }
+            }
+        }
 
         str.appendRight(this.renderFunctionStart, storeDeclarations);
     }

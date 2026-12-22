@@ -227,7 +227,11 @@ export function handleAttribute(
 
             addAttribute(attributeName, attributeValue);
         } else if (attrVal.type == 'MustacheTag') {
-            let [start, end] = rangeWithTrailingPropertyAccess(str.original, attrVal.expression);
+            let [start, end] = rangeWithTrailingPropertyAccess(
+                str.original,
+                attrVal.expression,
+                spanMapGenerator
+            );
             if (start === end) {
                 // Loose parsing mode, we have an empty attribute value, e.g. attr={}
                 // For proper intellisense we need to make this a non-empty expression.

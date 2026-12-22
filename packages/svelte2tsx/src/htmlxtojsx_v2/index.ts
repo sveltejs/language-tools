@@ -19,6 +19,8 @@ import { handleAwait } from './nodes/AwaitPendingCatchBlock';
 import { handleBinding } from './nodes/Binding';
 import { handleClassDirective } from './nodes/Class';
 import {
+    getLeadingCommentTransformation,
+    getTrailingCommentTransformation,
     handleComment,
     handleLeadingStartComment,
     handleTrailingEndComment
@@ -48,7 +50,7 @@ import {
 import { handleRenderTag } from './nodes/RenderTag';
 import { ComponentDocumentation } from '../svelte2tsx/nodes/ComponentDocumentation';
 import { ScopeStack } from '../svelte2tsx/utils/Scope';
-import { StoreAccesses, Stores } from '../svelte2tsx/nodes/Stores';
+import { DirectiveTarget, StoreAccesses, Stores } from '../svelte2tsx/nodes/Stores';
 import { Scripts } from '../svelte2tsx/nodes/Scripts';
 import { SlotHandler } from '../svelte2tsx/nodes/slot';
 import TemplateScope from '../svelte2tsx/nodes/TemplateScope';
@@ -66,6 +68,43 @@ import {
     RewriteExternalImportsOptions
 } from '../helpers/rewriteExternalImports';
 import { hasTsDirective, SpanMapGenerator } from '../utils/spanMap';
+
+function getInlineDirectiveTarget(
+    node: BaseNode,
+    parent: BaseNode,
+    grandparent: BaseNode,
+    prop: string
+): DirectiveTarget | undefined {
+    if (
+        parent.type === 'BlockStatement' ||
+        (parent.type === 'SwitchCase' && prop === 'consequent')
+    ) {
+        return { kind: 'statement', start: node.start };
+    }
+    if (parent.type === 'ObjectExpression') {
+        return { kind: 'property', start: node.start };
+    }
+    // Only wrap expression positions, never a binding or an assignment target.
+    if (
+        parent.type === 'ArrayExpression' ||
+        (parent.type === 'SwitchCase' && prop === 'test') ||
+        prop === 'arguments' ||
+        parent.type === 'MustacheTag' ||
+        parent.type === 'EventHandler' ||
+        (parent.type === 'VariableDeclarator' && prop === 'init') ||
+        (parent.type === 'ArrowFunctionExpression' &&
+            prop === 'body' &&
+            node.type !== 'BlockStatement') ||
+        parent.type === 'ConditionalExpression' ||
+        parent.type === 'LogicalExpression' ||
+        parent.type === 'BinaryExpression' ||
+        (parent.type === 'AssignmentExpression' && prop === 'right') ||
+        (parent.type === 'Property' && grandparent.type === 'ObjectExpression' && prop === 'value')
+    ) {
+        const { start, end } = node.type === 'SpreadElement' ? node.argument : node;
+        return { kind: 'expression', start, end };
+    }
+}
 
 export interface TemplateProcessResult {
     /**
@@ -325,6 +364,18 @@ export function convertHtmlxToJsx(
                 pendingTsDirective = undefined;
             }
 
+            // Comments inside template JavaScript stay on their original statements or
+            // expressions, unlike comments preceding an attribute or template tag.
+            if (
+                options.spanMapGenerator &&
+                node.leadingComments?.length &&
+                hasTsDirective(str.original, node.start)
+            ) {
+                const target = getInlineDirectiveTarget(node, parent, path[path.length - 3], prop);
+                if (target)
+                    stores.directiveTargets.set(str.original.lastIndexOf('\n', node.start), target);
+            }
+
             if (isParameter(prop, parent)) stores.declare(node as import('estree').Pattern);
 
             try {
@@ -541,10 +592,16 @@ export function convertHtmlxToJsx(
                         registerAttributeCheck(node, bindingKind);
                         break;
                     case 'Class':
-                        handleClassDirective(str, node as BaseDirective, element as Element);
-                        break;
                     case 'StyleDirective':
-                        handleStyleDirective(str, node as StyleDirective, element as Element);
+                        handleAttributeComments(node, parent);
+                        registerAttributeCheck(node, 'statement');
+                        element.appendToStartEnd(getLeadingCommentTransformation(node));
+                        if (node.type === 'Class') {
+                            handleClassDirective(str, node as BaseDirective, element as Element);
+                        } else {
+                            handleStyleDirective(str, node as StyleDirective, element as Element);
+                        }
+                        element.appendToStartEnd(getTrailingCommentTransformation(node));
                         break;
                     case 'Action':
                         handleAttributeComments(node, parent);

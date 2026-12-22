@@ -1,7 +1,7 @@
 import { Node } from 'estree-walker';
 import MagicString from 'magic-string';
 import type { NodeRange } from '../../interfaces';
-import { isMember, isObjectKey } from '../../utils/svelteAst';
+import { isMember } from '../../utils/svelteAst';
 import { Scope, ScopeStack } from '../utils/Scope';
 import { extract_identifiers } from 'periscopic';
 
@@ -70,14 +70,9 @@ export class Stores {
 
     handleIdentifier(node: Node, parent: Node, prop: string): void {
         if (this.notAStore(node.name)) return;
-        if (
-            !parent.computed &&
-            (isMember(parent, prop) ||
-                isObjectKey(parent, prop) ||
-                (prop === 'key' &&
-                    (parent.type === 'TSPropertySignature' || parent.type === 'TSMethodSignature')))
-        )
-            return;
+        // ESTree properties, class members and TS signatures have a boolean `computed`.
+        // An each block's `key` is an expression and has no such flag.
+        if (parent.computed === false && (isMember(parent, prop) || prop === 'key')) return;
         this.possibleStores.push({ node, scope: this.scope.current });
     }
 

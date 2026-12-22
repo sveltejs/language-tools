@@ -500,23 +500,35 @@ function getDirectiveTarget(
     if (
         parent === file ||
         ts.isBlock(parent) ||
-        parent.kind === ts.SyntaxKind.CaseClause ||
+        (parent.kind === ts.SyntaxKind.CaseClause && !ts.isExpression(node)) ||
         parent.kind === ts.SyntaxKind.DefaultClause
     ) {
         return { kind: 'statement', start: pos };
     }
-    // A comma expression or spread is not a legal destructuring assignment target.
+    // A comma expression or spread is not a legal assignment target, even in a
+    // nested pattern. The resulting TS error would consume a valid store's directive.
+    let target = node;
+    while (
+        ts.isArrayLiteralExpression(target.parent) ||
+        ts.isObjectLiteralExpression(target.parent) ||
+        ts.isPropertyAssignment(target.parent) ||
+        ts.isParenthesizedExpression(target.parent)
+    ) {
+        target = target.parent;
+    }
+    const owner = target.parent;
     if (
-        (ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent)) &&
-        ts.isBinaryExpression(parent.parent) &&
-        parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        parent.parent.left === parent
-    )
+        (ts.isBinaryExpression(owner) &&
+            owner.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            owner.left === target) ||
+        ((ts.isForOfStatement(owner) || ts.isForInStatement(owner)) && owner.initializer === target)
+    ) {
         return;
-    if (ts.isShorthandPropertyAssignment(node) || ts.isPropertyAssignment(node)) {
+    }
+    if (ts.isObjectLiteralExpression(parent)) {
         return { kind: 'property', start: pos };
     }
-    if (ts.isSpreadElement(node) || ts.isSpreadAssignment(node) || ts.isExpressionStatement(node)) {
+    if (ts.isSpreadElement(node) || ts.isExpressionStatement(node)) {
         node = node.expression;
     } else if (
         ts.isParameter(node) ||
