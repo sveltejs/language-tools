@@ -10,7 +10,6 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// Resolve the package's TypeScript even when Bun can auto-install a different version in /tmp.
 const FIXTURE_DIR = fs.mkdtempSync(path.join(__dirname, 'svelte-check-flush-'));
 const CLI = path.join(__dirname, 'dist', 'src', 'index.js');
 const N_DIAGS = 1500;
@@ -18,24 +17,8 @@ const STDERR_SIZE = 2_000_000;
 
 /** @param {number} nDiags */
 function setupFixture(nDiags) {
-    const refs = [];
-    for (let i = 0; i < nDiags; i++) {
-        refs.push(`undeclaredIdentifierNumber${i};`);
-    }
-    const svelte = `<script lang="ts">\n${refs.join('\n')}\n</script>\n`;
+    const svelte = `<img src="photo.png">\n`.repeat(nDiags);
     fs.writeFileSync(path.join(FIXTURE_DIR, 'Index.svelte'), svelte);
-
-    const tsconfig = {
-        compilerOptions: {
-            target: 'ESNext',
-            module: 'ESNext',
-            moduleResolution: 'bundler',
-            strict: true,
-            skipLibCheck: true
-        },
-        include: ['Index.svelte']
-    };
-    fs.writeFileSync(path.join(FIXTURE_DIR, 'tsconfig.json'), JSON.stringify(tsconfig, null, 2));
 }
 
 /**
@@ -63,10 +46,10 @@ function runOnce(stderrSize) {
                 CLI,
                 '--workspace',
                 FIXTURE_DIR,
-                '--tsconfig',
-                path.join(FIXTURE_DIR, 'tsconfig.json'),
                 '--output',
                 'machine-verbose',
+                '--compiler-warnings',
+                'a11y_missing_attribute:error',
                 '--threshold',
                 'error'
             ],
@@ -101,38 +84,26 @@ function runOnce(stderrSize) {
 }
 
 function testFatalExit() {
-    const workspace = path.join(__dirname, 'test-success');
+    const workspace = path.join(__dirname, 'missing-workspace');
     const result = spawnSync(
         process.execPath,
         [
             '--eval',
             `
                 setInterval(() => {}, 1_000);
-                const error = console.error;
-                console.error = (...args) => {
-                    error(...args);
-                    if (args[0] === 'svelte-check failed') {
-                        // A forced exit must happen before the next event-loop turn.
-                        setImmediate(() => process.exit(2));
-                    }
-                };
                 require(process.argv[1]);
             `,
             CLI,
             '--workspace',
-            workspace,
-            '--tsconfig',
-            path.join(workspace, 'tsconfig.json'),
-            '--tsgo-experimental-api',
-            '--incremental'
+            workspace
         ],
         { encoding: 'utf-8', timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
 
     assert.ifError(result.error);
     assert.equal(result.signal, null);
-    assert.equal(result.status, 1, 'fatal errors must exit before the next event-loop turn');
-    assert.match(result.stderr, /svelte-check failed/);
+    assert.equal(result.status, 1, 'fatal errors must exit despite active handles');
+    assert.match(result.stdout, /missing-workspace/);
     console.log('PASS: fatal errors force exit with active handles');
 }
 

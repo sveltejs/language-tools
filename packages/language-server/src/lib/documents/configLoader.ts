@@ -697,10 +697,8 @@ function getFallbackLogMessage(
     return 'No svelte.config.js or vite.config found. ';
 }
 
-export const configLoader = new ConfigLoader(
-    fdir,
-    _fs,
-    _path,
-    process.features,
-    loadConfigFromDirectory
-);
+export function createConfigLoader() {
+    return new ConfigLoader(fdir, _fs, _path, process.features, loadConfigFromDirectory);
+}
+
+export const configLoader = createConfigLoader();

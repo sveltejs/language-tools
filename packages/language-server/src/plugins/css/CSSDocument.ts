@@ -1,7 +1,13 @@
 import { Stylesheet, TextDocument } from 'vscode-css-languageservice';
 import { Position } from 'vscode-languageserver';
-import { Document, DocumentMapper, ReadableDocument, TagInformation } from '../../lib/documents';
-import { CSSLanguageServices, getLanguageService } from './service';
+import {
+    mapObjWithRangeToOriginal,
+    Document,
+    DocumentMapper,
+    ReadableDocument,
+    TagInformation
+} from '../../lib/documents';
+import { CSSLanguageServices, getLanguage, getLanguageService } from './service';
 
 export interface CSSDocumentBase extends DocumentMapper, TextDocument {
     languageId: string;
@@ -36,6 +42,17 @@ export class CSSDocument extends ReadableDocument implements DocumentMapper {
         this.stylesheet = getLanguageService(languageServices, this.languageId).parseStylesheet(
             this
         );
+    }
+
+    getDiagnostics(services: CSSLanguageServices) {
+        const kind = this.languageId.replace(/^text\//, '');
+        if (['postcss', 'sass', 'stylus', 'styl'].includes(kind)) return [];
+
+        return getLanguageService(services, kind)
+            .doValidation(this, this.stylesheet)
+            .map((diagnostic) =>
+                mapObjWithRangeToOriginal(this, { ...diagnostic, source: getLanguage(kind) })
+            );
     }
 
     /**

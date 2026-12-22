@@ -25,7 +25,8 @@ export async function getDiagnostics(
     document: Document,
     svelteDoc: SvelteDocument,
     settings: CompilerWarningsSettings,
-    cancellationToken?: CancellationToken
+    cancellationToken?: CancellationToken,
+    mode: 'editor' | 'cli' = 'editor'
 ): Promise<Diagnostic[]> {
     const config = await svelteDoc.config;
     if (config?.loadConfigError) {
@@ -37,9 +38,14 @@ export async function getDiagnostics(
     }
 
     try {
-        return await tryGetDiagnostics(document, svelteDoc, settings, cancellationToken);
+        return await tryGetDiagnostics(document, svelteDoc, settings, cancellationToken, mode);
     } catch (error) {
-        return getPreprocessErrorDiagnostics(document, error);
+        const diagnostics = getPreprocessErrorDiagnostics(document, error);
+        // The CLI cannot certify a component that failed to preprocess.
+        if (mode === 'cli') {
+            for (const diagnostic of diagnostics) diagnostic.severity = DiagnosticSeverity.Error;
+        }
+        return diagnostics;
     }
 }
 
@@ -50,7 +56,8 @@ async function tryGetDiagnostics(
     document: Document,
     svelteDoc: SvelteDocument,
     settings: CompilerWarningsSettings,
-    cancellationToken: CancellationToken | undefined
+    cancellationToken: CancellationToken | undefined,
+    mode: 'editor' | 'cli'
 ): Promise<Diagnostic[]> {
     const transpiled = await svelteDoc.getTranspiled();
     if (cancellationToken?.isCancellationRequested) {
@@ -66,7 +73,10 @@ async function tryGetDiagnostics(
         let ignoreScriptWarnings = false;
         let ignoreStyleWarnings = false;
         let ignoreTemplateWarnings = false;
-        if (!document.config?.preprocess || !!document.config.isFallbackConfig) {
+        if (
+            mode === 'editor' &&
+            (!document.config?.preprocess || document.config.isFallbackConfig)
+        ) {
             ignoreTemplateWarnings = !!document.getLanguageAttribute('template');
             ignoreStyleWarnings = !!document.getLanguageAttribute('style');
             const scriptAttr = document.getLanguageAttribute('script');
@@ -109,7 +119,7 @@ async function tryGetDiagnostics(
                 )
             );
     } catch (err) {
-        return createParserErrorDiagnostic(err, document)
+        return createParserErrorDiagnostic(err, document, mode)
             .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
             .map((diag) => adjustMappings(diag, document));
     }
@@ -118,7 +128,7 @@ async function tryGetDiagnostics(
 /**
  * Try to infer a nice diagnostic error message from the compilation error.
  */
-function createParserErrorDiagnostic(error: any, document: Document) {
+function createParserErrorDiagnostic(error: any, document: Document, mode: 'editor' | 'cli') {
     const start = error.start || { line: 1, column: 0 };
     const end = error.end || start;
     const diagnostic: Diagnostic = {
@@ -137,6 +147,7 @@ function createParserErrorDiagnostic(error: any, document: Document) {
         );
 
         if (
+            mode === 'editor' &&
             (!document.config?.preprocess || document.config.isFallbackConfig) &&
             document.hasLanguageAttribute()
         ) {
