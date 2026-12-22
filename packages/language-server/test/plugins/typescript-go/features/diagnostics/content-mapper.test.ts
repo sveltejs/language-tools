@@ -297,13 +297,16 @@ async function getDiagnostics(
     const toSnapshotFormat = (item: Diagnostic): Diagnostic => ({
         range: item.range,
         severity: item.severity,
-        source,
+        source: item.source === 'svelte' ? 'svelte' : source,
         message: withRelatedInformation(item),
         code: item.code,
         tags: item.tags ?? []
     });
     for (const item of report.items) {
-        assert.strictEqual(item.source, 'ts', `unexpected source of ${JSON.stringify(item)}`);
+        assert.ok(
+            item.source === 'ts' || item.source === 'svelte',
+            `unexpected source of ${JSON.stringify(item)}`
+        );
     }
     return {
         diagnostics: report.items.map(toSnapshotFormat),

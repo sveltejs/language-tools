@@ -2,6 +2,7 @@ import type { Diagnostic } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
 import { toRange } from '../lib/documents/utils';
 import {
+    isMapperParseError,
     TsgoDiagnosticCode,
     transformDiagnostics
 } from '../plugins/typescript-go/middleware/diagnostics';
@@ -70,7 +71,7 @@ export function postProcessCliSvelteDiagnostics(
     const mapper: Diagnostic[] = [];
     for (const item of diagnostics) {
         const { diagnostic } = item;
-        if (diagnostic.source === 'svelte') {
+        if (isMapperParseError(diagnostic)) {
             // Keep these in the middleware input even when dropping the duplicate parse error:
             // its presence suppresses misleading unused diagnostics after a mapper parse failure.
             mapped.push(diagnostic);

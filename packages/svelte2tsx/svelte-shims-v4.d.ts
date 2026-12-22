@@ -286,6 +286,13 @@ declare function __sveltets_2_get_set_binding<T>(get: (() => T) | null | undefin
 
 declare function __sveltets_$$bindings<Bindings extends string[]>(...bindings: Bindings): Bindings[number];
 
+// Content mapper only. A bindable name selects the first overload, so calling the result
+// fails as expected. Unlike a conditional type this also works for generic Bindings.
+declare function __sveltets_2_notBindable<Bindings>(bindings: Bindings): {
+    (name: Bindings): void;
+    (name: string): () => void;
+};
+
 declare function __sveltets_2_fn_component<
     Props extends Record<string, any>, Exports extends Record<string, any>, Bindings extends string
     // @ts-ignore Svelte 5 only

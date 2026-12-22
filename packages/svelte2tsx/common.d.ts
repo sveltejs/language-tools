@@ -35,7 +35,7 @@ export interface SvelteCompiledToTsx {
     spanMappings: [number, number, number, number, number, number?][] | undefined;
     /**
      * TypeScript 7 diagnostic directives of `code`, if `generateSpanMapping` is set and there
-     * are any: an `Ignore` directive for each region of purely generated code.
+     * are any: `Ignore` for generated regions and `Expect` for inverted type checks.
      */
     diagnosticDirectives?: {
         unusedExpectDirectiveDiagnostics: { code: number; messageText: string }[];

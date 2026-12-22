@@ -22,6 +22,8 @@ const DEFAULT_MARKER_REGEX = /\/\*Ω#(\d+)Ω\*\//g;
  *   final virtual range, except for the parts wrapped with `keepDiagnostics`.
  * - Original text marked with `ignoreDiagnosticsOf` gets an `Ignore` directive, too: for diagnostics
  *   that start there and that only exist because of how the code is used (e.g. the `$` label of `$:`).
+ * - `expectDiagnostic` wraps an inverted type check in an `Expect` directive. If the generated
+ *   check produces no error, TypeScript reports the supplied diagnostic on the original range.
  * - Authored text right after a one-character edit is its own `Verbatim` segment, instead of
  *   extending the edit's atom.
  *
@@ -130,6 +132,25 @@ export class SpanMapGenerator {
         str.appendLeft(end, marker);
     }
 
+    /**
+     * Both checks must be single-line generated text without nested markers. A user's TS
+     * directive can consume the intentional error before the mapper sees it, so keep the
+     * ordinary check instead on those lines. Only the final virtual text tells us which.
+     */
+    expectDiagnostic(
+        text: string,
+        fallback: string,
+        original: Range,
+        diagnostic: ExpectDiagnostic
+    ): string {
+        return this.mark(fallback + text, {
+            type: 'expect',
+            original,
+            diagnostic,
+            fallbackLength: fallback.length
+        });
+    }
+
     private mark(text: string, annotation: Annotation): string {
         const id = this.annotations.push(annotation) - 1;
         const marker = `/*${this.markerPrefix}${id}Ω*/`;
@@ -168,13 +189,35 @@ export class SpanMapGenerator {
             markers.ignore.map(shiftRange),
             mappings
         );
-        const checked = checkSpanMap(str.original, code, mappings, directives);
+        const unusedExpectDirectiveDiagnostics: ExpectDiagnostic[] = [];
+        for (const {
+            original: [start, end],
+            virtual,
+            diagnostic
+        } of markers.expect) {
+            const index = unusedExpectDirectiveDiagnostics.push(diagnostic) - 1;
+            directives.push([
+                start,
+                end - start,
+                ...shiftRange(virtual),
+                DiagnosticDirectivePolicy.Expect,
+                index
+            ]);
+        }
+        if (markers.expect.length) directives.sort((a, b) => a[2] - b[2]);
+        const checked = checkSpanMap(
+            str.original,
+            code,
+            mappings,
+            directives,
+            unusedExpectDirectiveDiagnostics.length
+        );
 
         return {
             code,
             mappings: checked.mappings,
             diagnosticDirectives: checked.directives.length
-                ? { unusedExpectDirectiveDiagnostics: [], directives: checked.directives }
+                ? { unusedExpectDirectiveDiagnostics, directives: checked.directives }
                 : undefined,
             issues: checked.issues.length ? checked.issues : undefined,
             generateMap(options: Parameters<MagicString['generateDecodedMap']>[0]) {
@@ -192,10 +235,12 @@ export class SpanMapGenerator {
         const segments: SpanMapping[] = [];
         const keep: Range[] = [];
         const ignore: Range[] = [];
+        const expect: { original: Range; virtual: Range; diagnostic: ExpectDiagnostic }[] = [];
         if (!this.annotations.length) {
-            return { removed, segments, keep, ignore };
+            return { removed, segments, keep, ignore, expect };
         }
-        const open = new Map<number, number>();
+        const open = new Map<number, Range>();
+        const mayHaveDirectives = marked.includes('@ts-');
 
         this.markerRegex.lastIndex = 0;
         let match: RegExpExecArray | null;
@@ -207,15 +252,17 @@ export class SpanMapGenerator {
             }
             const start = match.index;
             const end = start + match[0].length;
-            removed.push([start, end]);
+            const closing: Range = [start, end];
+            removed.push(closing);
 
             // start and end marker; the same marked text may occur more than once
-            const textStart = open.get(id);
-            if (textStart === undefined) {
-                open.set(id, end);
+            const opening = open.get(id);
+            if (!opening) {
+                open.set(id, closing);
                 continue;
             }
             open.delete(id);
+            const textStart = opening[1];
             if (textStart === start) {
                 continue;
             }
@@ -230,11 +277,30 @@ export class SpanMapGenerator {
                 ]);
             } else if (annotation.type === 'ignore') {
                 ignore.push([textStart, start]);
+            } else if (annotation.type === 'expect') {
+                // Extend one of the markers to strip the unused check along with it.
+                const split = textStart + annotation.fallbackLength;
+                if (mayHaveDirectives && hasTsDirective(marked, textStart)) {
+                    closing[0] = split;
+                    const [from, to] = annotation.original;
+                    segments.push([
+                        textStart,
+                        split - textStart,
+                        from,
+                        to - from,
+                        SpanMapKind.Atom,
+                        SpanMapFeature.None
+                    ]);
+                } else {
+                    opening[1] = split;
+                    keep.push([split, start]);
+                    expect.push({ ...annotation, virtual: [split, start] });
+                }
             } else {
                 keep.push([textStart, start]);
             }
         }
-        return { removed, segments, keep, ignore };
+        return { removed, segments, keep, ignore, expect };
     }
 
     /**
@@ -413,6 +479,22 @@ interface Chunk {
 
 type Range = [start: number, end: number];
 
+/** TS skips blank and line-comment-only lines between a directive and its target. */
+function hasTsDirective(code: string, position: number): boolean {
+    let end = code.lastIndexOf('\n', position);
+    while (end >= 0) {
+        const start = end === 0 ? 0 : code.lastIndexOf('\n', end - 1) + 1;
+        const line = code.slice(start, end).trim();
+        // TS matches a prefix, including on the last line of a block comment.
+        if (/(?:\/\/\/?|\/\*+|^\**)\s*@ts-(?:ignore|expect-error)/.test(line)) return true;
+        if (line && !line.startsWith('//')) return false;
+        end = start - 1;
+    }
+    return false;
+}
+
+type ExpectDiagnostic = { code: number; messageText: string };
+
 type Annotation =
     | {
           type: 'segment';
@@ -421,6 +503,7 @@ type Annotation =
           kind: SpanMapKind.Atom | SpanMapKind.Verbatim;
           features: SpanMapFeature;
       }
+    | { type: 'expect'; original: Range; diagnostic: ExpectDiagnostic; fallbackLength: number }
     | { type: 'keepDiagnostics' }
     | { type: 'ignore' };
 
@@ -653,7 +736,8 @@ function checkSpanMap(
     original: string,
     code: string,
     mappings: SpanMapping[],
-    directives: MappedDiagnosticDirective[]
+    directives: MappedDiagnosticDirective[],
+    expectDiagnosticCount: number
 ) {
     const issues: string[] = [];
     const validMappings: SpanMapping[] = [];
@@ -671,7 +755,13 @@ function checkSpanMap(
     let directiveIssue = false;
     previousEnd = 0;
     for (const directive of directives) {
-        const issue = getDirectiveIssue(original, code, directive, previousEnd);
+        const issue = getDirectiveIssue(
+            original,
+            code,
+            directive,
+            previousEnd,
+            expectDiagnosticCount
+        );
         if (issue) {
             issues.push(`${issue}: ${JSON.stringify(directive)}`);
             directiveIssue = true;
@@ -741,7 +831,8 @@ function getDirectiveIssue(
         policy,
         index
     ]: MappedDiagnosticDirective,
-    previousEnd: number
+    previousEnd: number,
+    expectDiagnosticCount: number
 ): string | undefined {
     if (!allNonNegativeInts(originalStart, originalLength, virtualStart, virtualEnd)) {
         return 'invalid number';
@@ -755,8 +846,11 @@ function getDirectiveIssue(
     if (originalStart + originalLength > original.length) {
         return 'original range out of bounds';
     }
-    if (policy !== DiagnosticDirectivePolicy.Ignore || index !== undefined) {
-        // svelte2tsx only creates Ignore directives
+    if (policy === DiagnosticDirectivePolicy.Expect) {
+        if (index === undefined || !isNonNegativeInt(index) || index >= expectDiagnosticCount) {
+            return 'invalid expect diagnostic index';
+        }
+    } else if (policy !== DiagnosticDirectivePolicy.Ignore || index !== undefined) {
         return 'unexpected policy';
     }
     return undefined;

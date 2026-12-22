@@ -201,14 +201,27 @@ export function handleBinding(
     }
 
     if (isSvelte5Plus && element instanceof InlineComponent) {
-        // To check if property is actually bindable
-        // Content mapper mode: the access is mapped to the `bind:` directive (diagnostics only), so
-        // the error for a prop that isn't bindable is reported there, also by plain `tsc`
-        const bindings = mapGenerated(spanMapGenerator, `${element.name}.$$bindings`, [
-            attr.start,
-            attr.end
-        ]);
-        element.appendToStartEnd([`${bindings} = '${attr.name}';`]);
+        const bindings = `${element.name}.$$bindings`;
+        const range: [number, number] = [attr.start, attr.end];
+        if (spanMapGenerator && !spanMapGenerator.declarationMode) {
+            // Only the generated check is inverted, never the user's prop value above.
+            const name = JSON.stringify(attr.name);
+            element.appendToStartEnd([
+                spanMapGenerator.expectDiagnostic(
+                    `__sveltets_2_notBindable(${bindings})(${name})();`,
+                    `${bindings} = ${name};`,
+                    range,
+                    {
+                        code: 1001,
+                        messageText: `Cannot bind to '${attr.name}'. Only props declared with $bindable() in the child component can be bound.`
+                    }
+                )
+            ]);
+        } else {
+            element.appendToStartEnd([
+                `${mapGenerated(spanMapGenerator, bindings, range)} = '${attr.name}';`
+            ]);
+        }
     }
 
     if (element instanceof Element) {
