@@ -14,9 +14,8 @@ import {
 } from './test-utils';
 
 /**
- * Content mapper mode: the Svelte config of a Svelte file is the one of its TypeScript project
- * (like for the content mapper), which the language server asks TS7 for. The files are never
- * opened in TS7 through LSP here, like a file the client hasn't opened in TS7 yet.
+ * Content mapper mode: the Svelte config of a Svelte file is determined by its TypeScript project.
+ * The language server asks TS7 for the project even when the client hasn't opened the file yet.
  *
  * Each `svelte.config.mjs` of the fixture has its directory as `configName`. `root/nested` has a
  * Svelte config, but no tsconfig: its files belong to the root tsconfig's project.

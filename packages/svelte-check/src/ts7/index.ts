@@ -54,7 +54,7 @@ export async function run(opts: SvelteCheckCliOptions) {
         process.env.SVELTE_CONTENT_MAPPER_TYPESCRIPT ??= path.dirname(
             typescriptPackage.packageJsonPath
         );
-        // The CLI backend captures its subprocess environment when it spawns tsc.
+        // Older content mappers read --config from the environment when the CLI spawns tsc.
         if (opts.config) {
             process.env.SVELTE_TS_CONTENT_MAPPER_CONFIG = opts.config;
         } else {

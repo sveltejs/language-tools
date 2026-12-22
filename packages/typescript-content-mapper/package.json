@@ -35,7 +35,6 @@
         }
     },
     "dependencies": {
-        "@sveltejs/load-config": "workspace:^",
         "svelte2tsx": "workspace:~",
         "vscode-jsonrpc": "^8.2.0"
     },

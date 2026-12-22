@@ -179,33 +179,52 @@ describe('mapper process', () => {
         return mapper.request('transform', { projectHandle: handle, fileName, content });
     }
 
-    it('declares its Svelte config: configIdentity and watchedFiles (dynamicConfig)', async () => {
-        const result = await open('p1');
-        assert.equal(typeof result.configIdentity, 'string');
-        assert.ok(result.configIdentity.length > 0);
-        assert.ok(result.watchedFiles.includes(path.join(project, 'svelte.config.js')));
-        assert.ok(result.watchedFiles.includes(path.join(project, 'vite.config.ts')));
-    });
-
-    it('gives the inferred project an identity, without watched files', async () => {
-        const result = await open('inferred', '');
-        assert.ok(result.configIdentity);
-        assert.equal(result.watchedFiles, undefined);
-    });
-
-    it('reports a changed Svelte config as a new configIdentity', async () => {
-        const before = (await open('p2')).configIdentity;
-        writeFile(
-            path.join(project, 'svelte.config.js'),
-            "export default { compilerOptions: { namespace: 'foreign' } };"
-        );
-        try {
-            const changed = (await open('p3')).configIdentity;
-            assert.notEqual(changed, before);
-        } finally {
-            fs.rmSync(path.join(project, 'svelte.config.js'));
+    it('does not evaluate Svelte or Vite configs or ask TypeScript to watch them', async () => {
+        // A thrown error could be swallowed by a config loader. Record evaluation on disk instead.
+        const config = `import fs from 'node:fs';
+            fs.writeFileSync(new URL('./evaluated', import.meta.url), 'yes');
+            export default { compilerOptions: { accessors: true } };`;
+        const dir = createTs7Project({
+            'tsconfig.json': '{}',
+            'svelte.config.js': config,
+            'vite.config.js': config,
+            'node_modules/vite/package.json': '{"type":"module","main":"index.js"}',
+            'node_modules/vite/index.js': "import '../../vite.config.js';"
+        });
+        for (const handle of ['configured', 'inferred', 'unopened']) {
+            if (handle !== 'unopened') {
+                const result = await open(
+                    handle,
+                    handle === 'inferred' ? '' : path.join(dir, 'tsconfig.json')
+                );
+                assert.ok(result.configIdentity);
+                assert.equal(result.watchedFiles, undefined);
+            }
+            const result = await transform(handle, path.join(dir, 'A.svelte'), '<p>Hello</p>');
+            assert.deepEqual(result.diagnostics, []);
+            assert.equal(fs.existsSync(path.join(dir, 'evaluated')), false, handle);
         }
-        assert.equal((await open('p4')).configIdentity, before);
+    });
+
+    it('only enables legacy prop accessors for the boolean option or a component opt-in', async () => {
+        const file = path.join(project, 'Legacy.svelte');
+        const content = '<script>export let value = 1;</script>';
+        const handle = 'legacy';
+        await open(handle, tsconfig, { accessors: true });
+        const enabled = await transform(handle, file, content);
+        assert.match(enabled.text, /exports: \/\*\* @type/);
+        for (const options of [
+            { accessors: false },
+            { accessors: 'true' },
+            { customElement: true },
+            undefined
+        ]) {
+            await open(handle, tsconfig, options);
+            const disabled = await transform(handle, file, content);
+            assert.match(disabled.text, /exports: \{\}/);
+        }
+        const local = await transform(handle, file, '<svelte:options accessors />' + content);
+        assert.match(local.text, /exports: \/\*\* @type/);
     });
 
     it('produces the same output for the same input (shim references keep their order)', async () => {
@@ -305,121 +324,6 @@ describe('mapper process', () => {
         assert.notEqual(declaration.text, checking.text);
         await open('reopened-mode');
         assert.equal((await transform('reopened-mode', file, content)).text, checking.text);
-    });
-});
-
-describe('mapper process: --config directory scope', () => {
-    it('scopes configured projects and inferred or unopened per-file defaults independently', async () => {
-        const project = createTs7Project({
-            'tsconfig.json': '{}',
-            'scope/tsconfig.json': '{}',
-            'scope/tsconfig.other.json': '{}',
-            'scope/svelte.config.js': 'export default { compilerOptions: { accessors: false } };',
-            'scope/custom.config.js': 'export default { compilerOptions: { accessors: true } };',
-            'scope/nested/tsconfig.json': '{}',
-            'scope/nested/svelte.config.js':
-                'export default { compilerOptions: { accessors: false } };',
-            'outside/own/tsconfig.json': '{}',
-            'outside/own/svelte.config.js':
-                'export default { compilerOptions: { accessors: false } };',
-            'outside/ancestor/app/tsconfig.json': '{}',
-            'outside/ancestor/svelte.config.js':
-                'export default { compilerOptions: { accessors: false } };',
-            'outside/defaults/tsconfig.json': '{}',
-            'scope-sibling/tsconfig.json': '{}'
-        });
-        const explicit = path.join(project, 'scope/custom.config.js');
-        const mapper = startMapper({ SVELTE_TS_CONTENT_MAPPER_CONFIG: explicit });
-        const projects = [
-            ['outside-entry', 'tsconfig.json', false],
-            ['scoped', 'scope/tsconfig.json', true],
-            ['same-directory', 'scope/tsconfig.other.json', true],
-            ['nested', 'scope/nested/tsconfig.json', true],
-            ['outside-own', 'outside/own/tsconfig.json', false],
-            ['outside-ancestor', 'outside/ancestor/app/tsconfig.json', false],
-            ['outside-defaults', 'outside/defaults/tsconfig.json', false],
-            ['prefix-sibling', 'scope-sibling/tsconfig.json', false]
-        ];
-        async function assertAccessors(projectHandle, relativeFile, accessors) {
-            const result = await mapper.request('transform', {
-                projectHandle,
-                fileName: path.join(project, relativeFile),
-                content: '<script>export let value = 1;</script>'
-            });
-            const label = `${projectHandle}: ${relativeFile}`;
-            assert.deepEqual(result.diagnostics, [], label);
-            assert.match(result.text, accessors ? /exports: \/\*\* @type/ : /exports: \{\}/, label);
-        }
-        try {
-            await mapper.request('initialize', {
-                protocolVersion: 1,
-                positionEncodings: ['utf-16']
-            });
-            let scopedIdentity;
-            for (const [projectHandle, relativeConfig, accessors] of projects) {
-                const configFileName = path.join(project, relativeConfig);
-                const opened = await mapper.request('openProject', {
-                    projectHandle,
-                    configFileName,
-                    compilerOptions: {}
-                });
-                if (accessors) {
-                    assert.deepEqual(opened.watchedFiles, [explicit], projectHandle);
-                    scopedIdentity ??= opened.configIdentity;
-                    assert.equal(opened.configIdentity, scopedIdentity, projectHandle);
-                } else {
-                    assert.ok(
-                        opened.watchedFiles.includes(
-                            path.join(path.dirname(configFileName), 'svelte.config.js')
-                        ),
-                        projectHandle
-                    );
-                    assert.ok(!opened.watchedFiles.includes(explicit), projectHandle);
-                }
-                await assertAccessors(
-                    projectHandle,
-                    path.join(path.dirname(relativeConfig), 'A.svelte'),
-                    accessors
-                );
-            }
-
-            // Configured projects use their tsconfig's scope, not the transformed file's directory.
-            await assertAccessors('scoped', 'outside/defaults/A.svelte', true);
-            await assertAccessors('outside-entry', 'scope/A.svelte', false);
-
-            const inferred = await mapper.request('openProject', {
-                projectHandle: 'inferred',
-                configFileName: '',
-                compilerOptions: {}
-            });
-            assert.equal(inferred.watchedFiles, undefined);
-            for (const projectHandle of ['inferred', 'unopened']) {
-                // Reuse the handle across directories: the first file's config must not leak.
-                for (const [relativeFile, accessors] of [
-                    ['scope/A.svelte', true],
-                    ['outside/own/A.svelte', false],
-                    ['scope/nested/A.svelte', true],
-                    ['outside/ancestor/app/A.svelte', false],
-                    ['outside/defaults/A.svelte', false],
-                    ['scope-sibling/A.svelte', false],
-                    ['scope/A.svelte', true]
-                ]) {
-                    await assertAccessors(projectHandle, relativeFile, accessors);
-                }
-            }
-
-            writeFile(explicit, 'export default { compilerOptions: { accessors: false } };');
-            const reopened = await mapper.request('openProject', {
-                projectHandle: 'scoped',
-                configFileName: path.join(project, 'scope/tsconfig.json'),
-                compilerOptions: {}
-            });
-            assert.notEqual(reopened.configIdentity, scopedIdentity);
-            assert.deepEqual(reopened.watchedFiles, [explicit]);
-            await assertAccessors('scoped', 'scope/A.svelte', false);
-        } finally {
-            mapper.dispose();
-        }
     });
 });
 
@@ -550,18 +454,14 @@ describe('incremental transform cache (SVELTE_TS_CONTENT_MAPPER_CACHE)', () => {
         assert.deepEqual(unavailable.results, uncached.results);
     });
 
-    it('misses when the Svelte config changes the options', { timeout: 60_000 }, async () => {
+    it('misses when the mapper accessors option changes', { timeout: 60_000 }, async () => {
         const project = createTs7Project({ 'tsconfig.json': '{}' });
         const dir = createProject({});
-        // accessors only change the output of legacy components
-        const legacy = [{ text: '<script lang="ts">export let name: string;</script>{name}' }];
-        const before = await run(project, legacy, dir);
-        writeFile(
-            path.join(project, 'svelte.config.js'),
-            'export default { compilerOptions: { accessors: true } };'
-        );
-        const uncached = await run(project, legacy);
-        const after = await run(project, legacy, dir);
+        const text = '<script lang="ts">export let name: string;</script>{name}';
+        const before = await run(project, [{ text }], dir);
+        const requests = [{ text, options: { accessors: true } }];
+        const uncached = await run(project, requests);
+        const after = await run(project, requests, dir);
         assert.deepEqual(after.results, uncached.results);
         assert.notDeepEqual(after.results, before.results);
         assert.ok(after.loadedTypeScripts.length > 0);
@@ -626,45 +526,6 @@ function parseFrames(buffer) {
     }
     return frames;
 }
-
-describe('Svelte config output', () => {
-    let mapper;
-    afterEach(() => mapper?.dispose());
-
-    // a corrupted channel shows as a request that's never answered
-    it(
-        'keeps the protocol channel clean when the config writes to stdout',
-        { timeout: 20_000 },
-        async () => {
-            const project = createTs7Project({
-                'tsconfig.json': '{}',
-                'svelte.config.js':
-                    "console.log('CONFIG_CONSOLE_LOG');\nprocess.stdout.write('CONFIG_STDOUT_WRITE\\n');\nexport default { compilerOptions: { accessors: true } };"
-            });
-            mapper = startMapper();
-            await mapper.request('initialize', {
-                protocolVersion: 1,
-                positionEncodings: ['utf-16']
-            });
-            const opened = await mapper.request('openProject', {
-                configFileName: path.join(project, 'tsconfig.json'),
-                projectHandle: 'p',
-                compilerOptions: {}
-            });
-            assert.ok(opened.configIdentity);
-            const result = await mapper.request('transform', {
-                projectHandle: 'p',
-                fileName: path.join(project, 'A.svelte'),
-                content: '<script lang="ts">export let a = 1;</script>'
-            });
-            assert.deepEqual(result.diagnostics, []);
-            const frames = parseFrames(mapper.rawStdout);
-            assert.equal(frames.length, 3);
-            assert.match(mapper.stderr, /CONFIG_CONSOLE_LOG/);
-            assert.match(mapper.stderr, /CONFIG_STDOUT_WRITE/);
-        }
-    );
-});
 
 describe('concurrent pipelined transforms', () => {
     let mapper;

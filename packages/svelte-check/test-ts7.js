@@ -1245,7 +1245,7 @@ async function main() {
             ]
         );
     });
-    test('--config: overrides projects in its directory tree, also for TypeScript (the content mapper)', () => {
+    test('--config: changes compiler warnings but not TypeScript accessor types', () => {
         const files = {
             'svelte.config.js': 'export default {};\n',
             'custom.config.js':
@@ -1264,34 +1264,21 @@ async function main() {
                 runSvelteCheck(createWorkspace({ tsconfig: simpleTsconfig, files }), {
                     args: ['--config', './custom.config.js']
                 }),
-                ['read.ts 2322 ERROR']
+                []
             )
         ];
     });
 
-    // Accessor types exercise the content mapper; runes and warningFilter exercise Svelte diagnostics.
-    const accessorsConfig =
-        "export default { compilerOptions: { runes: false, accessors: true, warningFilter: (warning) => !['a11y_missing_attribute', 'options_deprecated_accessors'].includes(warning.code) } };\n";
-    const accessorFiles = {
-        'Child.svelte':
-            '<script lang="ts">\n\texport let foo: number = 1;\n</script>\n\n<img src="x.png" />\n<p>{foo}</p>\n',
-        'read.ts':
-            "import type Child from './Child.svelte';\nexport const read = (child: Child): string => child.foo;\n"
-    };
-    /** @param {string} directory */
-    const accessorProjectFiles = (directory) =>
-        Object.fromEntries(
-            Object.entries(accessorFiles).map(([name, content]) => [
-                `${directory}/${name}`,
-                content
-            ])
-        );
+    // The Svelte compiler still uses --config even when the mapper doesn't.
+    const quietConfig =
+        "export default { compilerOptions: { runes: false, warningFilter: (warning) => warning.code !== 'a11y_missing_attribute' } };\n";
+    const child = legacyComponent + '<img src="x.png" />\n';
     const referencedConfig = {
         ...simpleTsconfig,
         compilerOptions: { ...simpleTsconfig.compilerOptions, composite: true },
         contentMappers: [{ package: CONTENT_MAPPER, extensions: ['.svelte'] }]
     };
-    test('--config: all projects in scope use it for accessors, runes and warningFilter, ignoring local configs', () =>
+    test('--config: all projects in scope use it for runes and warningFilter, ignoring local configs', () =>
         expectEntries(
             runSvelteCheck(
                 createWorkspace({
@@ -1302,16 +1289,16 @@ async function main() {
                     },
                     files: {
                         'svelte.config.js': runesConfig(true),
-                        'explicit.config.js': accessorsConfig,
-                        ...accessorProjectFiles('entry'),
+                        'explicit.config.js': quietConfig,
+                        'entry/Child.svelte': child,
                         'lib/tsconfig.json': JSON.stringify(referencedConfig),
                         'lib/svelte.config.js': runesConfig(true),
-                        ...accessorProjectFiles('lib')
+                        'lib/Child.svelte': child
                     }
                 }),
                 { args: ['--config', './explicit.config.js'] }
             ),
-            ['entry/read.ts 2322 ERROR', 'lib/read.ts 2322 ERROR']
+            []
         ));
     for (const nearer of ['own', 'ancestor', 'none']) {
         test(`--config: scoped projects ignore ${nearer} nearer config and configs at or above the scope root`, () =>
@@ -1323,7 +1310,7 @@ async function main() {
                         files: {
                             'svelte.config.js': runesConfig(true),
                             'config/svelte.config.js': runesConfig(true),
-                            'config/explicit.config.js': accessorsConfig,
+                            'config/explicit.config.js': quietConfig,
                             ...(nearer === 'none'
                                 ? {}
                                 : {
@@ -1331,12 +1318,12 @@ async function main() {
                                           runesConfig(true)
                                   }),
                             'config/group/lib/tsconfig.json': JSON.stringify(referencedConfig),
-                            ...accessorProjectFiles('config/group/lib')
+                            'config/group/lib/Child.svelte': child
                         }
                     }),
                     { args: ['--config', './config/../config/explicit.config.js'] }
                 ),
-                ['config/group/lib/read.ts 2322 ERROR']
+                []
             ));
     }
     for (const resolution of ['own', 'ancestor', 'none']) {
@@ -1348,22 +1335,22 @@ async function main() {
                         contentMappers: false,
                         files: {
                             'config/explicit.config.js':
-                                resolution === 'none' ? accessorsConfig : runesConfig(true),
+                                resolution === 'none' ? quietConfig : runesConfig(true),
                             ...(resolution === 'none'
                                 ? {}
                                 : {
                                       [`external/${resolution === 'own' ? 'lib/' : ''}svelte.config.js`]:
-                                          accessorsConfig
+                                          quietConfig
                                   }),
                             'external/lib/tsconfig.json': JSON.stringify(referencedConfig),
-                            ...accessorProjectFiles('external/lib')
+                            'external/lib/Child.svelte': child
                         }
                     }),
                     { args: ['--config', './config/explicit.config.js'] }
                 ),
                 resolution === 'none'
                     ? ['external/lib/Child.svelte a11y_missing_attribute WARNING']
-                    : ['external/lib/read.ts 2322 ERROR']
+                    : []
             ));
     }
     for (const ownConfig of [true, false]) {
@@ -1375,14 +1362,14 @@ async function main() {
                         files: {
                             'config/explicit.config.js': ownConfig
                                 ? runesConfig(true)
-                                : accessorsConfig,
-                            ...(ownConfig ? { 'svelte.config.js': accessorsConfig } : {}),
-                            ...accessorFiles
+                                : quietConfig,
+                            ...(ownConfig ? { 'svelte.config.js': quietConfig } : {}),
+                            'Child.svelte': child
                         }
                     }),
                     { args: ['--config', './config/explicit.config.js'] }
                 ),
-                ownConfig ? ['read.ts 2322 ERROR'] : ['Child.svelte a11y_missing_attribute WARNING']
+                ownConfig ? [] : ['Child.svelte a11y_missing_attribute WARNING']
             ));
     }
     for (const inScope of [true, false]) {
@@ -1396,16 +1383,16 @@ async function main() {
                             references: [{ path: './tsconfig.lib.json' }]
                         },
                         files: {
-                            'svelte.config.js': inScope ? runesConfig(true) : accessorsConfig,
+                            'svelte.config.js': inScope ? runesConfig(true) : quietConfig,
                             [inScope ? 'explicit.config.js' : 'config/explicit.config.js']: inScope
-                                ? accessorsConfig
+                                ? quietConfig
                                 : runesConfig(true),
-                            ...accessorProjectFiles('entry'),
+                            'entry/Child.svelte': child,
                             'tsconfig.lib.json': JSON.stringify({
                                 ...referencedConfig,
                                 include: ['lib/**/*']
                             }),
-                            ...accessorProjectFiles('lib')
+                            'lib/Child.svelte': child
                         }
                     }),
                     {
@@ -1415,7 +1402,7 @@ async function main() {
                         ]
                     }
                 ),
-                ['entry/read.ts 2322 ERROR', 'lib/read.ts 2322 ERROR']
+                []
             ));
     }
     test('--config: a sibling sharing the scope directory prefix is outside the scope', () =>
@@ -1428,16 +1415,16 @@ async function main() {
                     },
                     contentMappers: false,
                     files: {
-                        'app/explicit.config.js': accessorsConfig,
+                        'app/explicit.config.js': quietConfig,
                         'app/tsconfig.json': JSON.stringify(referencedConfig),
                         'app-other/tsconfig.json': JSON.stringify(referencedConfig),
-                        ...accessorProjectFiles('app'),
-                        ...accessorProjectFiles('app-other')
+                        'app/Child.svelte': child,
+                        'app-other/Child.svelte': child
                     }
                 }),
                 { args: ['--config', './app/explicit.config.js'] }
             ),
-            ['app-other/Child.svelte a11y_missing_attribute WARNING', 'app/read.ts 2322 ERROR']
+            ['app-other/Child.svelte a11y_missing_attribute WARNING']
         ));
 
     for (const explicit of [true, false]) {
@@ -1455,9 +1442,9 @@ async function main() {
                     contentMappers: false,
                     links: { 'recording-content-mapper': mapper.dir },
                     files: {
-                        ...accessorFiles,
+                        'Child.svelte': child,
                         'svelte.config.js': 'export default {};\n',
-                        'explicit.config.js': accessorsConfig
+                        'explicit.config.js': quietConfig
                     }
                 });
                 const config = path.join(workspace, 'explicit.config.js');
@@ -1473,9 +1460,7 @@ async function main() {
                     const run = await check.nextRun();
                     const issues = expectEntries(
                         { ...run, status: 0, stdout: '', stderr: check.stderr },
-                        explicit
-                            ? ['read.ts 2322 ERROR']
-                            : ['Child.svelte a11y_missing_attribute WARNING']
+                        explicit ? [] : ['Child.svelte a11y_missing_attribute WARNING']
                     );
                     const recorded = mapper.recorded();
                     if (!recorded || recorded.config !== (explicit ? config : null)) {

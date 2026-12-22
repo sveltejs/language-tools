@@ -12,13 +12,11 @@ import {
 } from 'svelte2tsx/tsgo';
 import { createMessageConnection } from 'vscode-jsonrpc';
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js';
-import { loadProjectSvelteConfig, type SvelteCompilerOptions } from './svelte-config.js';
 import { cacheEntry } from './cache.js';
 import { findTypeScript, type FoundTypeScript } from './typescript.js';
 
 // stdout is the protocol channel: only the message writer gets the real stdout. Everything else
-// written to it (`console.log` and `process.stdout.write` in svelte2tsx, a Svelte config or its
-// plugins) goes to stderr, where TS ignores it.
+// written to it (e.g. `console.log` in svelte2tsx) goes to stderr, where TS ignores it.
 let closed = false;
 const writeStdout = process.stdout.write.bind(process.stdout);
 const protocolOutput = new Writable({
@@ -59,32 +57,12 @@ function startServer() {
     /** For transforms of projects that weren't opened (shouldn't happen) */
     const unknownProjectContexts = new Map<string, Promise<ProjectContext>>();
 
-    connection.onRequest(
-        'openProject',
-        async (v: OpenProjectParams): Promise<OpenProjectResult> => {
-            const project: Project = {
-                params: v,
-                contexts: new Map(),
-                typingsNamespace: getTypingsNamespace(v.configFileName)
-            };
-            if (!v.configFileName) {
-                projects.set(v.projectHandle, project);
-                // The inferred project: its files can belong to different Svelte projects, the Svelte
-                // config is loaded on the first transform and not watched
-                return { configIdentity: 'inferred project' };
-            }
-            // The manifest declares `dynamicConfig`: TS asks again when one of the `watchedFiles`
-            // changes, and transforms the files again if `configIdentity` changed
-            const configPromise = loadProjectSvelteConfig(path.dirname(v.configFileName));
-            project.svelteOptions = configPromise.then((config) => config.compilerOptions);
-            projects.set(v.projectHandle, project);
-            const svelteConfig = await configPromise;
-            return {
-                configIdentity: `${svelteConfig.identity}\n${project.typingsNamespace}`,
-                watchedFiles: svelteConfig.watchedFiles
-            };
-        }
-    );
+    connection.onRequest('openProject', (v: OpenProjectParams): OpenProjectResult => {
+        const typingsNamespace = getTypingsNamespace(v.configFileName);
+        projects.set(v.projectHandle, { params: v, contexts: new Map(), typingsNamespace });
+        // TS tracks mapper options itself, but not the tsconfig's `svelteOptions.namespace`.
+        return { configIdentity: typingsNamespace };
+    });
 
     connection.onRequest('closeProject', (v: CloseProjectParams) => {
         projects.delete(v.projectHandle);
@@ -106,8 +84,6 @@ function startServer() {
             );
             const { compiler, isSvelte3, globalTypes } = context;
 
-            const svelteOptions = await (project?.svelteOptions ??
-                loadProjectSvelteConfig(path.dirname(fileName)).then((c) => c.compilerOptions));
             if (closed) {
                 return { text: '', extension: '.js', diagnostics: [] };
             }
@@ -122,9 +98,8 @@ function startServer() {
                     mode === 'ts' &&
                     process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR !== 'false',
                 emitJsDoc: true,
-                namespace: svelteOptions.namespace,
                 typingsNamespace: project?.typingsNamespace ?? DEFAULT_TYPINGS_NAMESPACE,
-                accessors: getAccessors(svelteOptions, fileName),
+                accessors: project?.params.options?.accessors === true,
                 version: compiler.VERSION,
                 shimPaths: globalTypes,
                 generateSpanMapping: true,
@@ -237,8 +212,6 @@ interface Project {
     contexts: Map<string, Promise<ProjectContext>>;
     /** The namespace of the element typings (`svelteOptions.namespace` of the tsconfig) */
     typingsNamespace: string;
-    /** The Svelte config of a configured project, loaded by `openProject` */
-    svelteOptions?: Promise<SvelteCompilerOptions>;
 }
 
 /** What a transform needs that only depends on the project. Resolved on the first transform. */
@@ -348,7 +321,7 @@ const fsSystem = {
 const DEFAULT_TYPINGS_NAMESPACE = 'svelteHTML';
 
 /**
- * `svelteOptions.namespace` of the tsconfig, e.g. `svelteNative` for Svelte Native. TS doesn't pass
+ * `svelteOptions.namespace` of the tsconfig, e.g. `svelteNative.JSX` for Svelte Native. TS doesn't pass
  * it along (it's not a compiler option). Like TS6, only the tsconfig itself counts, not the ones it
  * extends. Parses JSONC without loading TypeScript.
  */
@@ -394,29 +367,6 @@ function stripJsonComments(text: string): string {
         }
     }
     return result;
-}
-
-/**
- * Like TS6: `accessors`, else `customElement` (custom elements have accessors), which can also be a
- * function of the file name (`(options: { filename: string }) => boolean` in Svelte 5)
- */
-function getAccessors(options: SvelteCompilerOptions, fileName: string): boolean | undefined {
-    if (options.accessors !== undefined) {
-        return options.accessors;
-    }
-    let customElement = options.customElement;
-    if (typeof customElement === 'function') {
-        try {
-            customElement = customElement({ filename: fileName });
-        } catch (error) {
-            console.warn(
-                `compilerOptions.customElement of the Svelte config threw for ${fileName}:`,
-                error
-            );
-            return undefined;
-        }
-    }
-    return customElement == null ? undefined : !!customElement;
 }
 
 function offsetAt(text: string, pos: { line?: number; column?: number }): number {
@@ -478,13 +428,7 @@ interface OpenProjectResult {
      * Stable fingerprint of all dynamically discovered configuration that can affect transforms.
      * Required, and only allowed, when the mapper declares `dynamicConfig: true`.
      */
-    configIdentity?: string;
-    /**
-     * Absolute file names whose changes may alter configIdentity or transform output.
-     * May only be returned when the package declares `dynamicConfig: true`. Do not include
-     * the files being transformed; those are watched separately.
-     */
-    watchedFiles?: string[];
+    configIdentity: string;
 }
 
 interface CloseProjectParams {

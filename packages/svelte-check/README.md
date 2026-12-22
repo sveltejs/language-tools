@@ -110,7 +110,7 @@ With `--config <path>`:
 -   Projects outside that directory tree resolve their nearest own or ancestor Svelte/Vite config normally. The explicit config is not a fallback when none is found.
 -   The entry project has no special treatment: it uses the explicit config only when it is in scope. Multiple tsconfigs in the same directory select the same config.
 
-These rules apply to both TypeScript content-mapper diagnostics and Svelte/CSS diagnostics. TypeScript 5/6 behavior is unchanged.
+These rules apply to Svelte compiler and CSS diagnostics. Starting with `@sveltejs/ts-content-mapper` 0.3, the mapper does not load Svelte or Vite config files. For legacy components that expose props as instance properties, set `"options": { "accessors": true }` on the mapper registration in `tsconfig.json`. TypeScript 5/6 behavior is unchanged.
 
 ### Usage
 
