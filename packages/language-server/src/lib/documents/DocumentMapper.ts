@@ -140,20 +140,21 @@ export class SourceMapDocumentMapper implements DocumentMapper {
         private parent?: DocumentMapper
     ) {}
 
-    getOriginalPosition(generatedPosition: Position): Position {
+    getOriginalMapping(generatedPosition: Position) {
         if (this.parent) {
             generatedPosition = this.parent.getOriginalPosition(generatedPosition);
         }
 
-        if (generatedPosition.line < 0) {
-            return { line: -1, character: -1 };
-        }
+        if (generatedPosition.line < 0) return;
 
-        const mapped = originalPositionFor(this.traceMap, {
+        return originalPositionFor(this.traceMap, {
             line: generatedPosition.line + 1,
             column: generatedPosition.character
         });
+    }
 
+    getOriginalPosition(generatedPosition: Position): Position {
+        const mapped = this.getOriginalMapping(generatedPosition);
         if (!mapped) {
             return { line: -1, character: -1 };
         }

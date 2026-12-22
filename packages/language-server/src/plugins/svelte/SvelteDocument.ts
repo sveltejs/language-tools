@@ -103,6 +103,7 @@ export class SvelteDocument {
 
 export interface ITranspiledSvelteDocument extends PositionMapper {
     getText(): string;
+    isMappedToComponent?(position: Position, document: Document): boolean;
 }
 
 export class TranspiledSvelteDocument implements ITranspiledSvelteDocument {
@@ -112,13 +113,13 @@ export class TranspiledSvelteDocument implements ITranspiledSvelteDocument {
         }
 
         const filename = document.getFilePath() || '';
-        const preprocessed = await document.compiler.preprocess(
-            document.getText(),
-            wrapPreprocessors(config?.preprocess),
-            {
-                filename
-            }
-        );
+        let unmappedMarkup = false;
+        const preprocessors = wrapPreprocessors(config.preprocess, () => {
+            unmappedMarkup = true;
+        });
+        const preprocessed = await document.compiler.preprocess(document.getText(), preprocessors, {
+            filename
+        });
 
         if (preprocessed.code === document.getText()) {
             return new TranspiledSvelteDocument(document.getText());
@@ -129,19 +130,31 @@ export class TranspiledSvelteDocument implements ITranspiledSvelteDocument {
             preprocessed.map
                 ? new SourceMapDocumentMapper(
                       createTraceMap(preprocessed.map),
-                      // The "sources" array only contains the Svelte filename, not its path.
-                      // For getting generated positions, the sourcemap consumer wants an exact match
-                      // of the source filepath. Therefore only pass in the filename here.
+                      // Svelte uses the component's basename alongside any imported sources.
                       getLastPartOfPath(filename)
                   )
-                : undefined
+                : undefined,
+            unmappedMarkup
         );
     }
 
     constructor(
         private code: string,
-        private mapper?: SourceMapDocumentMapper
+        private mapper?: SourceMapDocumentMapper,
+        private unmappedMarkup = false
     ) {}
+
+    isMappedToComponent(position: Position, document: Document): boolean {
+        // A later script/style map may point into an intermediate markup transform.
+        if (this.unmappedMarkup) return false;
+        if (!this.mapper) return true;
+        const source = this.mapper.getOriginalMapping(position)?.source;
+        return (
+            source === this.mapper.getURL() ||
+            source === document.getFilePath() ||
+            source === document.uri
+        );
+    }
 
     getOriginalPosition(generatedPosition: Position): Position {
         return this.mapper?.getOriginalPosition(generatedPosition) || generatedPosition;
@@ -366,10 +379,21 @@ export class SvelteFragmentMapper implements PositionMapper {
 /**
  * Wrap preprocessors and rethrow on errors with more info on where the error came from.
  */
-function wrapPreprocessors(preprocessors: PreprocessorGroup | PreprocessorGroup[] = []) {
+function wrapPreprocessors(
+    preprocessors: PreprocessorGroup | PreprocessorGroup[],
+    onUnmappedMarkup: () => void
+) {
     preprocessors = Array.isArray(preprocessors) ? preprocessors : [preprocessors];
     return preprocessors.map((preprocessor: any) => {
-        const wrappedPreprocessor: PreprocessorGroup = { markup: preprocessor.markup };
+        const wrappedPreprocessor: PreprocessorGroup = {};
+        const { markup } = preprocessor;
+        if (markup) {
+            wrappedPreprocessor.markup = async (args: any) => {
+                const result = await markup(args);
+                if (result && !result.map && result.code !== args.content) onUnmappedMarkup();
+                return result;
+            };
+        }
 
         if (preprocessor.script) {
             wrappedPreprocessor.script = async (args: any) => {

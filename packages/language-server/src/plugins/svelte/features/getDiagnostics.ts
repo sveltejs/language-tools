@@ -51,11 +51,7 @@ export async function getDiagnostics(
         if (mode === 'cli') {
             for (const diagnostic of diagnostics) {
                 diagnostic.severity = DiagnosticSeverity.Error;
-                // Only script and style preprocessors have a tag to point at.
-                if (diagnostic.source === 'svelte') diagnostic.data = { positionUnknown: true };
-                if (diagnostic.source === 'svelte(style)') {
-                    diagnostic.data = getStyleErrorData(error, document);
-                }
+                diagnostic.data = getPreprocessErrorData(error, document, diagnostic);
             }
         } else {
             Logger.error('Preprocessing failed');
@@ -224,13 +220,13 @@ function isLowerLetter(charCode: number) {
  * Try to infer a nice diagnostic error message from the transpilation error.
  */
 function getPreprocessErrorDiagnostics(document: Document, error: any): Diagnostic[] {
-    if (document.styleInfo && error.__source === TranspileErrorSource.Style) {
+    if (document.styleInfo && error?.__source === TranspileErrorSource.Style) {
         return getStyleErrorDiagnostics(error, document);
     }
 
     if (
         (document.scriptInfo || document.moduleScriptInfo) &&
-        error.__source === TranspileErrorSource.Script
+        error?.__source === TranspileErrorSource.Script
     ) {
         return getScriptErrorDiagnostics(error, document);
     }
@@ -248,6 +244,17 @@ function getConfigLoadErrorDiagnostics(error: any, configSource?: 'svelte' | 'vi
             source: 'svelte'
         }
     ];
+}
+
+function getPreprocessErrorData(error: any, document: Document, diagnostic: Diagnostic) {
+    // A preprocessor's coordinates can refer to a script fragment or an imported
+    // stylesheet. Prefer its own frame over a caret at the editor's fallback range.
+    const frame = typeof error?.frame === 'string' ? error.frame.trimEnd() : '';
+    const location = diagnostic.source === 'svelte(style)' && getStyleErrorData(error, document);
+    return {
+        ...(location || { positionUnknown: true }),
+        frame: frame && !diagnostic.message.includes(frame) ? frame : undefined
+    };
 }
 
 /** Less reports a 1-based line and 0-based column. Vite wraps these in `loc`. */
@@ -272,7 +279,7 @@ function getStyleErrorData(error: any, document: Document) {
 
     // Injected Less (e.g. Vite's additionalData) can shift even in-bounds positions.
     // Direct Less errors include a source extract; Vite's virtual files don't.
-    if (!Array.isArray(error.extract)) return { positionUnknown: true };
+    if (!Array.isArray(error.extract)) return;
     const [before, current, after] = error.extract;
     const { content, startPos } = document.styleInfo!;
     const lines = content.split(/\r?\n/);
@@ -280,9 +287,7 @@ function getStyleErrorData(error: any, document: Document) {
     const match = lines.findIndex(
         (text, i) => text === current && lines[i - 1] === before && lines[i + 1] === after
     );
-    if (match !== line - 1 || column > lines[match].length) {
-        return { positionUnknown: true };
-    }
+    if (match !== line - 1 || column > lines[match].length) return;
     const point = Position.create(
         startPos.line + line - 1,
         column + (line === 1 ? startPos.character : 0)
@@ -467,19 +472,30 @@ function mapDiagnostic(
     if (mode === 'cli' && !diag.data?.positionUnknown) {
         // The compiler strips the BOM, but source maps and tag offsets count it.
         // Preprocessing can also move text onto or off the first line.
-        let displayRange =
+        const generatedRange =
             generated.range.start.line === 0 && transpiled.getText().startsWith('\uFEFF')
-                ? mapRangeToOriginal(transpiled, shiftFirstLine(generated.range, 1))
-                : diag.range;
+                ? shiftFirstLine(generated.range, 1)
+                : generated.range;
+        let displayRange =
+            generatedRange === generated.range
+                ? diag.range
+                : mapRangeToOriginal(transpiled, generatedRange);
         const { start, end } = displayRange;
         if (
             start.line < 0 ||
             start.character < 0 ||
+            transpiled.isMappedToComponent?.(generatedRange.start, doc) === false ||
             (unusedSelector && doc.styleInfo && !isInTag(start, doc.styleInfo))
         ) {
             diag.data = { positionUnknown: true };
         } else {
-            if (end.line < 0 || end.character < 0) displayRange = Range.create(start, start);
+            if (
+                end.line < 0 ||
+                end.character < 0 ||
+                transpiled.isMappedToComponent?.(generatedRange.end, doc) === false
+            ) {
+                displayRange = Range.create(start, start);
+            }
             if (start.line === 0 && doc.getText().startsWith('\uFEFF')) {
                 displayRange = shiftFirstLine(displayRange, -1);
             }

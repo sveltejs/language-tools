@@ -129,6 +129,45 @@ try {
     assert.match(generated, /\n  Other\.svelte\n/);
     assert.match(generated, /\n  Other\.svelte:2:1\n    <img>/);
     assert.match(generated, /\n  Mapped\.svelte:1:40\n    .*\n {43}\^{13}\n/);
+
+    // A later script/style pass can map to transformed markup, not the original component.
+    // Imported selectors can also map to coordinates inside the component's style block.
+    writeFileSync(other, '<script module>export const x = ;</script><script>let ok;</script>');
+    writeFileSync(
+        mapped,
+        '<style>\n@import "theme.css";\nh1 { color:blue }\n</style>\n<h1>Hello</h1>'
+    );
+    const sass = path.join(workspace, 'Sass.svelte');
+    writeFileSync(sass, '<style lang="scss">\n@use "theme";\n</style>\n<p>unrelated</p>');
+    writeFileSync(
+        path.join(workspace, 'preprocess.mjs'),
+        `export default { preprocess: {
+            markup({ filename }) {
+                if (filename.endsWith('App.svelte')) return { code: '<img src="x">' };
+            },
+            script({ attributes }) {
+                if (attributes.module) throw Object.assign(new Error('Unexpected token'), {
+                    frame: '1 | export const x = ;'
+                });
+            },
+            style({ attributes }) {
+                if (attributes.lang === 'scss') {
+                    throw Object.assign(new Error('theme.scss 4:12'), { line: 4, column: 12 });
+                }
+                return { code: '.unused { color:red }',
+                    map: { version: 3, names: [], sources: ['theme.css'], mappings: 'AAEA' } };
+            }
+        } }`
+    );
+    const report = run(1, '--config', 'preprocess.mjs', '--output', 'human-verbose', '*.svelte');
+    assert.match(report, /Other\.svelte\n    1 \| export const x = ;/);
+    assert.match(report, /theme\.scss 4:12/);
+    assert.match(report, /a11y_missing_attribute/);
+    assert.match(report, /Unused CSS selector "\.unused"/);
+    for (const file of ['App', 'Other', 'Mapped', 'Sass']) {
+        assert.ok(report.includes(`\n  ${file}.svelte\n`), report);
+    }
+    rmSync(sass);
     rmSync(mapped);
 
     // Vite reports the actual file for imports and a virtual file for inline Less.

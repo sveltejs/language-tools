@@ -110,6 +110,10 @@ export class HumanFriendlyWriter implements Writer {
                     if (sourceLine) location += excerpt(sourceLine, displayRange);
                 }
             }
+            if (diagnostic.data?.frame) {
+                const frame = stripVTControlCharacters(diagnostic.data.frame).replace(/^\r?\n/, '');
+                location += `\n    ${frame.replace(/\r?\n/g, '\n    ')}`;
+            }
             const locations = group.locations.get(description) ?? [];
             locations.push(location);
             group.locations.set(description, locations);
