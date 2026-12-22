@@ -2,6 +2,7 @@ import { Diagnostic, DiagnosticSeverity, Range } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
 import { parseTemplateAst, TemplateAstWalker } from '../plugins/svelte/templateAst';
 import {
+    isMapperParseError,
     TsgoDiagnosticCode,
     transformDiagnostics
 } from '../plugins/typescript-go/middleware/diagnostics';
@@ -23,9 +24,6 @@ import {
     withUnknownVirtualPosition
 } from './convert';
 import type { SvelteCheckTs7ApiAccess } from './resolvedImports';
-
-/** Source of the content mapper's own diagnostics (svelte2tsx parse errors), see the mapper's `initialize` */
-const MAPPER_DIAGNOSTIC_SOURCE = 'svelte';
 
 export interface PostProcessOptions {
     /** `ts` or `js`, like TS6 svelte-check (see `getSvelteFileSource`) */
@@ -88,7 +86,7 @@ export async function postProcessSvelteDiagnostics(
         : result;
 
     for (const diagnostic of diagnostics) {
-        if (diagnostic.source === MAPPER_DIAGNOSTIC_SOURCE) {
+        if (isMapperParseError(diagnostic)) {
             const mapped = toDiagnostic(diagnostic, options.source);
             if (!isDuplicateSvelteError(mapped, options.svelteDiagnostics)) {
                 withImports.push(mapped);

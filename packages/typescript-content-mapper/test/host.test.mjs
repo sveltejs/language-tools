@@ -49,12 +49,11 @@ function createHostProject(mapper) {
     return dir;
 }
 
-describe('with TypeScript 7', () => {
-    it("checks Svelte files with a registration without `extensions` (the manifest's default)", () => {
-        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
-        let output = '';
-        try {
-            execFileSync(
+function runTsc(dir) {
+    try {
+        return {
+            ok: true,
+            output: execFileSync(
                 process.execPath,
                 [
                     path.join(typescript7, 'bin', 'tsc'),
@@ -68,11 +67,83 @@ describe('with TypeScript 7', () => {
                     encoding: 'utf-8',
                     env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
                 }
-            );
-        } catch (error) {
-            output = error.stdout;
-        }
+            )
+        };
+    } catch (error) {
+        return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
+    }
+}
+
+describe('with TypeScript 7', () => {
+    it("checks Svelte files with a registration without `extensions` (the manifest's default)", () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        const { output } = runTsc(dir);
         assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
+    });
+
+    it('reports a non-bindable prop without masking type errors or breaking template directives', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'Child.svelte'),
+            `<script lang="ts">
+    let { foo, bar = $bindable() }: { foo?: number; bar?: number } = $props();
+</script>
+{foo}{bar}`
+        );
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Child from './Child.svelte';
+    let n = $state(0);
+    let text = $state('');
+</script>
+<Child bind:foo={text} bind:bar={n} />
+<!-- @ts-expect-error -->
+<Child bind:foo={n} />
+<!-- @ts-ignore -->
+<Child bind:bar={n} />
+<!-- @ts-expect-error -->
+<Child bind:bar={n} />
+<!-- @ts-ignore -->
+plain text
+<Child bind:bar={n} />
+<Child
+    // @ts-expect-error
+    bind:bar={text} />
+<Child
+    /* @ts-expect-error */
+    bind:foo={n} />
+<Child
+    // @ts-ignoreTODO
+    bind:bar={n} />`
+        );
+
+        const { output } = runTsc(dir);
+        assert.match(
+            output,
+            /App\.svelte\(6,8\): error svelte1001: Cannot bind to 'foo'.*\$bindable\(\)/
+        );
+        assert.match(
+            output,
+            /App\.svelte\(6,13\): error TS2322: Type 'string' is not assignable to type 'number'/
+        );
+        assert.match(output, /App\.svelte\(11,1\): error TS2578/);
+        assert.equal(output.match(/: error /g)?.length, 3, output);
+    });
+
+    it('checks bindability when the binding names are generic', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts" generics="B extends 'bar'">
+    import type { Component } from 'svelte';
+    let { Child }: { Child: Component<{ foo: number; bar?: number }, {}, B> } = $props();
+    let n = $state(0);
+</script>
+<Child bind:foo={n} />`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(6,8\): error svelte1001: Cannot bind to 'foo'/);
     });
 
     it('gives custom elements accessors with `customElement` as a function of the file name', () => {
@@ -92,25 +163,7 @@ describe('with TypeScript 7', () => {
             path.join(dir, 'src', 'read.ts'),
             "import Child from './Child.svelte';\nexport const read = (component: InstanceType<typeof Child>) => {\n    const n: number = component.value;\n    return n;\n};\n"
         );
-        let output = '';
-        try {
-            execFileSync(
-                process.execPath,
-                [
-                    path.join(typescript7, 'bin', 'tsc'),
-                    '-p',
-                    dir,
-                    '--runExternalCode',
-                    '--pretty',
-                    'false'
-                ],
-                {
-                    encoding: 'utf-8'
-                }
-            );
-        } catch (error) {
-            output = error.stdout;
-        }
+        const { output } = runTsc(dir);
         // with the accessor, `value` is a string
         assert.match(
             output,
@@ -824,31 +877,6 @@ describe('with TypeScript 7: isolatedDeclarations', () => {
         fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
         fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
         return dir;
-    }
-
-    function runTsc(dir) {
-        try {
-            return {
-                ok: true,
-                output: execFileSync(
-                    process.execPath,
-                    [
-                        path.join(typescript7, 'bin', 'tsc'),
-                        '-p',
-                        dir,
-                        '--runExternalCode',
-                        '--pretty',
-                        'false'
-                    ],
-                    {
-                        encoding: 'utf-8',
-                        env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
-                    }
-                )
-            };
-        } catch (error) {
-            return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
-        }
     }
 
     it('checks Svelte components with statically knowable types without isolatedDeclarations errors', () => {

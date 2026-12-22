@@ -5,9 +5,9 @@
             "end": { "line": 26, "character": 20 }
         },
         "severity": 1,
-        "source": "ts",
-        "message": "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\nTo mark a property as bindable: 'let { readonly = $bindable() } = $props()'",
-        "code": 2322,
+        "source": "svelte",
+        "message": "Cannot bind to 'readonly'. Only props declared with $bindable() in the child component can be bound.",
+        "code": 1001,
         "tags": []
     },
     {
@@ -27,9 +27,9 @@
             "end": { "line": 27, "character": 21 }
         },
         "severity": 1,
-        "source": "ts",
-        "message": "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\nTo mark a property as bindable: 'let { only_bind = $bindable() } = $props()'",
-        "code": 2322,
+        "source": "svelte",
+        "message": "Cannot bind to 'only_bind'. Only props declared with $bindable() in the child component can be bound.",
+        "code": 1001,
         "tags": []
     },
     {
@@ -49,9 +49,9 @@
             "end": { "line": 30, "character": 27 }
         },
         "severity": 1,
-        "source": "ts",
-        "message": "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\nTo mark a property as bindable: 'let { readonly = $bindable() } = $props()'",
-        "code": 2322,
+        "source": "svelte",
+        "message": "Cannot bind to 'readonly'. Only props declared with $bindable() in the child component can be bound.",
+        "code": 1001,
         "tags": []
     },
     {
@@ -71,9 +71,9 @@
             "end": { "line": 31, "character": 28 }
         },
         "severity": 1,
-        "source": "ts",
-        "message": "Cannot use 'bind:' with this property. It is declared as non-bindable inside the component.\nTo mark a property as bindable: 'let { only_bind = $bindable() } = $props()'",
-        "code": 2322,
+        "source": "svelte",
+        "message": "Cannot bind to 'only_bind'. Only props declared with $bindable() in the child component can be bound.",
+        "code": 1001,
         "tags": []
     },
     {

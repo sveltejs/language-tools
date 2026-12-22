@@ -141,6 +141,20 @@ describe('TsgoResponseTransformer', () => {
             assert.deepStrictEqual(await transformDiagnostics(content, [noop]), [noop]);
         });
 
+        it('keeps unused hints alongside semantic mapper diagnostics', async () => {
+            const binding = diag([1, 7, 1, 13], 1001, "Cannot bind to 'x'.", { source: 'svelte' });
+            const unused = diag(
+                [0, 12, 0, 13],
+                6133,
+                "'n' is declared but its value is never read."
+            );
+            const content = '<script>let n;</script>\n<Child bind:x />';
+            assert.deepStrictEqual(await transformDiagnostics(content, [binding, unused]), [
+                binding,
+                unused
+            ]);
+        });
+
         it('drops the mapper parse error and unused hints when svelte2tsx failed', async () => {
             const content = `<script lang="ts">\n\tlet n = 1;\n\tlet broken: string = 1;\n</script>\n\n<div class="x" class="y">{n}</div>`;
             const typeError = diag(
