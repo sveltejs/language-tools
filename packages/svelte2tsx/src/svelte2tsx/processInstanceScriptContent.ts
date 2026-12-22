@@ -24,7 +24,8 @@ import {
     rewriteExternalImportsInNode,
     RewriteExternalImportsOptions
 } from '../helpers/rewriteExternalImports';
-import { SpanMapGenerator } from '../utils/spanMap';
+import { hasTsDirective, SpanMapGenerator } from '../utils/spanMap';
+import type { DirectiveTarget } from './nodes/Stores';
 import { handleReactiveStatementDiagnostics } from './nodes/reactiveStatementDiagnostics';
 
 export interface InstanceScriptProcessResult {
@@ -127,29 +128,9 @@ export function processInstanceScriptContent(
         }
         const storename = node.getText().slice(1);
         const start = astOffset + node.getStart(tsAst);
-        let target: number | undefined;
-        if (hasDirectives) {
-            // Only insert a check at a statement boundary, never inside an expression.
-            let statement: ts.Node = node;
-            while (
-                statement.parent &&
-                statement.parent !== tsAst &&
-                !ts.isBlock(statement.parent) &&
-                statement.parent.kind !== ts.SyntaxKind.CaseClause &&
-                statement.parent.kind !== ts.SyntaxKind.DefaultClause
-            ) {
-                statement = statement.parent;
-            }
-            const pos = astOffset + statement.getStart(tsAst);
-            if (
-                pos > htmlx.lastIndexOf('\n', start) &&
-                /(?:^|\n)[ \t]*(?:\/\/\/?|\/\*+)\s*@ts-(?:ignore|expect-error)[^\n]*\n(?:[ \t]*(?:\/\/[^\n]*)?\r?\n)*[ \t]*$/.test(
-                    htmlx.slice(astOffset + statement.pos, pos)
-                )
-            ) {
-                target = pos;
-            }
-        }
+        const target = hasDirectives
+            ? getDirectiveTarget(ts, node, tsAst, htmlx, astOffset, start)
+            : undefined;
         implicitStoreValues.accessedStores.add(storename, start, target);
     };
 
@@ -203,8 +184,9 @@ export function processInstanceScriptContent(
                     (!ts.isPropertyAccessExpression(parent) || parent.expression == ident) &&
                     (!ts.isPropertyAssignment(parent) || parent.initializer == ident) &&
                     !(ts.isFunctionLike(parent) && parent.name === ident) &&
+                    !(ts.isBindingElement(parent) && parent.propertyName === ident) &&
                     !ts.isPropertySignature(parent) &&
-                    !ts.isPropertyDeclaration(parent) &&
+                    (!ts.isPropertyDeclaration(parent) || parent.initializer === ident) &&
                     !ts.isTypeReferenceNode(parent) &&
                     !ts.isTypeAliasDeclaration(parent) &&
                     !ts.isInterfaceDeclaration(parent)
@@ -276,13 +258,13 @@ export function processInstanceScriptContent(
         }
 
         if (ts.isVariableDeclaration(parent) && parent.name == node) {
-            isDeclaration = true;
+            isDeclaration = ts.isIdentifier(node);
             variableDeclarationNode = parent;
             resetDeclaration = true;
             resetVarDecl = true;
         }
 
-        if (ts.isBindingElement(parent) && parent.name == node) {
+        if (ts.isBindingElement(parent) && parent.name == node && ts.isIdentifier(node)) {
             isDeclaration = true;
             resetDeclaration = true;
         }
@@ -478,6 +460,78 @@ export function processInstanceScriptContent(
         generics,
         hasTopLevelAwait
     };
+}
+
+/** Find the outermost node on the protected line, without inserting a statement inside an expression. */
+function getDirectiveTarget(
+    ts: TsFacade,
+    node: ts.Node,
+    file: ts.SourceFile,
+    source: string,
+    offset: number,
+    start: number
+): DirectiveTarget | undefined {
+    if (!hasTsDirective(source, start)) return;
+    const line = source.lastIndexOf('\n', start);
+    while (node.parent !== file && offset + node.parent.getStart(file) > line) {
+        node = node.parent;
+    }
+    const parent = node.parent;
+
+    // The directive covers the whole line. Check the first node's trivia to rule
+    // out strings containing a directive, even when the store is a later argument.
+    let first = node;
+    if (offset + first.pos > line) {
+        first = parent;
+        do {
+            first = first.forEachChild((child) =>
+                offset + child.end > line + 1 ? child : undefined
+            );
+        } while (first && offset + first.getStart(file) <= line);
+    }
+    if (
+        !first ||
+        !hasTsDirective(source.slice(offset + first.pos, offset + first.getStart(file)))
+    ) {
+        return;
+    }
+
+    const pos = offset + node.getStart(file);
+    if (
+        parent === file ||
+        ts.isBlock(parent) ||
+        parent.kind === ts.SyntaxKind.CaseClause ||
+        parent.kind === ts.SyntaxKind.DefaultClause
+    ) {
+        return { kind: 'statement', start: pos };
+    }
+    // A comma expression or spread is not a legal destructuring assignment target.
+    if (
+        (ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent)) &&
+        ts.isBinaryExpression(parent.parent) &&
+        parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        parent.parent.left === parent
+    )
+        return;
+    if (ts.isShorthandPropertyAssignment(node) || ts.isPropertyAssignment(node)) {
+        return { kind: 'property', start: pos };
+    }
+    if (ts.isSpreadElement(node) || ts.isSpreadAssignment(node) || ts.isExpressionStatement(node)) {
+        node = node.expression;
+    } else if (
+        ts.isParameter(node) ||
+        ts.isPropertyDeclaration(node) ||
+        ts.isVariableDeclaration(node)
+    ) {
+        node = node.initializer;
+    }
+    if (node && ts.isExpression(node)) {
+        return {
+            kind: 'expression',
+            start: offset + node.getStart(file),
+            end: offset + node.end
+        };
+    }
 }
 
 function transformInterfacesToTypes(

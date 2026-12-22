@@ -200,6 +200,94 @@ plain text
         assert.equal(output.match(/: error /g)?.length, 2, output);
     });
 
+    it('distinguishes store reads from property names and template locals', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'Form.svelte'),
+            `<script lang="ts">export let value: number;</script>
+<slot form={value}/>`
+        );
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Form from './Form.svelte';
+    const id = 1;
+    class Example { value = $id; }
+    function getId({ $id: n }: { $id: number }) { return n; }
+    const docs = [{ $id: id }];
+</script>
+{docs.map((doc: { $id: number }) => doc.$id)}
+{#if $id}
+    {@const $id = 0}
+    {$id}
+{:else}
+    {$id}
+{/if}
+<Form value={$id} let:form={$id}>{$id}</Form>`
+        );
+        const { output } = runTsc(dir);
+        for (const position of ['4,29', '9,6', '13,6', '15,14']) {
+            assert.ok(output.includes(`App.svelte(${position}): error svelte1002`), output);
+        }
+        assert.equal(output.match(/: error /g)?.length, 4, output);
+    });
+
+    it('does not subscribe to type-only imports', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'stores.ts'),
+            `import { writable } from 'svelte/store';
+export const count = writable(1);`
+        );
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import type { count } from './stores';
+    import { type count as alias } from './stores';
+</script>
+{$count} {$alias}`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(5,2\): error TS\d+: Cannot find name '\$count'/);
+        assert.match(output, /App\.svelte\(5,11\): error TS\d+: Cannot find name '\$alias'/);
+    });
+
+    it('honors store directives inside expressions without eagerly reading a later store', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import { writable } from 'svelte/store';
+    // @ts-expect-error
+    const read = () => $ok;
+    const ok = writable(1);
+    const count = 1;
+    const values = [
+        // @ts-expect-error
+        $count, $count,
+        // @ts-expect-error
+        () => { return $count; }
+    ];
+    [
+        // @ts-expect-error
+        $ok
+    ] = [1];
+</script>
+<div
+    // @ts-expect-error
+    title={$count}
+    // @ts-expect-error
+    bind:this={$count}
+    // @ts-expect-error
+    on:click={() => $count}
+></div>`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(3,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(14,9\): error TS2578/);
+        assert.equal(output.match(/: error /g)?.length, 2, output);
+    });
+
     it('checks bindability when the binding names are generic', () => {
         const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
         writeFile(

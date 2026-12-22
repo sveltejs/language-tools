@@ -144,7 +144,7 @@ export function handleAttribute(
             str.overwrite(start, end, ' ', { contentOnly: true });
         }
         spanMapGenerator?.addSourceSpan(attr.start, attr.end);
-        addAttribute([[start, end], ...trailingComments]);
+        addAttribute([...attributeName, [start, end], ...trailingComments]);
         return;
     } else {
         let name =

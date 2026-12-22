@@ -43,8 +43,19 @@ export function handleLeadingStartComment(
     node: BaseNode & { leadingComments?: BaseNode[] },
     ast: BaseNode
 ): void {
+    if (!node.leadingComments?.length) {
+        collectLeadingComments(str, node, ast);
+    }
+    const comments = node.leadingComments;
+    if (comments?.length) {
+        // Keep this newline on the comment itself so directive checks can follow it.
+        str.appendLeft(comments[comments.length - 1].end, '\n');
+    }
+}
+
+function collectLeadingComments(str: MagicString, node: BaseNode, ast: BaseNode) {
     const comments = ast._comments ?? [];
-    if (!comments.length || node.leadingComments?.length) {
+    if (!comments.length) {
         return;
     }
 
@@ -158,7 +169,6 @@ export function getLeadingCommentTransformation(
         if (comment.newline) transformations.push('\n');
         transformations.push([comment.start, comment.end]);
     }
-    transformations.push('\n');
     return transformations;
 }
 

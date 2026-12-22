@@ -1,5 +1,6 @@
 import { Node } from 'estree-walker';
 import MagicString from 'magic-string';
+import type { NodeRange } from '../../interfaces';
 import { isMember, isObjectKey } from '../../utils/svelteAst';
 import { Scope, ScopeStack } from '../utils/Scope';
 import { extract_identifiers } from 'periscopic';
@@ -11,9 +12,14 @@ type PossibleStore = {
 
 const reservedNames = new Set(['$$props', '$$restProps', '$$slots']);
 
+/** Where a store check can be inserted on the line protected by a TS directive. */
+export type DirectiveTarget =
+    | { kind: 'statement' | 'property'; start: number }
+    | { kind: 'expression'; start: number; end: number };
+
 /** Original positions of each subscription, shared by the template and both scripts. */
-export class StoreAccesses extends Map<string, Map<number, number | undefined>> {
-    add(name: string, start: number, directiveTarget?: number) {
+export class StoreAccesses extends Map<string, Map<number, DirectiveTarget | undefined>> {
+    add(name: string, start: number, directiveTarget?: DirectiveTarget) {
         let positions = this.get(name);
         if (!positions) {
             positions = new Map();
@@ -25,15 +31,15 @@ export class StoreAccesses extends Map<string, Map<number, number | undefined>> 
 
 export class Stores {
     possibleStores: PossibleStore[] = [];
-    readonly directiveTargets = new Map<number, number>();
+    readonly directiveTargets = new Map<number, DirectiveTarget>();
 
-    private locals = new Map<string, { start: number; end: number }[]>();
+    private locals = new Map<string, NodeRange[]>();
 
     constructor(private scope: ScopeStack) {}
 
     // Only the identifiers bound by a pattern are declarations. Default values and
     // computed keys can themselves contain subscriptions.
-    declare(pattern: import('estree').Pattern, region?: { start: number; end: number }) {
+    declare(pattern: import('estree').Pattern, region?: NodeRange) {
         if (!pattern) return;
         for (const id of extract_identifiers(pattern)) {
             if (this.notAStore(id.name)) continue;
@@ -42,7 +48,7 @@ export class Stores {
         }
     }
 
-    declareLocal(name: string, region: { start: number; end: number }) {
+    declareLocal(name: string, region: NodeRange) {
         if (this.notAStore(name)) return;
         const regions = this.locals.get(name);
         if (regions) regions.push(region);
@@ -64,7 +70,14 @@ export class Stores {
 
     handleIdentifier(node: Node, parent: Node, prop: string): void {
         if (this.notAStore(node.name)) return;
-        if ((isMember(parent, prop) || isObjectKey(parent, prop)) && !parent.computed) return;
+        if (
+            !parent.computed &&
+            (isMember(parent, prop) ||
+                isObjectKey(parent, prop) ||
+                (prop === 'key' &&
+                    (parent.type === 'TSPropertySignature' || parent.type === 'TSMethodSignature')))
+        )
+            return;
         this.possibleStores.push({ node, scope: this.scope.current });
     }
 

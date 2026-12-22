@@ -490,7 +490,7 @@ interface Chunk {
 type Range = [start: number, end: number];
 
 /** TS skips blank and line-comment-only lines between a directive and its target. */
-function hasTsDirective(code: string, position: number): boolean {
+export function hasTsDirective(code: string, position = code.length): boolean {
     let end = code.lastIndexOf('\n', position);
     while (end >= 0) {
         const start = end === 0 ? 0 : code.lastIndexOf('\n', end - 1) + 1;
