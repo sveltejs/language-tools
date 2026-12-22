@@ -160,8 +160,13 @@ function startServer() {
                 ...options,
                 typescript: await context.getTypeScript(),
                 // Older project compilers ignore the callback.
-                parse: (source: string, opts?: { loose?: boolean }) =>
-                    compiler.parse(source, opts?.loose ? { ...opts, onRecoverableError } : opts)
+                parse: (source: string, opts?: object) =>
+                    compiler.parse(
+                        source,
+                        opts && 'loose' in opts && opts.loose
+                            ? { ...opts, onRecoverableError }
+                            : opts
+                    )
             });
             // invalid segments or directives that svelte2tsx dropped (a bug), the rest still works
             const spanMapIssues: string[] | undefined = (res as any).spanMapIssues;

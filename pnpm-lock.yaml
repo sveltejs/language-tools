@@ -347,8 +347,8 @@ importers:
         specifier: ^0.5.16
         version: 0.5.21
       svelte:
-        specifier: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d
-        version: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d
+        specifier: ^5.57.0
+        version: 5.57.3
       tiny-glob:
         specifier: ^0.2.6
         version: 0.2.9
@@ -374,6 +374,9 @@ importers:
       '@types/node':
         specifier: ^18.0.0
         version: 18.19.46
+      svelte:
+        specifier: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d
+        version: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d
 
   packages/typescript-plugin:
     dependencies:

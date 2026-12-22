@@ -20,7 +20,7 @@ const typescript7 = fs.realpathSync(
 const svelte = fs.realpathSync(path.dirname(fromSvelte2tsx.resolve('svelte/package.json')));
 
 /** A TS7-only project with the mapper (this package) registered, `mapper` is the registration */
-function createHostProject(mapper) {
+function createHostProject(mapper, svelteDir = svelte) {
     const dir = createProject(
         {},
         {
@@ -44,7 +44,7 @@ function createHostProject(mapper) {
     const nodeModules = path.join(dir, 'node_modules');
     fs.mkdirSync(path.join(nodeModules, '@sveltejs'), { recursive: true });
     fs.symlinkSync(typescript7, path.join(nodeModules, 'typescript'));
-    fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
+    fs.symlinkSync(svelteDir, path.join(nodeModules, 'svelte'));
     fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
     return dir;
 }
@@ -81,7 +81,8 @@ describe('with TypeScript 7', () => {
     });
 
     it('reports recoverable template errors by default', () => {
-        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        const preview = path.dirname(createRequire(import.meta.url).resolve('svelte/package.json'));
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' }, preview);
         writeFile(path.join(dir, 'src', 'App.svelte'), '<div>{#if a}</div>');
         const { ok, output } = runTsc(dir);
         assert.equal(ok, false);

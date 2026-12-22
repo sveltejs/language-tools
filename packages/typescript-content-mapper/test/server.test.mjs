@@ -11,14 +11,16 @@ import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node.js
 import { createProject, writeFile } from './utils.mjs';
 
 const server = fileURLToPath(new URL('../dist/server.js', import.meta.url));
-// The repo's TypeScript 7 and Svelte 5 (dev dependencies of svelte2tsx)
+// The repo's TypeScript 7 (a dev dependency of svelte2tsx)
 const fromSvelte2tsx = createRequire(
     createRequire(import.meta.url).resolve('svelte2tsx/package.json')
 );
 const typescript7 = fs.realpathSync(
     path.dirname(fromSvelte2tsx.resolve('@typescript/native/package.json'))
 );
-const svelte = fs.realpathSync(path.dirname(fromSvelte2tsx.resolve('svelte/package.json')));
+const svelte = fs.realpathSync(
+    path.dirname(createRequire(import.meta.url).resolve('svelte/package.json'))
+);
 
 /** A project whose only TypeScript is TypeScript 7 (as `typescript`), with Svelte 5 */
 function createTs7Project(files) {
