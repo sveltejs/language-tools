@@ -1,5 +1,5 @@
 import { EOL } from 'os';
-import { SvelteDocument } from '../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import {
     Position,
     CompletionList,
@@ -10,7 +10,7 @@ import {
 } from 'vscode-languageserver';
 import { SvelteTag, documentation, getLatestOpeningTag } from './SvelteTags';
 import { Document } from '../../../lib/documents';
-import { AttributeContext, getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
+import { AttributeContext, getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 import { getModifierData } from './getModifierData';
 import { attributeCanHaveEventModifier, inStyleOrScript } from './utils';
 

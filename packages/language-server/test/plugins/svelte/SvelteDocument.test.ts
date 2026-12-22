@@ -5,10 +5,7 @@ import { fdir } from 'fdir';
 import { Position } from 'vscode-languageserver';
 import { Document } from '../../../src/lib/documents';
 import * as importPackage from '../../../src/importPackage';
-import {
-    SvelteDocument,
-    ITranspiledSvelteDocument
-} from '../../../src/plugins/svelte/SvelteDocument';
+import { SvelteDocument, ITranspiledSvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { ConfigLoader, configLoader, SvelteConfig } from '../../../src/lib/documents/configLoader';
 // @ts-ignore
 import { Preprocessor } from 'svelte/types/compiler/preprocess';

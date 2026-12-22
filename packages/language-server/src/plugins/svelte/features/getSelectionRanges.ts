@@ -1,7 +1,7 @@
 import { walk } from 'estree-walker';
 import { Position, SelectionRange } from 'vscode-languageserver';
 import { mapSelectionRangeToParent, offsetAt, toRange } from '../../../lib/documents';
-import { SvelteDocument } from '../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { inStyleOrScript } from './utils';
 
 // estree does not have start/end in their public Node interface,

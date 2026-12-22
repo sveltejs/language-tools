@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import sade from 'sade';
 
@@ -63,13 +62,15 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .option('--color', 'Force enabling of color output', false)
         .option('--no-color', 'Force disabling of color output', false)
         .action((first, opts) => {
-            const config = getConfig(opts, process.cwd());
+            if (opts.config !== undefined && (typeof opts.config !== 'string' || !opts.config)) {
+                throwError('Expected a file path after --config');
+            }
             cb({
                 inputs: first === undefined ? ['.'] : [first, ...opts._].map(String),
                 outputFormat: getOutputFormat(opts),
                 watch: !!opts.watch,
                 preserveWatchOutput: !!opts.preserveWatchOutput,
-                config,
+                config: opts.config && path.resolve(opts.config),
                 filePathsToIgnore:
                     opts.ignore
                         ?.split(',')
@@ -99,17 +100,6 @@ function getOutputFormat(opts: Record<string, any>): OutputFormat {
     } else {
         return 'human-verbose';
     }
-}
-
-function getConfig(myArgs: Record<string, any>, workspacePath: string) {
-    let config: string | undefined = typeof myArgs.config === 'string' ? myArgs.config : undefined;
-    if (config && !path.isAbsolute(config)) {
-        config = path.join(workspacePath, config);
-    }
-    if (config && !fs.existsSync(config)) {
-        throwError('Could not find config file at ' + myArgs.config);
-    }
-    return config;
 }
 
 function throwError(msg: string) {

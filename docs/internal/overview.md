@@ -4,15 +4,17 @@ The `language-tools` repository is a monorepo containing several packages which 
 
 -   `svelte2tsx` - transforms Svelte code into JSX/TSX code
 -   `language-server` - a language server adhering to the [LSP](https://microsoft.github.io/language-server-protocol)
+-   `@sveltejs/diagnostics` - shared document parsing, source mapping, Svelte compiler and CSS diagnostics
 -   `svelte-check` - a command line tool to get diagnostics for Svelte code
 -   `svelte-vscode` - the [Svelte for VSCode](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode) extension
 
 This is how they are related:
 
 ```
-svelte-vscode |
-              |-> language-server -> svelte2tsx
-svelte-check  |
+svelte-vscode -> language-server -> svelte2tsx
+                         |
+                         v
+svelte-check -> @sveltejs/diagnostics -> @sveltejs/load-config
 ```
 
 ## language-server overview
@@ -110,7 +112,7 @@ As you can see, the `language-server` is mostly doing position transformations a
 
 ## svelte-check
 
-`svelte-check` uses the [component diagnostics entry point](/packages/language-server/src/component-diagnostics.ts) to run Svelte and CSS checks without starting the language server. Type checking runs separately with `tsc` and the Svelte content mapper.
+`svelte-check` and the language server both use [`@sveltejs/diagnostics`](/packages/diagnostics). The CLI compiles with `tsc` and does not depend on the server. Type checking runs separately with `tsc` and the Svelte content mapper.
 
 ## svelte-vscode
 

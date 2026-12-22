@@ -1,5 +1,5 @@
-import { clamp, isInRange, regexLastIndexOf } from '../../utils';
-import { Position, Range } from 'vscode-languageserver';
+import { clamp, isInRange, regexLastIndexOf } from '../utils';
+import { Position, Range } from 'vscode-languageserver-types';
 import { Node, HTMLDocument } from 'vscode-html-languageservice';
 import * as path from 'path';
 import { parseHtml } from './parseHtml';

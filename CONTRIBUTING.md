@@ -57,6 +57,7 @@ pnpm watch
 -   [`packages/language-server`](packages/language-server) - The language server for Svelte.
 -   [`packages/svelte-vscode`](packages/svelte-vscode) - The official VSCode extension for Svelte
 -   [`packages/svelte2tsx`](packages/svelte2tsx) - Converts `.svelte` files into legal TypeScript/JSX. Want to see how it's transformed? [Check out this REPL](https://embed.plnkr.co/plunk/JPye9tlsqwMrWHGv?show=preview&autoCloseSidebar)
+-   [`packages/diagnostics`](packages/diagnostics) - Shared document model and Svelte and CSS diagnostics
 -   [`packages/svelte-check`](packages/svelte-check) - CLI tool for Svelte compiler and CSS diagnostics
 
 #### Key entry points
@@ -103,7 +104,8 @@ flowchart LR
       CSS_SERVICE
     end
     VSC -- Language Server Protocol --> SVELTE_LANGUAGE_SERVER
-    CLI -- Only using diagnostics feature --> SVELTE_LANGUAGE_SERVER
+    CLI --> DIAGNOSTICS["@sveltejs/diagnostics"]
+    SVELTE_LANGUAGE_SERVER --> DIAGNOSTICS
     VSC -- includes --> VSC_TS
     VSC_TS -- loads --> VSC_TSSP
     VSC_TSSP -- uses --> SVELTE_COMPILER_SERVICE

@@ -3,8 +3,7 @@ import { loadConfig as loadConfigFromDirectory } from '@sveltejs/load-config';
 import { normalizePath } from '../../utils';
 // @ts-ignore
 import { CompileOptions } from 'svelte/types/compiler/interfaces';
-// @ts-ignore
-import { PreprocessorGroup } from 'svelte/types/compiler/preprocess';
+import { normalizeConfig, type SvelteConfig } from '@sveltejs/diagnostics/config';
 import { importSveltePreprocess } from '../../importPackage';
 import { fdir } from 'fdir';
 import _path from 'path';
@@ -12,25 +11,7 @@ import _fs from 'fs';
 import { URL } from 'url';
 import { FileMap } from './fileCollection';
 
-export type InternalPreprocessorGroup = PreprocessorGroup & {
-    /**
-     * svelte-preprocess has this since 4.x
-     */
-    defaultLanguages?: {
-        markup?: string;
-        script?: string;
-        style?: string;
-    };
-};
-
-export interface SvelteConfig {
-    compilerOptions?: CompileOptions;
-    preprocess?: InternalPreprocessorGroup | InternalPreprocessorGroup[];
-    loadConfigError?: any;
-    isFallbackConfig?: boolean;
-    configSource?: 'svelte' | 'vite';
-    files?: any;
-}
+export type { InternalPreprocessorGroup, SvelteConfig } from '@sveltejs/diagnostics/config';
 
 export interface ExplicitConfigScope {
     configPath: string;
@@ -367,28 +348,7 @@ export class ConfigLoader {
         );
 
         if (result && 'config' in result) {
-            const configSource = result.configSource;
-            if ('kit' in result.config && !('prerender' in result.config)) {
-                // SvelteKit 3 puts its options at the top level, SvelteKit < 3 inside `kit`,
-                // so we need to normalize it.
-                result.config = {
-                    ...result.config,
-                    ...(result.config.kit as any)
-                };
-            } else {
-                // Accessing `kit` emits a warning in 3 so we delete it.
-                delete result.config.kit;
-            }
-
-            const config: SvelteConfig = {
-                ...(result.config as SvelteConfig),
-                configSource,
-                compilerOptions: {
-                    ...DEFAULT_OPTIONS,
-                    ...(result.config.compilerOptions as CompileOptions | undefined),
-                    ...NO_GENERATE
-                }
-            };
+            const config = normalizeConfig(result);
             this.configPaths.set(config, result.configFilePath);
             Logger.log('Loaded config at ', result.configFilePath);
             return {
@@ -697,8 +657,10 @@ function getFallbackLogMessage(
     return 'No svelte.config.js or vite.config found. ';
 }
 
-export function createConfigLoader() {
-    return new ConfigLoader(fdir, _fs, _path, process.features, loadConfigFromDirectory);
-}
-
-export const configLoader = createConfigLoader();
+export const configLoader = new ConfigLoader(
+    fdir,
+    _fs,
+    _path,
+    process.features,
+    loadConfigFromDirectory
+);

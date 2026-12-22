@@ -1,10 +1,6 @@
 import { TraceMap } from '@jridgewell/trace-mapping';
-import type { compile } from 'svelte/compiler';
-// @ts-ignore
-import { CompileOptions } from 'svelte/types/compiler/interfaces';
-// @ts-ignore
-import { PreprocessorGroup, Processed } from 'svelte/types/compiler/preprocess';
-import { Position } from 'vscode-languageserver';
+import type { compile, CompileOptions, PreprocessorGroup, Processed } from 'svelte/compiler';
+import { Position } from 'vscode-languageserver-types';
 import {
     Document,
     DocumentMapper,
@@ -17,9 +13,9 @@ import {
     positionAt,
     SourceMapDocumentMapper,
     TagInformation
-} from '../../lib/documents';
-import { SvelteConfig } from '../../lib/documents/configLoader';
-import { getLastPartOfPath, isNotNullOrUndefined } from '../../utils';
+} from '../documents';
+import { SvelteConfig } from '../config';
+import { getLastPartOfPath, isNotNullOrUndefined } from '../utils';
 
 export type SvelteCompileResult = ReturnType<typeof compile>;
 

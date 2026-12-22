@@ -5,7 +5,7 @@ import {
     Range,
     WorkspaceEdit
 } from 'vscode-languageserver';
-import { SvelteDocument } from '../../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { getQuickfixActions, isIgnorableSvelteDiagnostic } from './getQuickfixes';
 import { executeRefactoringCommand } from './getRefactorings';
 

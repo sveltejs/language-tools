@@ -1,9 +1,12 @@
 {
     "compilerOptions": {
         "lib": ["es2021"],
-        "module": "ES2022",
+        "module": "node16",
         "target": "es2021",
-        "moduleResolution": "bundler",
+        "moduleResolution": "node16",
+        "rootDir": ".",
+        "outDir": "dist",
+        "types": ["node"],
 
         "strict": true,
         "esModuleInterop": true,

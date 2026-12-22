@@ -1,3 +1,4 @@
+import type { CompilerWarningsSettings } from '@sveltejs/diagnostics/svelte';
 import type ts from 'typescript';
 import { VSCodeEmmetConfig } from '@vscode/emmet-helper';
 import { importPrettier } from './importPackage';
@@ -169,7 +170,7 @@ export interface LSHTMLConfig {
     };
 }
 
-export type CompilerWarningsSettings = Record<string, 'ignore' | 'error'>;
+export type { CompilerWarningsSettings } from '@sveltejs/diagnostics/svelte';
 
 export interface LSSvelteConfig {
     enable: boolean;

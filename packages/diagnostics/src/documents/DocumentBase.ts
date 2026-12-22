@@ -1,9 +1,8 @@
-import {
-    Position,
-    Range,
+import { Position, Range } from 'vscode-languageserver-types';
+import type {
     TextDocument,
     TextDocumentContentChangeEvent
-} from 'vscode-languageserver';
+} from 'vscode-languageserver-textdocument';
 import { getLineOffsets, offsetAt, positionAt } from './utils';
 
 /**

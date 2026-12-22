@@ -1,8 +1,8 @@
 import { Position } from 'vscode-languageserver';
 import { isInTag } from '../../../lib/documents';
-import { AttributeContext } from '../../../lib/documents/parseHtml';
+import { AttributeContext } from '@sveltejs/diagnostics/documents';
 import { possiblyComponent } from '../../../utils';
-import { SvelteDocument } from '../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 
 export function attributeCanHaveEventModifier(attributeContext: AttributeContext) {
     return (

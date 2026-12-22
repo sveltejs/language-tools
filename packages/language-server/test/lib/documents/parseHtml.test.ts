@@ -1,6 +1,6 @@
 import assert from 'assert';
 import { HTMLDocument } from 'vscode-html-languageservice';
-import { getAttributeContextAtPosition, parseHtml } from '../../../src/lib/documents/parseHtml';
+import { getAttributeContextAtPosition, parseHtml } from '@sveltejs/diagnostics/documents';
 import { Document } from '../../../src/lib/documents';
 
 describe('parseHtml', () => {

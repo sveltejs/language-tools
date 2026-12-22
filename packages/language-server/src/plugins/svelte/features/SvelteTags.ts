@@ -1,4 +1,4 @@
-import { SvelteDocument } from '../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 
 /**
  * Special svelte syntax tags that do template logic.

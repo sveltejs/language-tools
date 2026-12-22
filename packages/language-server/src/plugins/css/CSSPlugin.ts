@@ -46,11 +46,16 @@ import {
     HoverProvider,
     SelectionRangeProvider
 } from '../interfaces';
-import { CSSDocument, CSSDocumentBase } from './CSSDocument';
-import { CSSLanguageServices, getLanguage, getLanguageService } from './service';
+import {
+    CSSDocument,
+    CSSDocumentBase,
+    CSSLanguageServices,
+    getLanguage,
+    getLanguageService
+} from '@sveltejs/diagnostics/css';
 import { GlobalVars } from './global-vars';
 import { getIdClassCompletion } from './features/getIdClassCompletion';
-import { AttributeContext, getAttributeContextAtPosition } from '../../lib/documents/parseHtml';
+import { AttributeContext, getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 import { StyleAttributeDocument } from './StyleAttributeDocument';
 import { getDocumentContext } from '../documentContext';
 import { FoldingRange, FoldingRangeKind } from 'vscode-languageserver-types';

@@ -1,6 +1,6 @@
 import { DocumentSymbol, Range, SymbolInformation, SymbolKind } from 'vscode-languageserver';
 import { Document } from '../../../lib/documents';
-import { isInTag } from '../../../lib/documents/utils';
+import { isInTag } from '@sveltejs/diagnostics/documents';
 import { isBeforeOrEqualToPosition } from '../../../utils';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
 import { TsApiAccess } from '../TsApiService';

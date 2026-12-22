@@ -3,13 +3,12 @@ import { CompletionItem, CompletionItemKind, CompletionList } from 'vscode-langu
 import { Document, DocumentManager } from '../../../../src/lib/documents';
 import { LSConfigManager } from '../../../../src/ls-config';
 import { CSSPlugin } from '../../../../src/plugins';
-import { CSSDocument } from '../../../../src/plugins/css/CSSDocument';
+import { CSSDocument, createLanguageServices } from '@sveltejs/diagnostics/css';
 import {
     collectSelectors,
     NodeType,
     CSSNode
 } from '../../../../src/plugins/css/features/getIdClassCompletion';
-import { createLanguageServices } from '../../../../src/plugins/css/service';
 import { pathToUrl } from '../../../../src/utils';
 
 describe('getIdClassCompletion', () => {

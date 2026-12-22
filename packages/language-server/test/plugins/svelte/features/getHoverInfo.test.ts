@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import { Position } from 'vscode-languageserver';
 import { getHoverInfo } from '../../../../src/plugins/svelte/features/getHoverInfo';
-import { SvelteDocument } from '../../../../src/plugins/svelte/SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { documentation, SvelteTag } from '../../../../src/plugins/svelte/features/SvelteTags';
 import { Document } from '../../../../src/lib/documents';
 import { getModifierData } from '../../../../src/plugins/svelte/features/getModifierData';

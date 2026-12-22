@@ -56,7 +56,7 @@ import {
     isInReactiveStatement,
     isReactiveStatement
 } from './utils';
-import { getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
+import { getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 
 const VIRTUAL_SUFFIX = '_virtual__';
 const SVELTE_EXT_LENGTH = '.svelte'.length;

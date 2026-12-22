@@ -1,12 +1,12 @@
 import { Stylesheet, TextDocument } from 'vscode-css-languageservice';
-import { Position } from 'vscode-languageserver';
+import { Position } from 'vscode-languageserver-types';
 import {
     mapObjWithRangeToOriginal,
     Document,
     DocumentMapper,
     ReadableDocument,
     TagInformation
-} from '../../lib/documents';
+} from '../documents';
 import { CSSLanguageServices, getLanguage, getLanguageService } from './service';
 
 export interface CSSDocumentBase extends DocumentMapper, TextDocument {

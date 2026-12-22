@@ -21,7 +21,7 @@ import {
     ExtractComponentArgs,
     extractComponentCommand
 } from '../../../../src/plugins/svelte/features/getCodeActions/getRefactorings';
-import { SvelteDocument } from '../../../../src/plugins/svelte/SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { pathToUrl } from '../../../../src/utils';
 
 describe('SveltePlugin#getCodeAction', () => {

@@ -6,7 +6,7 @@ import {
     updateRelativeImport,
     getWordAt,
     isInsideMoustacheTag
-} from '../../../src/lib/documents/utils';
+} from '@sveltejs/diagnostics/documents';
 import { Position } from 'vscode-languageserver';
 
 describe('document/utils', () => {
