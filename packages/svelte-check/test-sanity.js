@@ -21,6 +21,8 @@ try {
     writeFileSync(path.join(workspace, 'tsconfig.json'), 'not JSON');
     writeFileSync(path.join(workspace, 'index.ts'), 'invalid typescript');
     assert.match(check(0), /COMPLETED 1 FILES 0 ERRORS 0 WARNINGS/);
+    // Vite reads tsconfig.json when bundling the custom config tested below.
+    rmSync(path.join(workspace, 'tsconfig.json'));
 
     writeFileSync(component, '<img src="photo.png"><style>img { coloor: red }</style>');
     const output = check(1, '--fail-on-warnings');
