@@ -290,7 +290,7 @@ export function convertHtmlxToJsx(
                 pendingTsDirective = undefined;
             }
 
-            if (isParameter(prop, parent)) stores.declare(node);
+            if (isParameter(prop, parent)) stores.declare(node as import('estree').Pattern);
 
             try {
                 rewriteNodeCommentImports(node as BaseNode);
