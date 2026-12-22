@@ -323,6 +323,8 @@ const declarationFixtures = {
 `,
     'src/Generic.svelte': `<script lang="ts" generics="T extends { id: string }, K extends keyof T = keyof T">
     let { items, key }: { items: T[]; key: K } = $props();
+    let count = $derived(items.length);
+    export { count };
 </script>
 
 {#each items as item}{item[key]}{/each}
@@ -565,8 +567,9 @@ export function check(internals: ComponentInternals, target: HTMLElement) {
     expect<Equal<(typeof card.$$slot_def)['footer'], { size: Size }>>();
     expect<Equal<IsAny<ComponentProps<typeof Card>>, false>>();
 
-    // generic constraints
-    Generic(internals, { items: [{ id: 'a', n: 1 }], key: 'n' });
+    // generic constraints and named runes exports without legacy accessors
+    const generic = Generic(internals, { items: [{ id: 'a', n: 1 }], key: 'n' });
+    expect<Equal<typeof generic.count, number>>();
     // @ts-expect-error T extends { id: string }
     Generic(internals, { items: [{ id: 1 }], key: 'id' });
     // @ts-expect-error K extends keyof T
