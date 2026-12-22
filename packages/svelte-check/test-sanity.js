@@ -59,6 +59,8 @@ try {
     assert.match(check(0), /COMPLETED 2 FILES/);
     assert.match(check(0, page), /COMPLETED 1 FILES/);
     assert.match(check(0, 'src/**/*.svelte'), /COMPLETED 1 FILES/);
+    assert.match(check(0, 'src/**'), /COMPLETED 1 FILES/);
+    assert.match(check(0, '{,**}/+page.svelte'), /COMPLETED 1 FILES/);
     assert.match(check(0, 'src', page, '*.svelte'), /COMPLETED 2 FILES/);
 
     // A nested negation can re-include a directory, but not a file under an excluded parent.

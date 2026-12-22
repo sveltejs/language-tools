@@ -1,6 +1,6 @@
 # svelte-check
 
-Check Svelte 5 components for Svelte compiler errors and warnings (including accessibility and unused selectors) and CSS diagnostics. No TypeScript installation or tsconfig is required.
+Check Svelte 5 components for Svelte compiler errors and warnings (including accessibility and unused selectors) and CSS diagnostics. Requires Node.js 24 or newer. No TypeScript installation or tsconfig is required.
 
 ```sh
 pnpm add -D svelte-check

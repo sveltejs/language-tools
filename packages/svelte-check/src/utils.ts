@@ -1,7 +1,15 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import {
+    basename,
+    dirname,
+    isAbsolute,
+    join,
+    matchesGlob,
+    relative,
+    resolve,
+    sep
+} from 'node:path';
 import ignore, { type Ignore } from 'ignore';
-import { Minimatch } from 'minimatch';
 
 function localPath(root: string, file: string) {
     return relative(root, file).split(sep).join('/');
@@ -61,12 +69,24 @@ function gitIgnored(roots: Set<string>) {
     };
 }
 
-/** Share input selection and directory pruning between the scanner and chokidar. */
+// matchesGlob only matches complete paths. For directories, match the prefix
+// up to this depth. A globstar can absorb any number of remaining directories.
+function matches(path: string, glob: string, directory: boolean) {
+    if (!directory) return matchesGlob(path, glob);
+    // Brace expansion can introduce a globstar or change the number of segments.
+    if (glob.includes('{') && (glob.includes('**') || /\{[^}]*\//.test(glob))) return true;
+    const depth = path.split('/').length;
+    const parts = glob.split('/');
+    const prefix = parts.slice(0, depth);
+    return prefix.includes('**') || (depth < parts.length && matchesGlob(path, prefix.join('/')));
+}
+
+/** Resolve literal paths once so watch mode can rediscover them after deletion. */
 export function selectFiles(cwd: string, inputs: string[], patterns: string[]) {
     const files = new Set<string>();
-    const directories = new Map<string, Minimatch[]>();
+    const directories = new Map<string, string[]>();
     const project = repositoryRoot(cwd);
-    const matches = patterns.map((pattern) => {
+    const excludes = patterns.map((pattern) => {
         const anywhere = pattern.startsWith('**');
         const part = pattern.replace(/^\*\*|\*\*$/g, '');
         if (part.includes('*')) {
@@ -90,12 +110,8 @@ export function selectFiles(cwd: string, inputs: string[], patterns: string[]) {
         }
         let base = dirname(path);
         while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
-        const glob = new Minimatch(localPath(base, path), {
-            magicalBraces: true,
-            nonegate: true,
-            nocomment: true
-        });
-        if (!glob.hasMagic()) throw new Error(`Path not found: ${input}`);
+        const glob = localPath(base, path);
+        if (!/[*?]|\[.+?\]|\{.+?\}|[+@!]\(/.test(glob)) throw new Error(`Path not found: ${input}`);
         const root = realpathSync.native(base);
         const globs = directories.get(root);
         if (!globs) directories.set(root, [glob]);
@@ -111,23 +127,7 @@ export function selectFiles(cwd: string, inputs: string[], patterns: string[]) {
     }
     const excluded = gitIgnored(boundaries);
 
-    function selected(file: string, directory: boolean) {
-        if (!directory && !file.endsWith('.svelte')) return false;
-        if (files.has(file)) return true;
-        for (const [root, globs] of directories) {
-            const relative = localPath(root, file);
-            if (
-                !relative ||
-                (inside(relative) &&
-                    (!globs.length || globs.some((glob) => glob.match(relative, directory))))
-            )
-                return true;
-        }
-        return false;
-    }
-
     function ignored(file: string, directory: boolean) {
-        if (!selected(file, directory)) return true;
         if (
             directory &&
             file !== cwd &&
@@ -135,28 +135,67 @@ export function selectFiles(cwd: string, inputs: string[], patterns: string[]) {
         )
             return true;
         const path = localPath(cwd, file) + (directory ? '/' : '');
-        return matches.some((match) => match(path)) || excluded(file, directory);
+        return excludes.some((match) => match(path)) || excluded(file, directory);
     }
 
-    const visited = new Set<string>();
-    function* scan(path: string): Generator<string> {
-        if (visited.has(path)) return;
-        visited.add(path);
-        for (const entry of readdirSync(path, { withFileTypes: true })) {
-            const file = join(path, entry.name);
-            if (ignored(file, entry.isDirectory())) continue;
-            if (entry.isDirectory()) yield* scan(file);
-            else if (entry.isFile()) yield file;
+    // A literal file can disappear along with its containing directory. Watch
+    // the path back to the working directory so we see it being recreated.
+    const parents = new Set<string>();
+    for (const root of roots) {
+        if (root === cwd || ignored(root, directories.has(root))) continue;
+        let dir = dirname(root);
+        parents.add(dir);
+        while (dir !== cwd && inside(localPath(cwd, dir))) {
+            dir = dirname(dir);
+            parents.add(dir);
         }
     }
-    function* findFiles() {
+
+    function selected(file: string, directory: boolean) {
+        if (!directory && !file.endsWith('.svelte')) return false;
+        if (files.has(file)) return !ignored(file, directory);
+        for (const [root, globs] of directories) {
+            const path = localPath(root, file);
+            if (!inside(path)) continue;
+            if (!path || !globs.length || globs.some((glob) => matches(path, glob, directory))) {
+                return !ignored(file, directory);
+            }
+        }
+        return false;
+    }
+
+    function findFiles(watchDirectory?: (path: string) => void) {
+        const found = new Set<string>();
+        const visited = new Set<string>();
+        function scan(dir: string) {
+            if (visited.has(dir)) return;
+            visited.add(dir);
+            watchDirectory?.(dir);
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const file = join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    if (selected(file, true)) scan(file);
+                } else if (entry.isFile() && selected(file, false)) {
+                    found.add(file);
+                }
+            }
+        }
+
+        if (watchDirectory) parents.forEach(watchDirectory);
         for (const root of roots) {
             if (ignored(root, directories.has(root))) continue;
-            if (files.has(root)) yield root;
-            else yield* scan(root);
+            const stat = lstatSync(root, { throwIfNoEntry: false });
+            if (files.has(root)) {
+                if (stat?.isFile()) found.add(root);
+            } else if (stat?.isDirectory()) {
+                scan(root);
+            }
         }
+        return found;
     }
-    // Watch parents so removing and recreating an input doesn't stop the watcher.
-    const watchRoots = new Set(roots.map((root) => (root === cwd ? root : dirname(root))));
-    return { watchRoots, ignored, findFiles };
+    return {
+        findFiles,
+        selected: (file: string, directory: boolean) =>
+            (directory && parents.has(file)) || selected(file, directory)
+    };
 }

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 
@@ -16,7 +16,8 @@ async function testWatch() {
             '--watch',
             '--output',
             'machine',
-            '{ignored,[0-9]}.svelte'
+            '{ignored,[0-9]}.svelte',
+            'src/**/*.svelte'
         ],
         {
             cwd,
@@ -41,9 +42,22 @@ async function testWatch() {
             writeFileSync(path.join(cwd, `${i}.svelte`), '<img src="x">');
         }
         await report('10 FILES 0 ERRORS 10 WARNINGS');
-        writeFileSync(path.join(cwd, '0.svelte'), '<p>ok</p>');
+        writeFileSync(path.join(cwd, '0.tmp'), '<p>ok</p>');
+        renameSync(path.join(cwd, '0.tmp'), path.join(cwd, '0.svelte'));
         await report('10 FILES 0 ERRORS 9 WARNINGS');
+        // The first report for a batch must not retain the deleted file's diagnostics.
         rmSync(path.join(cwd, '1.svelte'));
+        writeFileSync(path.join(cwd, '0.svelte'), '<p>updated</p>');
+        await report('9 FILES 0 ERRORS 8 WARNINGS');
+
+        // Moving a directory need not produce events for the files inside it.
+        const dir = path.join(cwd, 'src');
+        const other = path.join(cwd, 'other');
+        mkdirSync(other);
+        writeFileSync(path.join(other, 'Child.svelte'), '<p>{</p>');
+        renameSync(other, dir);
+        await report('10 FILES 1 ERRORS 8 WARNINGS');
+        renameSync(dir, other);
         await report('9 FILES 0 ERRORS 8 WARNINGS');
     } finally {
         child.kill();
