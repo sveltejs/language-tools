@@ -14,7 +14,7 @@ import {
 } from '../../../lib/documents';
 import { Logger } from '../../../logger';
 import { CompilerWarningsSettings } from '../../../ls-config';
-import { getLastPartOfPath, moveRangeStartToEndIfNecessary } from '../../../utils';
+import { getLastPartOfPath, isPositionEqual, moveRangeStartToEndIfNecessary } from '../../../utils';
 import { SvelteDocument, TranspileErrorSource } from '../SvelteDocument';
 
 /**
@@ -52,6 +52,9 @@ export async function getDiagnostics(
                 diagnostic.severity = DiagnosticSeverity.Error;
                 // Only script and style preprocessors have a tag to point at.
                 if (diagnostic.source === 'svelte') diagnostic.data = { positionUnknown: true };
+                if (diagnostic.source === 'svelte(style)') {
+                    diagnostic.data = getStyleErrorData(error, document);
+                }
             }
         } else {
             Logger.error('Preprocessing failed');
@@ -121,7 +124,7 @@ async function tryGetDiagnostics(
                 return result;
             })
             .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
-            .map((diag) => adjustMappings(diag, document))
+            .map((diag) => adjustMappings(diag, document, mode))
             .filter((diag) =>
                 isNoFalsePositive(
                     diag,
@@ -134,7 +137,7 @@ async function tryGetDiagnostics(
     } catch (err) {
         return createParserErrorDiagnostic(err, document, mode)
             .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
-            .map((diag) => adjustMappings(diag, document));
+            .map((diag) => adjustMappings(diag, document, mode));
     }
 }
 
@@ -245,6 +248,41 @@ function getConfigLoadErrorDiagnostics(error: any, configSource?: 'svelte' | 'vi
             source: 'svelte'
         }
     ];
+}
+
+/** Less reports a 1-based line and 0-based column. Vite wraps these in `loc`. */
+function getStyleErrorData(error: any, document: Document) {
+    const file = error.loc?.file ?? error.filename;
+    const { line, column } = error.loc ?? error;
+    if (
+        typeof file !== 'string' ||
+        !Number.isInteger(line) ||
+        line < 1 ||
+        !Number.isInteger(column) ||
+        column < 0
+    )
+        return;
+
+    // vitePreprocess gives the component's own style a virtual filename.
+    const name = getLastPartOfPath(file);
+    const component = getLastPartOfPath(document.getFilePath() || '');
+    if (name !== component && !name.startsWith(`${component}.vite-preprocess.`)) {
+        return { displayLocation: { file, line: line - 1, character: column } };
+    }
+
+    const start = document.styleInfo!.startPos;
+    const position = {
+        line: start.line + line - 1,
+        character: column + (line === 1 ? start.character : 0)
+    };
+    // Injected code (e.g. Vite's additionalData) can push the error past the style block.
+    if (
+        !isInTag(position, document.styleInfo) ||
+        !isPositionEqual(position, document.positionAt(document.offsetAt(position)))
+    ) {
+        return { positionUnknown: true };
+    }
+    return { displayLocation: position };
 }
 
 /**
@@ -408,7 +446,23 @@ function isNoFalsePositive(
 /**
  * Some mappings might be invalid. Try to catch these cases here.
  */
-function adjustMappings(diag: Diagnostic, doc: Document): Diagnostic {
+function adjustMappings(diag: Diagnostic, doc: Document, mode: 'editor' | 'cli'): Diagnostic {
+    const unusedSelector =
+        diag.code === 'css-unused-selector' || diag.code === 'css_unused_selector';
+    // Keep the fallback range for LSP and machine output, but don't point at unrelated source.
+    if (mode === 'cli' && !diag.data?.positionUnknown) {
+        const { start, end } = diag.range;
+        if (
+            start.line < 0 ||
+            start.character < 0 ||
+            (unusedSelector && doc.styleInfo && !isInTag(start, doc.styleInfo))
+        ) {
+            diag.data = { positionUnknown: true };
+        } else if (end.line < 0 || end.character < 0) {
+            // Moving the start to a clamped end below would discard a valid mapping.
+            diag.data = { displayLocation: start };
+        }
+    }
     if (diag.range.start.character < 0) {
         diag.range.start.character = 0;
     }
@@ -423,11 +477,7 @@ function adjustMappings(diag: Diagnostic, doc: Document): Diagnostic {
     }
     diag.range = moveRangeStartToEndIfNecessary(diag.range);
 
-    if (
-        (diag.code === 'css-unused-selector' || diag.code === 'css_unused_selector') &&
-        doc.styleInfo &&
-        !isInTag(diag.range.start, doc.styleInfo)
-    ) {
+    if (unusedSelector && doc.styleInfo && !isInTag(diag.range.start, doc.styleInfo)) {
         diag.range.start = (doc.styleInfo as TagInformation).startPos;
         diag.range.end = diag.range.start;
     }

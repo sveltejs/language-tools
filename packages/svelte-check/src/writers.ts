@@ -1,3 +1,4 @@
+import { relative } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import pc from 'picocolors';
 import { Writable } from 'stream';
@@ -89,13 +90,27 @@ export class HumanFriendlyWriter implements Writer {
             group.count++;
 
             // Keep the entire relative file:line:column together for terminal links.
-            const { line, character } = range.start;
+            const point = diagnostic.data?.displayLocation;
+            const { line, character } = point ?? range.start;
             let location = filename;
-            if (!diagnostic.data?.positionUnknown) {
+            if (point?.file) {
+                const file = stripVTControlCharacters(relative(process.cwd(), point.file));
+                location = `${file}:${line + 1}:${character + 1} (via ${filename})`;
+            } else if (!diagnostic.data?.positionUnknown) {
                 location += `:${line + 1}:${character + 1}`;
                 if ((error || this.isVerbose) && text) {
                     lines ??= text.split(/\r\n?|\n/);
-                    if (lines[line]) location += excerpt(lines[line], range);
+                    // Only the compiler strips the BOM before calculating positions.
+                    const sourceLine =
+                        source === 'svelte' && line === 0
+                            ? lines[0].replace(/^\uFEFF/, '')
+                            : lines[line];
+                    if (sourceLine) {
+                        location += excerpt(
+                            sourceLine,
+                            point ? { start: point, end: point } : range
+                        );
+                    }
                 }
             }
             const locations = group.locations.get(description) ?? [];
