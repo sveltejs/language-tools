@@ -1,6 +1,6 @@
 import { Diagnostic } from 'vscode-languageserver';
 import { Document } from '../../../lib/documents';
-import { isRangeInTag } from '../../../lib/documents/utils';
+import { isRangeInTag } from '@sveltejs/diagnostics/documents';
 import { dedupeBy } from '../utils';
 import { replaceGeneratedNames } from './generatedNames';
 import type { VirtualCodeRelocation } from './virtualCodeDiagnostics';

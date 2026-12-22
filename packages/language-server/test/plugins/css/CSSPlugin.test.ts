@@ -16,7 +16,7 @@ import {
 import { DocumentManager, Document } from '../../../src/lib/documents';
 import { CSSPlugin } from '../../../src/plugins';
 import { LSConfigManager } from '../../../src/ls-config';
-import { createLanguageServices } from '../../../src/plugins/css/service';
+import { createLanguageServices } from '@sveltejs/diagnostics/css';
 import { pathToUrl } from '../../../src/utils';
 import { FileType, LanguageServiceOptions } from 'vscode-css-languageservice';
 

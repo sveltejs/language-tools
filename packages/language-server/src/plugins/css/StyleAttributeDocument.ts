@@ -1,6 +1,6 @@
 import { Stylesheet } from 'vscode-css-languageservice';
 import { Position } from 'vscode-languageserver';
-import { CSSLanguageServices, getLanguageService } from './service';
+import { CSSLanguageServices, getLanguageService } from '@sveltejs/diagnostics/css';
 import { Document, DocumentMapper, ReadableDocument } from '../../lib/documents';
 
 const PREFIX = '__ {';

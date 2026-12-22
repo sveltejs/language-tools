@@ -36,10 +36,9 @@ import {
 } from '../interfaces';
 import { executeCommand, getCodeActions } from './features/getCodeActions';
 import { getCompletions } from './features/getCompletions';
-import { getDiagnostics } from './features/getDiagnostics';
+import { getDiagnostics, SvelteCompileResult, SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { getHoverInfo } from './features/getHoverInfo';
 import { getSelectionRange } from './features/getSelectionRanges';
-import { SvelteCompileResult, SvelteDocument } from './SvelteDocument';
 import { TemplateAstLoader } from './TemplateASTLoader';
 import { collectSvelteBlockFolding } from './features/getSvelteBlockFolding';
 import { getSvelteDocumentHighlight } from './features/getSvelteDocumentHighlight';

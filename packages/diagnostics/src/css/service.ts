@@ -6,7 +6,7 @@ import {
     ICSSDataProvider,
     LanguageServiceOptions
 } from 'vscode-css-languageservice';
-import { pseudoClass } from './features/svelte-selectors';
+import { pseudoClass } from './svelte-selectors';
 
 const customDataProvider: ICSSDataProvider = {
     providePseudoClasses() {

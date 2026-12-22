@@ -8,7 +8,7 @@ import {
     InlayHintLabelPart
 } from 'vscode-languageserver-types';
 import { Document, isInTag, mapLocationToOriginal } from '../../../lib/documents';
-import { getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
+import { getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 import { InlayHintProvider } from '../../interfaces';
 import { DocumentSnapshot, SvelteDocumentSnapshot } from '../DocumentSnapshot';
 import { LSAndTSDocResolver } from '../LSAndTSDocResolver';

@@ -19,7 +19,7 @@ import {
     positionAt
 } from '../../../../lib/documents';
 import { getIndent, pathToUrl } from '../../../../utils';
-import { ITranspiledSvelteDocument, SvelteDocument } from '../../SvelteDocument';
+import { ITranspiledSvelteDocument, SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import ts from 'typescript';
 // estree does not have start/end in their public Node interface,
 // but the AST returned by svelte/compiler does. Type as any as a workaround.

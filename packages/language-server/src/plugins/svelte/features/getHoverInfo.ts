@@ -1,8 +1,8 @@
 import { Hover, Position } from 'vscode-languageserver';
-import { SvelteDocument } from '../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { documentation, SvelteTag, getLatestOpeningTag } from './SvelteTags';
 import { Document } from '../../../lib/documents';
-import { AttributeContext, getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
+import { AttributeContext, getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 import { attributeCanHaveEventModifier, inStyleOrScript } from './utils';
 import { getModifierData } from './getModifierData';
 

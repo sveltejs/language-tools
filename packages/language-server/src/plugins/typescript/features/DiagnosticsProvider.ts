@@ -37,7 +37,7 @@ import {
 import { LSConfigManager } from '../../../ls-config';
 import { isAttributeName, isEventHandler } from '../svelte-ast-utils';
 import { internalHelpers } from 'svelte2tsx';
-import { getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
+import { getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 import { adjustMessage } from '../../typescript-go/middleware/diagnostics';
 
 export enum DiagnosticCode {

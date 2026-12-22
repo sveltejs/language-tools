@@ -1,6 +1,7 @@
 {
     "references": [
         { "path": "./packages/load-config" },
+        { "path": "./packages/diagnostics" },
         { "path": "./packages/language-server" },
         { "path": "./packages/svelte-vscode" },
         { "path": "./packages/typescript-content-mapper" }

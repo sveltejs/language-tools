@@ -1,21 +1,18 @@
 import {
-    CancellationToken,
     CodeDescription,
     Diagnostic,
     DiagnosticSeverity,
     Position,
     Range
-} from 'vscode-languageserver';
-import {
-    Document,
-    isInTag,
-    mapObjWithRangeToOriginal,
-    TagInformation
-} from '../../../lib/documents';
-import { Logger } from '../../../logger';
-import { CompilerWarningsSettings } from '../../../ls-config';
-import { getLastPartOfPath, moveRangeStartToEndIfNecessary } from '../../../utils';
-import { SvelteDocument, TranspileErrorSource } from '../SvelteDocument';
+} from 'vscode-languageserver-types';
+import { Document, isInTag, mapObjWithRangeToOriginal, TagInformation } from '../documents';
+import { Logger } from '../logger';
+import { getLastPartOfPath, moveRangeStartToEndIfNecessary } from '../utils';
+import { SvelteDocument, TranspileErrorSource } from './SvelteDocument';
+
+export type CompilerWarningsSettings = Record<string, 'ignore' | 'error'>;
+
+type CancellationToken = { readonly isCancellationRequested: boolean };
 
 /**
  * Returns diagnostics from the svelte compiler.

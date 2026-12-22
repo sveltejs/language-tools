@@ -75,6 +75,11 @@ try {
         `export default { preprocess: { markup() { throw new Error('Markup failed') } } }`
     );
     assert.match(check(1, '--config', 'custom.mjs', '--threshold', 'error'), /Markup failed/);
+
+    // Invalid explicit configs must not silently fall back to a parent or default config.
+    assert.match(check(1, '--config', 'src'), /Expected a config file/);
+    writeFileSync(path.join(workspace, 'svelte.config.mjs'), 'throw null;');
+    assert.match(check(1, '--config', 'svelte.config.mjs'), /Failed to load/);
 } finally {
     rmSync(workspace, { recursive: true, force: true });
 }

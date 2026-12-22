@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import { Position, SelectionRange } from 'vscode-languageserver';
 import { Document } from '../../../../src/lib/documents';
 import { getSelectionRange } from '../../../../src/plugins/svelte/features/getSelectionRanges';
-import { SvelteDocument } from '../../../../src/plugins/svelte/SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 
 describe('SveltePlugin#getSelectionRange', () => {
     const CURSOR = '|';

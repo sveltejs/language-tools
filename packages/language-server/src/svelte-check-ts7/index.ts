@@ -20,5 +20,4 @@ export type {
     SvelteCheckTs7CliProject
 } from './cli';
 export { SvelteCheckTs7Error, CONTENT_MAPPER_PACKAGE } from './infrastructure';
-// for svelte-check's output, which both paths share
-export { offsetAt } from '../lib/documents/utils';
+export { offsetAt } from '@sveltejs/diagnostics/documents';

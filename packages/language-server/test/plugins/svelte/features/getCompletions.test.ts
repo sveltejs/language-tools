@@ -2,7 +2,7 @@ import * as assert from 'assert';
 import { EOL } from 'os';
 import { Position } from 'vscode-languageserver';
 import { getCompletions } from '../../../../src/plugins/svelte/features/getCompletions';
-import { SvelteDocument } from '../../../../src/plugins/svelte/SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 import { Document } from '../../../../src/lib/documents';
 import { getModifierData } from '../../../../src/plugins/svelte/features/getModifierData';
 

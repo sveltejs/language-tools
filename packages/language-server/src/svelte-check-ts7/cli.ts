@@ -1,6 +1,6 @@
 import type { Diagnostic } from 'vscode-languageserver';
 import type { Document } from '../lib/documents';
-import { toRange } from '../lib/documents/utils';
+import { toRange } from '@sveltejs/diagnostics/documents';
 import {
     TsgoDiagnosticCode,
     transformDiagnostics

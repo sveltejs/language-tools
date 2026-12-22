@@ -10,7 +10,7 @@ import {
 } from 'vscode-languageserver';
 import { isRangeInTag, TagInformation, updateRelativeImport } from '../../../../lib/documents';
 import { pathToUrl } from '../../../../utils';
-import { SvelteDocument } from '../../SvelteDocument';
+import { SvelteDocument } from '@sveltejs/diagnostics/svelte';
 
 export interface ExtractComponentArgs {
     uri: string;

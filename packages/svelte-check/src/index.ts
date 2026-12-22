@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync, watch, type FSWatcher } from 'node:fs';
 import { join } from 'node:path';
 import { URI } from 'vscode-uri';
-import { createComponentChecker } from 'svelte-language-server/component-diagnostics';
+import { createComponentChecker } from '@sveltejs/diagnostics';
 import { parseOptions } from './options';
 import { exitAfterFlush, getExitCode, instantiateWriter, writeDiagnostics } from './output';
 import { selectFiles } from './utils';
@@ -15,7 +15,7 @@ parseOptions(async (opts) => {
 
     try {
         const workspace = realpathSync.native(process.cwd());
-        const check = createComponentChecker({ ...opts, workspace });
+        const check = createComponentChecker(opts);
         const results = new Map<string, Awaited<ReturnType<typeof check>>>();
         const report = () => writeDiagnostics(URI.file(workspace), writer, [...results.values()]);
         const { findFiles, selected } = selectFiles(workspace, opts.inputs, opts.filePathsToIgnore);

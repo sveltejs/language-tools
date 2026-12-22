@@ -9,7 +9,7 @@ import { FileSystemProvider } from '../lib/FileSystemProvider';
 import { Logger } from '../logger';
 import { LSConfigManager } from '../ls-config';
 import { CSSPlugin } from '../plugins/css/CSSPlugin';
-import { createLanguageServices } from '../plugins/css/service';
+import { createLanguageServices } from '@sveltejs/diagnostics/css';
 import { PluginHost } from '../plugins/PluginHost';
 import { SveltePlugin } from '../plugins/svelte/SveltePlugin';
 import type { tsApiAsync } from '../plugins/typescript-go/types';

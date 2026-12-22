@@ -1,6 +1,6 @@
 import { CompletionItem, CompletionItemKind, CompletionList } from 'vscode-languageserver';
-import { AttributeContext } from '../../../lib/documents/parseHtml';
-import { CSSDocument } from '../CSSDocument';
+import { AttributeContext } from '@sveltejs/diagnostics/documents';
+import { CSSDocument } from '@sveltejs/diagnostics/css';
 
 export function getIdClassCompletion(
     cssDoc: CSSDocument,

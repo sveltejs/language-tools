@@ -3,11 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { Diagnostic, DiagnosticSeverity, Position } from 'vscode-languageserver';
 import { Document } from '../../../../src/lib/documents';
-import { getDiagnostics } from '../../../../src/plugins/svelte/features/getDiagnostics';
-import {
-    SvelteDocument,
-    TranspileErrorSource
-} from '../../../../src/plugins/svelte/SvelteDocument';
+import { getDiagnostics, SvelteDocument, TranspileErrorSource } from '@sveltejs/diagnostics/svelte';
 import { SvelteConfig } from '../../../../src/lib/documents/configLoader';
 import { CompilerWarningsSettings, LSConfigManager } from '../../../../src/ls-config';
 import { pathToUrl } from '../../../../src/utils';

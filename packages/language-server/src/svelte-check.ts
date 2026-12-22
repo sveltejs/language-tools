@@ -14,7 +14,7 @@ import {
     TypeScriptPlugin
 } from './plugins';
 import { FileSystemProvider } from './lib/FileSystemProvider';
-import { createLanguageServices } from './plugins/css/service';
+import { createLanguageServices } from '@sveltejs/diagnostics/css';
 import {
     DocumentSnapshot,
     JSOrTSDocumentSnapshot,

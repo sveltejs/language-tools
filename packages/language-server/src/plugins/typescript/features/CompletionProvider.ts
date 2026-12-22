@@ -26,7 +26,7 @@ import {
     mapRangeToOriginal,
     toRange
 } from '../../../lib/documents';
-import { AttributeContext, getAttributeContextAtPosition } from '../../../lib/documents/parseHtml';
+import { AttributeContext, getAttributeContextAtPosition } from '@sveltejs/diagnostics/documents';
 import { LSConfigManager } from '../../../ls-config';
 import { getRegExpMatches, modifyLines, pathToUrl } from '../../../utils';
 import { AppCompletionItem, AppCompletionList, CompletionsProvider } from '../../interfaces';

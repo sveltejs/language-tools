@@ -1,7 +1,7 @@
 import { FoldingRange, FoldingRangeKind } from 'vscode-languageserver-types';
 import { Document } from '../../lib/documents';
 import { Node } from 'vscode-html-languageservice';
-import { scanCommentWithinTextOrComment } from '../../lib/documents/parseHtml';
+import { scanCommentWithinTextOrComment } from '@sveltejs/diagnostics/documents';
 
 const COMMENT_START = '<!--';
 const regionRegex = /^\s*#(region\b)|(endregion\b)/;

@@ -66,7 +66,7 @@ import {
     ADD_MISSING_IMPORTS_CODE_ACTION_KIND,
     REMOVE_UNUSED_IMPORTS_CODE_ACTION_KIND
 } from './plugins/typescript/features/CodeActionsProvider';
-import { createLanguageServices } from './plugins/css/service';
+import { createLanguageServices } from '@sveltejs/diagnostics/css';
 import { FileSystemProvider } from './lib/FileSystemProvider';
 import { TemplateASTParseLoader } from './plugins/svelte/TemplateASTLoader';
 import {

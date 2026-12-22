@@ -41,7 +41,7 @@ import {
     FoldingRangeProvider,
     DocumentHighlightProvider
 } from '../interfaces';
-import { isInsideMoustacheTag, toRange } from '../../lib/documents/utils';
+import { isInsideMoustacheTag, toRange } from '@sveltejs/diagnostics/documents';
 import { isNotNullOrUndefined, possiblyComponent } from '../../utils';
 import { importPrettier } from '../../importPackage';
 import path from 'path';
