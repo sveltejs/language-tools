@@ -26,7 +26,13 @@ export class ImplicitStoreValues {
         }
     }
     public addReactiveDeclaration = this.reactiveDeclarations.push.bind(this.reactiveDeclarations);
-    public addImportStatement = this.importStatements.push.bind(this.importStatements);
+    public addImportStatement(node: ts.ImportClause | ts.ImportSpecifier) {
+        // Type-only imports don't provide a runtime value. Leave $name unresolved.
+        if (node.isTypeOnly || (this.ts.isImportSpecifier(node) && node.parent.parent.isTypeOnly)) {
+            return;
+        }
+        this.importStatements.push(node);
+    }
 
     constructor(
         private ts: TsFacade,
@@ -136,9 +142,22 @@ export class ImplicitStoreValues {
             return;
         }
 
-        const storeDeclarations = surroundWithIgnoreComments(
+        let storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames, str)
         );
+
+        // Only TypeScript knows whether an ordinary import resolves to a type-only export.
+        // Check it as a value outside the ignored store lookup, at the first unprotected use.
+        const mapper = this.spanMapGenerator;
+        if (mapper && !mapper.declarationMode) {
+            for (const name of storeNames) {
+                for (const [start, target] of this.accessedStores.get(name)) {
+                    if (target !== undefined) continue;
+                    storeDeclarations += `void ${mapper.mapGenerated(name, [start, start + name.length + 1])};`;
+                    break;
+                }
+            }
+        }
 
         str.appendRight(this.renderFunctionStart, storeDeclarations);
     }
@@ -182,7 +201,20 @@ export class ImplicitStoreValues {
                 if (directiveTarget !== undefined) {
                     // An ordinary check on the protected line lets TS consume a user's
                     // `@ts-expect-error` only if this or another check really fails.
-                    str.appendLeft(directiveTarget, `__sveltets_2_store_get(${storeName});`);
+                    // Defer the read: a callback can close over a store declared later.
+                    const check = `__sveltets_2_empty(() => __sveltets_2_store_get(${storeName}))`;
+                    switch (directiveTarget.kind) {
+                        case 'statement':
+                            str.appendLeft(directiveTarget.start, `${check};`);
+                            break;
+                        case 'property':
+                            str.appendLeft(directiveTarget.start, `...${check}, `);
+                            break;
+                        case 'expression':
+                            str.appendRight(directiveTarget.start, `(${check}, `);
+                            str.prependLeft(directiveTarget.end, ')');
+                            break;
+                    }
                     continue;
                 }
                 checks += mapper.expectDiagnostic(

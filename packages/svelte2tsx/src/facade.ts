@@ -19,6 +19,7 @@ export const facadeMembers = [
     'isElementAccessExpression',
     'isEnumDeclaration',
     'isExportDeclaration',
+    'isExpression',
     'isExpressionStatement',
     'isForInStatement',
     'isForOfStatement',

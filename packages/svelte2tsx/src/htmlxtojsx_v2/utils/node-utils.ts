@@ -1,7 +1,12 @@
 import { Node } from 'estree-walker';
 import MagicString from 'magic-string';
-import { BaseDirective } from '../../interfaces';
-import { mapGenerated, SpanMapFeature, SpanMapGenerator } from '../../utils/spanMap';
+import { BaseDirective, BaseNode } from '../../interfaces';
+import {
+    hasTsDirective,
+    mapGenerated,
+    SpanMapFeature,
+    SpanMapGenerator
+} from '../../utils/spanMap';
 
 /**
  * A transformation array consists of three types:
@@ -334,9 +339,15 @@ export function withTrailingPropertyAccess(originalText: string, position: numbe
 
 export function rangeWithTrailingPropertyAccess(
     originalText: string,
-    node: { start: number; end: number }
+    node: BaseNode,
+    spanMapGenerator?: SpanMapGenerator
 ): [start: number, end: number] {
-    return [node.start, withTrailingPropertyAccess(originalText, node.end)];
+    // Keep a directive inside `attr={ ... }` together with its expression.
+    const start =
+        spanMapGenerator && node.leadingComments?.length && hasTsDirective(originalText, node.start)
+            ? node.leadingComments[0].start
+            : node.start;
+    return [start, withTrailingPropertyAccess(originalText, node.end)];
 }
 
 export function unwrapTypescriptNode(node: any) {
