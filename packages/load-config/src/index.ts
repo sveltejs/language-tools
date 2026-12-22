@@ -42,7 +42,7 @@ interface ViteModule {
     }>;
 }
 
-const cache = new Map<string, Promise<LoadConfigResult>>();
+let cache = new Map<string, Promise<LoadConfigResult>>();
 
 /**
  * This function encapsulates the import call in a way
@@ -72,7 +72,7 @@ const dynamicImport = new Function('modulePath', 'return import(modulePath)') as
  * stays in memory (Node has no way to unload it), and files a config imports are not evaluated again.
  * `vite.config`s are bundled again by Vite on every load anyway.
  */
-export function loadConfig(
+export async function loadConfig(
     dirOrFile: string,
     {
         traverse = true,
@@ -80,25 +80,32 @@ export function loadConfig(
         version
     }: { traverse?: boolean; clearCache?: boolean; version?: string } = {}
 ): Promise<LoadConfigResult> {
+    if (clearCache && version === undefined) cache = new Map();
+    // Keep in-flight traversals on their original cache when another caller clears it.
+    const lookups = version === undefined ? cache : undefined;
     const resolved = path.resolve(dirOrFile);
-    if (version !== undefined) {
-        return isFile(resolved)
-            ? loadConfigFromFile(resolved, version)
-            : loadConfigUncached(resolved, traverse, version);
+    let current = resolved;
+
+    while (true) {
+        // Cache only what is in this directory, never a result inherited from a parent.
+        let loading = lookups?.get(current);
+        if (!loading) {
+            loading =
+                current === resolved && isFile(current)
+                    ? loadConfigFromFile(current, version)
+                    : loadConfigFromDirectory(current, version);
+            lookups?.set(current, loading);
+        }
+        const result = await loading;
+        if (result && !isLoadedConfig(result) && lookups?.get(current) === loading) {
+            lookups.delete(current);
+        }
+        if (result || !traverse) return result;
+
+        const parent = path.dirname(current);
+        if (parent === current) return undefined;
+        current = parent;
     }
-
-    if (clearCache) cache.clear();
-
-    const cached = cache.get(resolved);
-    if (cached) {
-        return cached;
-    }
-
-    const loading = isFile(resolved)
-        ? loadConfigFromFile(resolved)
-        : loadConfigUncached(resolved, traverse);
-    cache.set(resolved, loading);
-    return loading;
 }
 
 function isFile(filePath: string): boolean {
@@ -126,44 +133,6 @@ async function loadConfigFromFile(
     }
 
     return loadSvelteConfig(configFilePath, version);
-}
-
-async function loadConfigUncached(
-    dir: string,
-    traverse: boolean,
-    version?: string
-): Promise<LoadConfigResult> {
-    let currentDir = dir;
-    const dirs = [dir];
-
-    while (true) {
-        const result = await loadConfigFromDirectory(currentDir, version);
-        if (result) {
-            // with a `version`, nothing is cached (see `loadConfig`)
-            if (version === undefined) {
-                if (isLoadedConfig(result)) {
-                    // Cache the loaded config for all traversed directories
-                    for (const d of dirs) {
-                        cache.set(d, Promise.resolve(result));
-                    }
-                } else {
-                    cache.delete(dir);
-                }
-            }
-            return result;
-        }
-
-        if (!traverse) {
-            return undefined;
-        }
-
-        const parentDir = path.dirname(currentDir);
-        if (parentDir === currentDir) {
-            return undefined;
-        }
-        currentDir = parentDir;
-        dirs.push(currentDir);
-    }
 }
 
 async function loadConfigFromDirectory(dir: string, version?: string): Promise<LoadConfigResult> {
