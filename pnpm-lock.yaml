@@ -163,6 +163,12 @@ importers:
       chokidar:
         specifier: ^4.0.1
         version: 4.0.1
+      ignore:
+        specifier: ^5.3.2
+        version: 5.3.2
+      minimatch:
+        specifier: ^10.2.6
+        version: 10.2.6
       picocolors:
         specifier: ^1.0.0
         version: 1.1.1

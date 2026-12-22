@@ -29,6 +29,8 @@
         "@jridgewell/trace-mapping": "^0.3.25",
         "@sveltejs/load-config": "workspace:^",
         "chokidar": "^4.0.1",
+        "ignore": "^5.3.2",
+        "minimatch": "^10.2.6",
         "picocolors": "^1.0.0",
         "sade": "^1.7.4"
     },

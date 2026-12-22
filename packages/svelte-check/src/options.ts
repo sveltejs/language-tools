@@ -1,10 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import sade from 'sade';
-import { URI } from 'vscode-uri';
 
 export interface SvelteCheckCliOptions {
-    workspaceUri: URI;
+    inputs: string[];
     outputFormat: OutputFormat;
     watch: boolean;
     preserveWatchOutput: boolean;
@@ -17,12 +16,13 @@ export interface SvelteCheckCliOptions {
 }
 
 export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
-    const prog = sade('svelte-check', true)
-        .version(require('../../package.json').version) // ends up in dist/src, that's why we go two levels up
-        .option(
-            '--workspace',
-            'Path to your workspace. All subdirectories except node_modules and those listed in `--ignore` are checked. Defaults to current working directory.'
+    const prog = sade('svelte-check [paths...]')
+        .version(require('../../package.json').version)
+        .describe(
+            'Check Svelte files, directories or quoted globs. Defaults to the current directory. Respects .gitignore.'
         )
+        .example('src tests')
+        .example("'src/**/*.svelte'")
         .option(
             '--output',
             'What output format to use. Options are human, human-verbose, machine, machine-verbose.'
@@ -35,11 +35,11 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .option('--preserveWatchOutput', 'Do not clear the screen in watch mode', false)
         .option(
             '--config',
-            'Pass a path to a svelte.config or vite.config file. The path can be relative to the workspace path or absolute. Use this when your config file has a non-standard name or location.'
+            'Pass a path to a svelte.config or vite.config file. The path can be relative to the current directory or absolute. Use this when your config file has a non-standard name or location.'
         )
         .option(
             '--ignore',
-            'Files/folders to ignore - relative to workspace root, comma-separated, inside quotes. Example: `--ignore "dist,build"`'
+            'Files/folders to ignore - relative to the current directory, comma-separated, inside quotes. Example: `--ignore "dist,build"`'
         )
         .option(
             '--fail-on-warnings',
@@ -62,11 +62,10 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         // read by sade and preprocessor like sass
         .option('--color', 'Force enabling of color output', false)
         .option('--no-color', 'Force disabling of color output', false)
-        .action((opts) => {
-            const workspaceUri = URI.file(path.resolve(opts.workspace || '.'));
-            const config = getConfig(opts, workspaceUri.fsPath);
+        .action((first, opts) => {
+            const config = getConfig(opts, process.cwd());
             cb({
-                workspaceUri,
+                inputs: first === undefined ? ['.'] : [first, ...opts._].map(String),
                 outputFormat: getOutputFormat(opts),
                 watch: !!opts.watch,
                 preserveWatchOutput: !!opts.preserveWatchOutput,

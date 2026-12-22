@@ -35,10 +35,20 @@ Remove `--tsconfig`, `--no-tsconfig`, `--tsgo`, `--tsgo-experimental-api`, `--in
 
 ## Usage
 
--   `--workspace <directory>`: recursively scan `.svelte` files here (default: current directory), skipping hidden directories and `node_modules`. This is independent of tsconfig includes and excludes. For example, use `--workspace src` to avoid build output.
--   `--ignore "dist,build"`: skip workspace-relative path prefixes.
--   `--config <path>`: use an explicit Svelte or Vite config, relative to the workspace or absolute. Otherwise discover configuration per component.
--   `--watch`: recheck changed components. Restart after changing configuration or preprocessor dependencies. Use `--preserveWatchOutput` to keep previous output.
+```sh
+svelte-check                        # recursively check the current directory
+svelte-check src tests              # check multiple directories
+svelte-check 'src/**/*.svelte'      # quote globs to let the checker expand them
+svelte-check src/App.svelte         # check a single component
+```
+
+Pass files, directories and globs together. Each component is checked once. Existing paths are treated literally, including routes such as `src/routes/[id]/+page.svelte`. Use `svelte-check src` instead of `svelte-check --workspace src`.
+
+Discovery respects `.gitignore` (including nested files), skips hidden directories and `node_modules`, and is independent of tsconfig. Paths and output are relative to the current working directory.
+
+-   `--ignore "dist,build"`: skip additional path prefixes.
+-   `--config <path>`: use an explicit Svelte or Vite config for all inputs. Otherwise discover configuration per component.
+-   `--watch`: recheck changed components. Restart after changing `.gitignore`, configuration or preprocessor dependencies. Use `--preserveWatchOutput` to keep previous output.
 -   `--diagnostic-sources svelte,css`: select one or both checks.
 -   `--compiler-warnings "a11y_missing_attribute:error,css_unused_selector:ignore"`: treat specific compiler warnings as errors or ignore them.
 -   `--fail-on-warnings`: exit with status 1 for warnings as well as errors.

@@ -1,10 +1,11 @@
 import { watch } from 'chokidar';
-import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { normalize } from 'node:path';
 import { URI } from 'vscode-uri';
 import { createComponentChecker } from 'svelte-language-server/component-diagnostics';
 import { parseOptions } from './options';
 import { exitAfterFlush, getExitCode, instantiateWriter, writeDiagnostics } from './output';
-import { createIgnored, findFiles } from './utils';
+import { selectFiles } from './utils';
 
 parseOptions(async (opts) => {
     const writer = instantiateWriter(opts);
@@ -14,14 +15,18 @@ parseOptions(async (opts) => {
     };
 
     try {
-        const workspace = realpathSync(opts.workspaceUri.fsPath);
+        const workspace = realpathSync.native(process.cwd());
         const check = createComponentChecker({ ...opts, workspace });
         const results = new Map<string, Awaited<ReturnType<typeof check>>>();
         const report = () => writeDiagnostics(URI.file(workspace), writer, [...results.values()]);
-        if (!statSync(workspace).isDirectory()) throw new Error(`Not a directory: ${workspace}`);
-        const ignored = createIgnored(workspace, opts.filePathsToIgnore);
+        const { watchRoots, ignored, findFiles } = selectFiles(
+            workspace,
+            opts.inputs,
+            opts.filePathsToIgnore
+        );
         if (!opts.watch) {
-            for (const file of findFiles(workspace, ignored)) {
+            for (const file of findFiles()) {
+                if (results.has(file)) continue;
                 results.set(file, await check(file, readFileSync(file, 'utf8')));
             }
             return exitAfterFlush(getExitCode(report(), opts));
@@ -53,15 +58,22 @@ parseOptions(async (opts) => {
             report();
             busy = false;
         }
-        watch(workspace, {
+        watch([...watchRoots], {
             followSymlinks: false,
-            ignored: (file, stats) =>
-                !!stats && (stats.isSymbolicLink() || ignored(file, stats.isDirectory()))
+            ignored: (file, stats) => {
+                if (!stats) return false;
+                // Chokidar uses forward slashes even on Windows.
+                const path = normalize(file);
+                return (
+                    !watchRoots.has(path) &&
+                    (stats.isSymbolicLink() || ignored(path, stats.isDirectory()))
+                );
+            }
         })
             .on('all', (event, file) => {
                 if (event === 'addDir' || event === 'unlinkDir' || !file.endsWith('.svelte'))
                     return;
-                pending.add(file);
+                pending.add(normalize(file));
                 if (!busy) {
                     clearTimeout(timer);
                     timer = setTimeout(() => void flush().catch(fail), 100);

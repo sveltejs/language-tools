@@ -6,9 +6,18 @@ const { createInterface } = require('node:readline');
 
 async function testWatch() {
     const cwd = mkdtempSync(path.join(__dirname, 'svelte-check-watch-'));
+    writeFileSync(path.join(cwd, '.gitignore'), 'ignored.svelte');
+    writeFileSync(path.join(cwd, 'ignored.svelte'), '<p>{</p>');
+    writeFileSync(path.join(cwd, 'not-selected.svelte'), '<p>{</p>');
     const child = spawn(
         process.execPath,
-        [path.join(__dirname, 'bin/svelte-check'), '--watch', '--output', 'machine'],
+        [
+            path.join(__dirname, 'bin/svelte-check'),
+            '--watch',
+            '--output',
+            'machine',
+            '{ignored,[0-9]}.svelte'
+        ],
         {
             cwd,
             stdio: ['ignore', 'pipe', 'inherit'],

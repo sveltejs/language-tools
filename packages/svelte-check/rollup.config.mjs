@@ -45,6 +45,8 @@ export default [
             ...builtinModules,
             // svelte-check dependencies that are system-dependent and should
             // be installed as dependencies through npm
+            'ignore',
+            'minimatch',
             'picocolors',
             'chokidar',
             // Dependencies of svelte-language-server

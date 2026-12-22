@@ -30,7 +30,7 @@ export function createComponentChecker(options: {
     const svelte = options.diagnosticSources.includes('svelte');
 
     return async (filePath: string, text: string) => {
-        const directory = dirname(filePath);
+        const directory = options.config ? options.workspace : dirname(filePath);
         let config = configs.get(directory);
         if (!config) {
             config = configLoader.loadConfigForDirectory(directory);

@@ -47,10 +47,26 @@ try {
     );
     writeFileSync(path.join(nested, 'Child.svelte'), '<script>export let prop;</script>{prop}');
     assert.match(check(1), /legacy_export_invalid/);
-    assert.match(
-        check(0, '--workspace', workspace + path.sep, '--ignore', 'nested,'),
-        /COMPLETED 1 FILES/
-    );
+    assert.match(check(0, workspace + path.sep, '--ignore', 'nested,'), /COMPLETED 1 FILES/);
+
+    const route = path.join(workspace, 'src', '[id]');
+    mkdirSync(route, { recursive: true });
+    const page = path.join(route, '+page.svelte');
+    writeFileSync(page, '<p>OK</p>');
+    writeFileSync(path.join(route, 'Generated.svelte'), '<p>{</p>');
+    writeFileSync(path.join(workspace, '.gitignore'), 'nested/\nsrc/**/*.svelte\n');
+    writeFileSync(path.join(route, '.gitignore'), '\uFEFF!+page.svelte\n');
+    assert.match(check(0), /COMPLETED 2 FILES/);
+    assert.match(check(0, page), /COMPLETED 1 FILES/);
+    assert.match(check(0, 'src/**/*.svelte'), /COMPLETED 1 FILES/);
+    assert.match(check(0, 'src', page, '*.svelte'), /COMPLETED 2 FILES/);
+
+    // A nested negation can re-include a directory, but not a file under an excluded parent.
+    rmSync(path.join(route, '.gitignore'));
+    writeFileSync(path.join(workspace, '.gitignore'), 'nested/\nsrc/*\n');
+    writeFileSync(path.join(nested, '.gitignore'), '!Child.svelte\n');
+    writeFileSync(path.join(workspace, 'src', '.gitignore'), '!*/\nGenerated.svelte\n');
+    assert.match(check(0, 'src', 'nested/Child.svelte'), /COMPLETED 1 FILES/);
 
     writeFileSync(
         path.join(workspace, 'custom.mjs'),

@@ -44,7 +44,6 @@ function runOnce(stderrSize) {
                     require(process.argv[1]);
                 `,
                 CLI,
-                '--workspace',
                 FIXTURE_DIR,
                 '--output',
                 'machine-verbose',
@@ -94,7 +93,6 @@ function testFatalExit() {
                 require(process.argv[1]);
             `,
             CLI,
-            '--workspace',
             workspace
         ],
         { encoding: 'utf-8', timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe'] }
