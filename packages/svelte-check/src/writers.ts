@@ -90,11 +90,13 @@ export class HumanFriendlyWriter implements Writer {
             group.count++;
 
             // Keep the entire relative file:line:column together for terminal links.
-            const point = diagnostic.data?.displayLocation;
-            const { line, character } = point ?? range.start;
+            const displayRange = diagnostic.data?.displayRange ?? range;
+            const { line, character } = displayRange.start;
             let location = filename;
-            if (point?.file) {
-                const file = stripVTControlCharacters(relative(process.cwd(), point.file));
+            if (diagnostic.data?.referencedFile) {
+                const file = stripVTControlCharacters(
+                    relative(process.cwd(), diagnostic.data.referencedFile)
+                );
                 location = `${file}:${line + 1}:${character + 1} (via ${filename})`;
             } else if (!diagnostic.data?.positionUnknown) {
                 location += `:${line + 1}:${character + 1}`;
@@ -105,12 +107,7 @@ export class HumanFriendlyWriter implements Writer {
                         source === 'svelte' && line === 0
                             ? lines[0].replace(/^\uFEFF/, '')
                             : lines[line];
-                    if (sourceLine) {
-                        location += excerpt(
-                            sourceLine,
-                            point ? { start: point, end: point } : range
-                        );
-                    }
+                    if (sourceLine) location += excerpt(sourceLine, displayRange);
                 }
             }
             const locations = group.locations.get(description) ?? [];

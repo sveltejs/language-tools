@@ -10,12 +10,13 @@ import {
     Document,
     isInTag,
     mapObjWithRangeToOriginal,
+    mapRangeToOriginal,
     TagInformation
 } from '../../../lib/documents';
 import { Logger } from '../../../logger';
 import { CompilerWarningsSettings } from '../../../ls-config';
-import { getLastPartOfPath, isPositionEqual, moveRangeStartToEndIfNecessary } from '../../../utils';
-import { SvelteDocument, TranspileErrorSource } from '../SvelteDocument';
+import { getLastPartOfPath, moveRangeStartToEndIfNecessary } from '../../../utils';
+import { ITranspiledSvelteDocument, SvelteDocument, TranspileErrorSource } from '../SvelteDocument';
 
 /**
  * Returns diagnostics from the svelte compiler.
@@ -123,8 +124,7 @@ async function tryGetDiagnostics(
                 }
                 return result;
             })
-            .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
-            .map((diag) => adjustMappings(diag, document, mode))
+            .map((diag) => mapDiagnostic(diag, transpiled, document, mode))
             .filter((diag) =>
                 isNoFalsePositive(
                     diag,
@@ -135,9 +135,9 @@ async function tryGetDiagnostics(
                 )
             );
     } catch (err) {
-        return createParserErrorDiagnostic(err, document, mode)
-            .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
-            .map((diag) => adjustMappings(diag, document, mode));
+        return createParserErrorDiagnostic(err, document, mode).map((diag) =>
+            mapDiagnostic(diag, transpiled, document, mode)
+        );
     }
 }
 
@@ -263,26 +263,31 @@ function getStyleErrorData(error: any, document: Document) {
     )
         return;
 
-    // vitePreprocess gives the component's own style a virtual filename.
     const name = getLastPartOfPath(file);
     const component = getLastPartOfPath(document.getFilePath() || '');
     if (name !== component && !name.startsWith(`${component}.vite-preprocess.`)) {
-        return { displayLocation: { file, line: line - 1, character: column } };
+        const point = Position.create(line - 1, column);
+        return { referencedFile: file, displayRange: Range.create(point, point) };
     }
 
-    const start = document.styleInfo!.startPos;
-    const position = {
-        line: start.line + line - 1,
-        character: column + (line === 1 ? start.character : 0)
-    };
-    // Injected code (e.g. Vite's additionalData) can push the error past the style block.
-    if (
-        !isInTag(position, document.styleInfo) ||
-        !isPositionEqual(position, document.positionAt(document.offsetAt(position)))
-    ) {
+    // Injected Less (e.g. Vite's additionalData) can shift even in-bounds positions.
+    // Direct Less errors include a source extract; Vite's virtual files don't.
+    if (!Array.isArray(error.extract)) return { positionUnknown: true };
+    const [before, current, after] = error.extract;
+    const { content, startPos } = document.styleInfo!;
+    const lines = content.split(/\r?\n/);
+    // An earlier occurrence could be the actual error shifted by prepended lines.
+    const match = lines.findIndex(
+        (text, i) => text === current && lines[i - 1] === before && lines[i + 1] === after
+    );
+    if (match !== line - 1 || column > lines[match].length) {
         return { positionUnknown: true };
     }
-    return { displayLocation: position };
+    const point = Position.create(
+        startPos.line + line - 1,
+        column + (line === 1 ? startPos.character : 0)
+    );
+    return { displayRange: Range.create(point, point) };
 }
 
 /**
@@ -443,26 +448,45 @@ function isNoFalsePositive(
     return !hasExportedEnumWithThatName;
 }
 
-/**
- * Some mappings might be invalid. Try to catch these cases here.
- */
-function adjustMappings(diag: Diagnostic, doc: Document, mode: 'editor' | 'cli'): Diagnostic {
+function shiftFirstLine(range: Range, offset: number): Range {
+    const shift = (p: Position) =>
+        p.line === 0 ? Position.create(0, Math.max(0, p.character + offset)) : p;
+    return Range.create(shift(range.start), shift(range.end));
+}
+
+function mapDiagnostic(
+    generated: Diagnostic,
+    transpiled: ITranspiledSvelteDocument,
+    doc: Document,
+    mode: 'editor' | 'cli'
+): Diagnostic {
+    const diag = mapObjWithRangeToOriginal(transpiled, generated);
     const unusedSelector =
         diag.code === 'css-unused-selector' || diag.code === 'css_unused_selector';
     // Keep the fallback range for LSP and machine output, but don't point at unrelated source.
     if (mode === 'cli' && !diag.data?.positionUnknown) {
-        const { start, end } = diag.range;
+        // The compiler strips the BOM, but source maps and tag offsets count it.
+        // Preprocessing can also move text onto or off the first line.
+        let displayRange =
+            generated.range.start.line === 0 && transpiled.getText().startsWith('\uFEFF')
+                ? mapRangeToOriginal(transpiled, shiftFirstLine(generated.range, 1))
+                : diag.range;
+        const { start, end } = displayRange;
         if (
             start.line < 0 ||
             start.character < 0 ||
             (unusedSelector && doc.styleInfo && !isInTag(start, doc.styleInfo))
         ) {
             diag.data = { positionUnknown: true };
-        } else if (end.line < 0 || end.character < 0) {
-            // Moving the start to a clamped end below would discard a valid mapping.
-            diag.data = { displayLocation: start };
+        } else {
+            if (end.line < 0 || end.character < 0) displayRange = Range.create(start, start);
+            if (start.line === 0 && doc.getText().startsWith('\uFEFF')) {
+                displayRange = shiftFirstLine(displayRange, -1);
+            }
+            if (displayRange !== diag.range) diag.data = { displayRange };
         }
     }
+
     if (diag.range.start.character < 0) {
         diag.range.start.character = 0;
     }

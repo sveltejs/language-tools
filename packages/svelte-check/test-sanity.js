@@ -56,10 +56,11 @@ try {
     rmSync(other);
 
     // The compiler strips the BOM; the CSS language service counts it.
-    writeFileSync(component, '\uFEFF<p>hi</p><img src="x"><style>p { colr: red; }</style>');
+    writeFileSync(component, '\uFEFF<p>hi</p><img src="x"><style>div { colr: red; }</style>');
     const verbose = run(0, '--output', 'human-verbose');
     assert.match(verbose, /\n {13}\^{13}\n/);
-    assert.match(verbose, /\n {37}\^{4}\n/);
+    assert.match(verbose, /\n  App\.svelte:1:30\n    .*\n {33}\^{3}\n/);
+    assert.match(verbose, /\n {39}\^{4}\n/);
 
     writeFileSync(component, '<script lang="ts">let a: number = 1;</script>{#if true}<div>{/if}');
     assert.match(check(1), /block_unexpected_close/);
@@ -108,39 +109,58 @@ try {
     // The first line is generated; the last image has a mapped start but no mapped end.
     writeFileSync(component, '<p>original</p>');
     writeFileSync(other, '<p>other</p>\n<img>');
+    // Expanding the style moves the image off the BOM-prefixed line in generated code.
+    const mapped = path.join(workspace, 'Mapped.svelte');
+    writeFileSync(mapped, '\uFEFF<p>hi</p><style>p { color:red }</style><img src="x">');
     writeFileSync(
         path.join(workspace, 'generate.mjs'),
-        `export default { preprocess: { markup({ content, filename }) {
-            const prefix = filename.endsWith('App.svelte') ? '</div>' : '<img src="x">';
-            return { code: prefix + '\\n' + content.replace('<img>', '<img src="x">'),
-                map: { version: 3, names: [], sources: [filename], mappings: ';AAAA;AACA,I' } };
-        } } }`
+        `export default { preprocess: {
+            style() { return { code: 'p {\\n color: red;\\n}' } },
+            markup({ content, filename }) {
+                if (filename.endsWith('Mapped.svelte')) return;
+                const prefix = filename.endsWith('App.svelte') ? '</div>' : '<img src="x">';
+                return { code: prefix + '\\n' + content.replace('<img>', '<img src="x">'),
+                    map: { version: 3, names: [], sources: [filename], mappings: ';AAAA;AACA,I' } };
+            }
+        } }`
     );
     const generated = run(1, '--config', 'generate.mjs', '--output', 'human-verbose', '*.svelte');
     assert.match(generated, /\n  App\.svelte\n/);
     assert.match(generated, /\n  Other\.svelte\n/);
     assert.match(generated, /\n  Other\.svelte:2:1\n    <img>/);
+    assert.match(generated, /\n  Mapped\.svelte:1:40\n    .*\n {43}\^{13}\n/);
+    rmSync(mapped);
 
     // Vite reports the actual file for imports and a virtual file for inline Less.
     writeFileSync(component, '<style lang="less">@import "theme.less";</style>');
-    writeFileSync(other, '<style lang="less">@missing();</style>');
+    // Injecting a line via additionalData can leave a plausible but wrong position.
+    writeFileSync(other, '<style lang="less">@missing();\np { color: red }</style>');
+    // Direct Less errors include the surrounding lines, even for repeated declarations.
+    writeFileSync(path.join(workspace, 'Direct.svelte'), '<style lang="less">@missing();</style>');
     writeFileSync(
-        path.join(workspace, 'Injected.svelte'),
-        '<style lang="less">p {}</style>\n<p>unrelated</p>'
+        path.join(workspace, 'Repeated.svelte'),
+        '<style lang="less">p {\n  margin: 0;\n  color: @brand;\n}\nq {\n  margin: 0;\n  color: @brand;\n}</style>'
     );
     writeFileSync(
         path.join(workspace, 'style.mjs'),
         `export default { preprocess: { style({ content, filename }) {
+            if (filename.endsWith('Direct.svelte')) {
+                throw { filename, line: 1, column: 0, extract: [undefined, content, undefined] };
+            }
+            if (filename.endsWith('Repeated.svelte')) {
+                throw { filename, line: 7, column: 9, extract: ['  margin: 0;', '  color: @brand;', '}'] };
+            }
             const file = content.includes('@import') ? '\\x1b[31mtheme.less' : filename + '.vite-preprocess.less';
-            const line = filename.endsWith('Injected.svelte') ? 2 : 1;
+            const line = content.includes('@import') ? 1 : 2;
             throw Object.assign(new Error('Undefined variable'), { loc: { file, line, column: 0 } });
         } } }`
     );
     const style = run(1, '--config', 'style.mjs', '*.svelte');
     assert.match(style, /\n  theme\.less:1:1 \(via App\.svelte\)/);
-    assert.match(style, /\n  Injected\.svelte\n/);
-    assert.doesNotMatch(style, /@import/);
-    assert.match(style, /Other\.svelte:1:20/);
+    assert.match(style, /\n  Other\.svelte\n/);
+    assert.match(style, /\n  Direct\.svelte:1:20\n/);
+    assert.match(style, /\n  Repeated\.svelte\n/);
+    assert.doesNotMatch(style, /@import|color: red/);
 } finally {
     rmSync(workspace, { recursive: true, force: true });
 }
