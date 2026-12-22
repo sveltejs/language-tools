@@ -175,6 +175,9 @@ declare function __sveltets_2_with_any_event<Props = {}, Events = {}, Slots = {}
     render: {props: Props, events: Events, slots: Slots }
 ): {props: Props, events: Events & {[evt: string]: CustomEvent<any>;}, slots: Slots }
 
+// A valid store selects the first overload, so calling its result fails (mapper Expect).
+declare function __sveltets_2_notStore<T extends SvelteStore<any> | undefined | null>(store: T): void;
+declare function __sveltets_2_notStore<T>(store: T): () => void;
 declare function __sveltets_2_store_get<T = any>(store: SvelteStore<T>): T
 declare function __sveltets_2_store_get<Store extends SvelteStore<any> | undefined | null>(store: Store): Store extends SvelteStore<infer T> ? T : Store;
 declare function __sveltets_2_any(dummy: any): any;

@@ -1,4 +1,5 @@
 import MagicString from 'magic-string';
+import { StoreAccesses } from './Stores';
 import type ts from 'typescript';
 import type { TsFacade } from '../../facade';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
@@ -13,25 +14,27 @@ import { SpanMapGenerator } from '../../utils/spanMap';
  * were used as stores are appended with `let $xx = __sveltets_2_store_get(xx)` to create the store variables.
  */
 export class ImplicitStoreValues {
-    private accessedStores = new Set<string>();
     private variableDeclarations: ts.VariableDeclaration[] = [];
     private reactiveDeclarations: ts.LabeledStatement[] = [];
     private importStatements: Array<ts.ImportClause | ts.ImportSpecifier> = [];
 
-    public addStoreAccess = this.accessedStores.add.bind(this.accessedStores);
-    public addVariableDeclaration = this.variableDeclarations.push.bind(this.variableDeclarations);
+    public addVariableDeclaration(node: ts.VariableDeclaration) {
+        // A loop header can be just as close to the source file as a top-level declaration.
+        const statement = node.parent.parent;
+        if (this.ts.isVariableStatement(statement) && this.ts.isSourceFile(statement.parent)) {
+            this.variableDeclarations.push(node);
+        }
+    }
     public addReactiveDeclaration = this.reactiveDeclarations.push.bind(this.reactiveDeclarations);
     public addImportStatement = this.importStatements.push.bind(this.importStatements);
 
     constructor(
         private ts: TsFacade,
-        storesResolvedInTemplate: string[] = [],
+        readonly accessedStores: StoreAccesses,
         private renderFunctionStart: number,
         private isSvelte5Plus: boolean,
         private spanMapGenerator?: SpanMapGenerator
-    ) {
-        storesResolvedInTemplate.forEach(this.addStoreAccess);
-    }
+    ) {}
 
     /**
      * All variable declartaions and imports which
@@ -49,12 +52,8 @@ export class ImplicitStoreValues {
         this.attachStoreValueDeclarationOfImportsToRenderFn(str);
     }
 
-    public getAccessedStores(): string[] {
-        return [...this.accessedStores.keys()];
-    }
-
-    public getGlobals(): string[] {
-        const globals = new Set<string>(this.accessedStores);
+    public getUnresolvedStores(): StoreAccesses {
+        const globals = new StoreAccesses(this.accessedStores);
         this.variableDeclarations.forEach((node) =>
             extractIdentifiers(this.ts, node.name).forEach((id) => globals.delete(id.text))
         );
@@ -62,7 +61,7 @@ export class ImplicitStoreValues {
             getNamesFromLabeledStatement(this.ts, node).forEach((name) => globals.delete(name))
         );
         this.importStatements.forEach(({ name }) => name && globals.delete(name.getText()));
-        return [...globals].map((name) => `$${name}`);
+        return globals;
     }
 
     private attachStoreValueDeclarationToDecl(
@@ -78,7 +77,7 @@ export class ImplicitStoreValues {
         }
 
         const storeDeclarations = surroundWithIgnoreComments(
-            this.createStoreDeclarations(storeNames)
+            this.createStoreDeclarations(storeNames, str)
         );
         const nodeEnd =
             this.ts.isVariableDeclarationList(node.parent) && node.parent.declarations.length > 1
@@ -109,7 +108,7 @@ export class ImplicitStoreValues {
         }
 
         const storeDeclarations = surroundWithIgnoreComments(
-            this.createStoreDeclarations(storeNames)
+            this.createStoreDeclarations(storeNames, str)
         );
         const endPos = node.getEnd() + astOffset;
 
@@ -138,7 +137,7 @@ export class ImplicitStoreValues {
         }
 
         const storeDeclarations = surroundWithIgnoreComments(
-            this.createStoreDeclarations(storeNames)
+            this.createStoreDeclarations(storeNames, str)
         );
 
         str.appendRight(this.renderFunctionStart, storeDeclarations);
@@ -158,19 +157,43 @@ export class ImplicitStoreValues {
         );
     }
 
-    private createStoreDeclarations(storeNames: string[]): string {
+    private createStoreDeclarations(storeNames: string[], str: MagicString): string {
         let declarations = '';
         for (let i = 0; i < storeNames.length; i++) {
-            declarations += this.createStoreDeclaration(storeNames[i]);
+            declarations += this.createStoreDeclaration(storeNames[i], str);
         }
         return declarations;
     }
 
-    private createStoreDeclaration(storeName: string): string {
-        // The language server reports misused stores (errors at the argument) at the $store usages
-        const argument = this.spanMapGenerator
-            ? this.spanMapGenerator.keepDiagnostics(storeName)
-            : storeName;
-        return `;let $${storeName} = __sveltets_2_store_get(${argument});`;
+    private createStoreDeclaration(storeName: string, str: MagicString): string {
+        const mapper = this.spanMapGenerator;
+        const argument = mapper?.declarationMode ? mapper.keepDiagnostics(storeName) : storeName;
+        let code = `;let $${storeName} = __sveltets_2_store_get(${argument});`;
+        if (mapper && !mapper.declarationMode) {
+            // Check once, outside Expect: an uninitialized store can itself trigger TS2454.
+            // Keep generated checks off the line of a user-suppressed declaration.
+            code = `\n${code}`;
+            let checks = '';
+            const diagnostic = {
+                code: 1002,
+                messageText: `Cannot use '${storeName}' as a store. It needs a subscribe method.`
+            };
+            for (const [start, directiveTarget] of this.accessedStores.get(storeName)) {
+                if (directiveTarget !== undefined) {
+                    // An ordinary check on the protected line lets TS consume a user's
+                    // `@ts-expect-error` only if this or another check really fails.
+                    str.appendLeft(directiveTarget, `__sveltets_2_store_get(${storeName});`);
+                    continue;
+                }
+                checks += mapper.expectDiagnostic(
+                    '$$check();',
+                    '',
+                    [start, start + storeName.length + 1],
+                    diagnostic
+                );
+            }
+            if (checks) code += `{const $$check = __sveltets_2_notStore(${storeName});${checks}}`;
+        }
+        return code;
     }
 }

@@ -17,7 +17,7 @@ export function handleComment(
     str: MagicString,
     node: BaseNode,
     spanMapGenerator?: SpanMapGenerator
-): void {
+): boolean {
     let replacement = '';
     if (spanMapGenerator && /^[ \t]*(?:\r?\n|$)/.test(str.original.slice(node.end))) {
         const directive = /^\s*@(ts-expect-error|ts-ignore)\b/.exec(node.data ?? '')?.[1];
@@ -29,6 +29,7 @@ export function handleComment(
         }
     }
     str.overwrite(node.start, node.end, replacement, { contentOnly: true });
+    return !!replacement;
 }
 
 /**

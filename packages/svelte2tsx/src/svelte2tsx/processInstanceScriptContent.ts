@@ -113,6 +113,8 @@ export function processInstanceScriptContent(
     const pushScope = () => (scope = new Scope(scope));
     const popScope = () => (scope = scope.parent);
 
+    const hasDirectives =
+        spanMapGenerator && !spanMapGenerator.declarationMode && htmlx.includes('@ts-');
     const resolveStore = (pending: PendingStoreResolution) => {
         let { node, scope } = pending;
         const name = (node as ts.Identifier).text;
@@ -124,7 +126,31 @@ export function processInstanceScriptContent(
             scope = scope.parent;
         }
         const storename = node.getText().slice(1);
-        implicitStoreValues.addStoreAccess(storename);
+        const start = astOffset + node.getStart(tsAst);
+        let target: number | undefined;
+        if (hasDirectives) {
+            // Only insert a check at a statement boundary, never inside an expression.
+            let statement: ts.Node = node;
+            while (
+                statement.parent &&
+                statement.parent !== tsAst &&
+                !ts.isBlock(statement.parent) &&
+                statement.parent.kind !== ts.SyntaxKind.CaseClause &&
+                statement.parent.kind !== ts.SyntaxKind.DefaultClause
+            ) {
+                statement = statement.parent;
+            }
+            const pos = astOffset + statement.getStart(tsAst);
+            if (
+                pos > htmlx.lastIndexOf('\n', start) &&
+                /(?:^|\n)[ \t]*(?:\/\/\/?|\/\*+)\s*@ts-(?:ignore|expect-error)[^\n]*\n(?:[ \t]*(?:\/\/[^\n]*)?\r?\n)*[ \t]*$/.test(
+                    htmlx.slice(astOffset + statement.pos, pos)
+                )
+            ) {
+                target = pos;
+            }
+        }
+        implicitStoreValues.accessedStores.add(storename, start, target);
     };
 
     const handleIdentifier = (ident: ts.Identifier, parent: ts.Node) => {
@@ -159,7 +185,7 @@ export function processInstanceScriptContent(
             isPropsDeclarationRune = true;
         }
 
-        if (isDeclaration || ts.isParameter(parent)) {
+        if (isDeclaration || (ts.isParameter(parent) && parent.name === ident)) {
             if (
                 isNotPropertyNameOfImport(ts, ident) &&
                 (!ts.isBindingElement(ident.parent) || ident.parent.name == ident)
@@ -176,6 +202,7 @@ export function processInstanceScriptContent(
                 if (
                     (!ts.isPropertyAccessExpression(parent) || parent.expression == ident) &&
                     (!ts.isPropertyAssignment(parent) || parent.initializer == ident) &&
+                    !(ts.isFunctionLike(parent) && parent.name === ident) &&
                     !ts.isPropertySignature(parent) &&
                     !ts.isPropertyDeclaration(parent) &&
                     !ts.isTypeReferenceNode(parent) &&
@@ -288,10 +315,7 @@ export function processInstanceScriptContent(
                     astOffset,
                     spanMapGenerator
                 );
-                // Only top level declarations can be stores
-                if (decl.parent?.parent?.parent === tsAst) {
-                    implicitStoreValues.addVariableDeclaration(decl);
-                }
+                implicitStoreValues.addVariableDeclaration(decl);
                 break;
             }
             case SK.CallExpression:
@@ -398,7 +422,7 @@ export function processInstanceScriptContent(
         moveNode(ts, node, str, astOffset, script.start, tsAst);
     }
 
-    exportedNames.hoistableInterfaces.addDisallowed(implicitStoreValues.getAccessedStores());
+    exportedNames.hoistableInterfaces.addDisallowed([...implicitStoreValues.accessedStores.keys()]);
     if (spanMapGenerator) {
         exportedNames.hoistableInterfaces.addDisallowed(implicitReactiveNames);
         const genericRefs = generics.getReferences();

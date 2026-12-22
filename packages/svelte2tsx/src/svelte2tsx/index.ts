@@ -267,9 +267,13 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
         ({ exportedNames, events, generics, uses$$SlotsInterface, hasTopLevelAwait } = res);
     }
 
+    // Only subscriptions not resolved in the instance can refer to module variables.
+    const unresolvedStores = implicitStoreValues.getUnresolvedStores();
     exportedNames.usesAccessors = usesAccessors;
     if (svelte5Plus) {
-        exportedNames.checkGlobalsForRunes(implicitStoreValues.getGlobals());
+        exportedNames.checkGlobalsForRunes(
+            Array.from(unresolvedStores.keys(), (name) => `$${name}`)
+        );
         if (hasTopLevelAwait) {
             exportedNames.enterRunesMode();
         }
@@ -303,7 +307,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
             moduleScriptTag,
             new ImplicitStoreValues(
                 ts,
-                implicitStoreValues.getAccessedStores(),
+                unresolvedStores,
                 renderFunctionStart,
                 svelte5Plus,
                 spanMapGenerator

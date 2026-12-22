@@ -344,16 +344,16 @@ describe('TS7 features through the API connection', function () {
             const items = await diagnostics('NotAStore.svelte');
 
             assert.deepStrictEqual(
-                items.map((d) => [d.code, d.range]),
-                [[2769, rangeOf('NotAStore.svelte', '$notAStore')]]
+                items.map((d) => [d.source, d.code, d.range, d.message]),
+                [
+                    [
+                        'svelte',
+                        1002,
+                        rangeOf('NotAStore.svelte', '$notAStore'),
+                        "Cannot use 'notAStore' as a store. It needs a subscribe method."
+                    ]
+                ]
             );
-            assert.ok(
-                items[0].message.startsWith(
-                    "Cannot use 'notAStore' as a store. 'notAStore' needs to be an object with a subscribe method on it.\n\nNo overload matches this call."
-                ),
-                items[0].message
-            );
-            assert.ok(!items[0].message.includes('virtual code'), items[0].message);
         });
 
         (isSvelte5Plus ? it : it.skip)(

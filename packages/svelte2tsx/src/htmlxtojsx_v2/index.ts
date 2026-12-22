@@ -47,7 +47,7 @@ import {
 import { handleRenderTag } from './nodes/RenderTag';
 import { ComponentDocumentation } from '../svelte2tsx/nodes/ComponentDocumentation';
 import { ScopeStack } from '../svelte2tsx/utils/Scope';
-import { Stores } from '../svelte2tsx/nodes/Stores';
+import { StoreAccesses, Stores } from '../svelte2tsx/nodes/Stores';
 import { Scripts } from '../svelte2tsx/nodes/Scripts';
 import { SlotHandler } from '../svelte2tsx/nodes/slot';
 import TemplateScope from '../svelte2tsx/nodes/TemplateScope';
@@ -82,7 +82,7 @@ export interface TemplateProcessResult {
     /** To be added later as a comment on the default class export */
     componentDocumentation: ComponentDocumentation;
     events: ComponentEvents;
-    resolvedStores: string[];
+    resolvedStores: StoreAccesses;
     usesAccessors: boolean;
     isRunes: boolean;
 }
@@ -128,14 +128,11 @@ export function convertHtmlxToJsx(
 
     const componentDocumentation = new ComponentDocumentation();
 
-    //track if we are in a declaration scope
-    const isDeclaration = { value: false };
-
     //track $store variables since we are only supposed to give top level scopes special treatment, and users can declare $blah variables at higher scopes
     //which prevents us just changing all instances of Identity that start with $
 
     const scopeStack = new ScopeStack();
-    const stores = new Stores(scopeStack, isDeclaration);
+    const stores = new Stores(scopeStack);
     const scripts = new Scripts(ast);
 
     const handleSvelteOptions = (node: BaseNode) => {
@@ -271,6 +268,13 @@ export function convertHtmlxToJsx(
 
     const eventHandler = new EventHandler();
     const path: BaseNode[] = [];
+    let pendingTsDirective: BaseNode | undefined;
+    const isParameter = (prop: string, parent: BaseNode) =>
+        (prop === 'parameters' && parent.type === 'SnippetBlock') ||
+        (prop === 'params' &&
+            (parent.type === 'FunctionDeclaration' ||
+                parent.type === 'ArrowFunctionExpression' ||
+                parent.type === 'FunctionExpression'));
 
     walk(ast as any, {
         enter: (estreeTypedNode, estreeTypedParent, prop: string) => {
@@ -279,15 +283,14 @@ export function convertHtmlxToJsx(
 
             path.push(node);
 
-            if (
-                prop == 'params' &&
-                (parent.type == 'FunctionDeclaration' || parent.type == 'ArrowFunctionExpression')
-            ) {
-                isDeclaration.value = true;
+            // Template text and ordinary comments are erased, so the next generated
+            // statement is the first safe place to add a directive's store checks.
+            if (pendingTsDirective && node.type !== 'Text' && node.type !== 'Comment') {
+                stores.directiveTargets.set(str.original.lastIndexOf('\n', node.start), node.start);
+                pendingTsDirective = undefined;
             }
-            if (prop == 'id' && parent.type == 'VariableDeclarator') {
-                isDeclaration.value = true;
-            }
+
+            if (isParameter(prop, parent)) stores.declare(node);
 
             try {
                 rewriteNodeCommentImports(node as BaseNode);
@@ -322,6 +325,12 @@ export function convertHtmlxToJsx(
                         templateScope = templateScope.child();
 
                         if (node.context) {
+                            const body = {
+                                start: node.context.start,
+                                end: node.else?.start ?? node.end
+                            };
+                            stores.declare(node.context, body);
+                            if (node.index) stores.declareLocal(node.index, body);
                             handleScopeAndResolveForSlotInner(node.context, node.expression, node);
                         }
                         handleEach(str, node, options.spanMapGenerator);
@@ -334,6 +343,7 @@ export function convertHtmlxToJsx(
                         break;
                     case 'BlockStatement':
                     case 'FunctionDeclaration':
+                    case 'FunctionExpression':
                     case 'ArrowFunctionExpression':
                         scopeStack.push();
                         break;
@@ -400,6 +410,7 @@ export function convertHtmlxToJsx(
                         handleDebug(str, node);
                         break;
                     case 'ConstTag':
+                        stores.declare(node.expression.left, parent);
                         handleConstTag(str, node as ConstTag);
                         break;
                     case 'DeclarationTag':
@@ -472,7 +483,8 @@ export function convertHtmlxToJsx(
                         break;
                     case 'Comment':
                         componentDocumentation.handleComment(node);
-                        handleComment(str, node, options.spanMapGenerator);
+                        if (handleComment(str, node, options.spanMapGenerator))
+                            pendingTsDirective = parent;
                         break;
                     case 'Binding':
                         handleLeadingStartComment(str, node as BaseNode, ast);
@@ -571,11 +583,15 @@ export function convertHtmlxToJsx(
                         handleStyleTag(node);
                         break;
                     case 'VariableDeclarator':
-                        isDeclaration.value = true;
+                        stores.declare(node.id);
                         break;
                     case 'AwaitBlock':
                         templateScope = templateScope.child();
                         if (node.value) {
+                            stores.declare(node.value, {
+                                start: node.value.start,
+                                end: node.then.end
+                            });
                             handleScopeAndResolveForSlotInner(
                                 node.value,
                                 node.expression,
@@ -583,6 +599,10 @@ export function convertHtmlxToJsx(
                             );
                         }
                         if (node.error) {
+                            stores.declare(node.error, {
+                                start: node.error.start,
+                                end: node.catch.end
+                            });
                             handleScopeAndResolveForSlotInner(
                                 node.error,
                                 node.expression,
@@ -604,22 +624,12 @@ export function convertHtmlxToJsx(
             }
         },
 
-        leave: (estreeTypedNode, estreeTypedParent, prop: string) => {
+        leave: (estreeTypedNode) => {
             const node = estreeTypedNode as TemplateNode;
-            const parent = estreeTypedParent as BaseNode;
 
             path.pop();
 
-            if (
-                prop == 'params' &&
-                (parent.type == 'FunctionDeclaration' || parent.type == 'ArrowFunctionExpression')
-            ) {
-                isDeclaration.value = false;
-            }
-
-            if (prop == 'id' && parent.type == 'VariableDeclarator') {
-                isDeclaration.value = false;
-            }
+            if (node === pendingTsDirective) pendingTsDirective = undefined;
             const onTemplateScopeLeave = () => {
                 templateScope = templateScope.parent;
             };
@@ -628,6 +638,7 @@ export function convertHtmlxToJsx(
                 switch (node.type) {
                     case 'BlockStatement':
                     case 'FunctionDeclaration':
+                    case 'FunctionExpression':
                     case 'ArrowFunctionExpression':
                         scopeStack.pop();
                         break;
@@ -681,7 +692,7 @@ export function convertHtmlxToJsx(
     }
 
     //resolve stores
-    const resolvedStores = stores.getStoreNames();
+    const resolvedStores = stores.getStoreAccesses(str.original);
 
     return {
         htmlAst: ast,

@@ -5,7 +5,8 @@
 
     let a = 1;
     const b = 2;
-    const store = writable(0)/*Ωignore_startΩ*/;let $store = __sveltets_2_store_get(store);/*Ωignore_endΩ*/;
+    const store = writable(0)/*Ωignore_startΩ*/
+;let $store = __sveltets_2_store_get(store);{const $$check = __sveltets_2_notStore(store);$$check();}/*Ωignore_endΩ*/;
     ;() => {$: __sveltets_2_any(a), (b, __sveltets_2_any(0)), __sveltets_2_any($store), console.log('changed');}
     ;() => {$: a;}
 ;

@@ -6,6 +6,8 @@
 
 ## By design
 
+-   `fixtures/$store-wrong-usage`: the mapper reports `svelte1002` at each subscription instead of relocating a generated TS2769.
+
 -   `fixtures/bindings`: in content mapper mode, generic inline `$props()` is hoisted as `type $$ComponentProps<T> = ...` (for `--isolatedDeclarations`), so TypeScript prints `$$ComponentProps<unknown>` instead of `$$ComponentProps` when `T` is uninferred. Non-bindable props use the mapper's `svelte1001` diagnostic instead of a rewritten TS2322.
 -   `fixtures/parser-error`, `fixtures/svelte-element-error`: the Svelte plugin reports the compiler error, the middleware drops the mapper's duplicate. TS6 reported it as a TS diagnostic, too.
 
