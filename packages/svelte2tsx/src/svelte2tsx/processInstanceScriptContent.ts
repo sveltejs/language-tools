@@ -349,8 +349,6 @@ export function processInstanceScriptContent(
 
     // declare implicit reactive variables we found in the script
     const implicitReactiveNames = implicitTopLevelNames.modifyCode(rootScope.declared);
-    exportedNames.hoistableInterfaces.addDisallowed(implicitStoreValues.getAccessedStores());
-    implicitStoreValues.modifyCode(astOffset, str);
 
     // move interfaces and types out of the render function if they are referenced
     // by a $$Generic, otherwise it will be used before being defined after the transformation
@@ -359,6 +357,7 @@ export function processInstanceScriptContent(
         moveNode(ts, node, str, astOffset, script.start, tsAst);
     }
 
+    exportedNames.hoistableInterfaces.addDisallowed(implicitStoreValues.getAccessedStores());
     if (spanMapGenerator) {
         exportedNames.hoistableInterfaces.addDisallowed(implicitReactiveNames);
         const genericRefs = generics.getReferences();

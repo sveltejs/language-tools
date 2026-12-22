@@ -24,6 +24,8 @@ describe('svelte2tsx', () => {
                 ['state', '$state(0)'],
                 ['state', '$state.raw(0)'],
                 ['state', '($state(0) as number)'],
+                ['state', '<number>$state(0)'],
+                ['state', '($state).raw(0)'],
                 ['derived', '$state(0); let derivedValue = $derived(derived + 1)'],
                 ['derived', '$derived(1)'],
                 ['id', '$props.id()'],
@@ -39,16 +41,25 @@ describe('svelte2tsx', () => {
             }
         });
 
-        it('distinguishes module stores from runes when typing named exports', () => {
-            const shared = svelte2tsx(
-                `<script module>let state = $state(0);</script>
-                 <script>let value = state; export { value };</script>`
-            );
-            assert.ok(shared.code.includes('value: typeof value'), shared.code);
+        it('keeps named exports when the only rune is in the module script', () => {
+            for (const module of [
+                'let value = $state(0);',
+                'class Counter { count = $state(0); } const value = new Counter();',
+                'function create() { let state = $state(0); return () => state; } const value = create();'
+            ]) {
+                const { code } = svelte2tsx(
+                    `<script module>${module}</script>
+                     <script>let counter = value; export { counter };</script>`
+                );
+                assert.ok(code.includes('counter: typeof counter'), code);
+            }
+        });
 
+        it('distinguishes module stores from runes when typing named exports', () => {
             const module = `<script module>
                 import { writable } from 'svelte/store';
                 const props = writable({ id: () => 1 });
+                function run($state) { return $state(); }
                 for (const state of [1, 2]) {}
             </script>`;
             const legacy = svelte2tsx(
@@ -56,6 +67,21 @@ describe('svelte2tsx', () => {
             );
             assert.ok(legacy.code.includes('exports: {}'), legacy.code);
             assert.ok(legacy.code.includes('__sveltets_2_store_get(props)'), legacy.code);
+            const conflict = svelte2tsx(
+                `<script module>class Counter { count = $state(0); }</script>
+                 <script>import { writable } from 'svelte/store';
+                 const state = writable(1); let value = $state; export { value };</script>`
+            );
+            assert.ok(conflict.code.includes('exports: {}'), conflict.code);
+            assert.ok(conflict.code.includes('__sveltets_2_store_get(state)'), conflict.code);
+            const factory = svelte2tsx(
+                `<script module>import { writable } from 'svelte/store';
+                 const derived = writable(() => writable(() => 1));</script>
+                 <script>const state = $derived(); let value = 1; export { value };</script>{$state()}`
+            );
+            assert.ok(factory.code.includes('exports: {}'), factory.code);
+            assert.ok(factory.code.includes('__sveltets_2_store_get(derived)'), factory.code);
+            assert.ok(factory.code.includes('__sveltets_2_store_get(state)'), factory.code);
             const nested = svelte2tsx(
                 `${module}<script>let value = $state(0); export { value };</script>`
             );

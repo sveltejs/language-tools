@@ -285,6 +285,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
         }
     }
 
+    implicitStoreValues.modifyCode(str, scriptTag?.content.start, moduleAst);
     exportedNames.usesAccessors = usesAccessors;
     if (svelte5Plus && (hasTopLevelAwait || implicitStoreValues.hasRunes())) {
         exportedNames.enterRunesMode();
