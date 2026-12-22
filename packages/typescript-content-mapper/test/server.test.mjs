@@ -246,7 +246,7 @@ describe('mapper process', () => {
         }
     });
 
-    it('reports a template error in declaration mode, while editors recover what they can', async () => {
+    it('reports the same template error in both modes but keeps template mappings in ts mode', async () => {
         await open('broken-declarations', tsconfig, { mode: 'dts' });
         await open('broken-checking');
         const file = path.join(project, 'Broken.svelte');
@@ -257,7 +257,10 @@ describe('mapper process', () => {
             declaration.diagnostics.map((d) => d.messageText.split('\n')[0]),
             ['Unexpected block closing tag']
         );
-        assert.deepEqual((await transform('broken-checking', file, content)).diagnostics, []);
+        const checking = await transform('broken-checking', file, content);
+        assert.deepEqual(checking.diagnostics, [{ ...declaration.diagnostics[0], code: -2 }]);
+        assert.equal(declaration.text, 'export let open = false;');
+        assert.ok(checking.mappings.some(([, , start]) => start === content.lastIndexOf('open')));
     });
 
     it('reports template errors in every mode when svelte-check disables recovery', async () => {
