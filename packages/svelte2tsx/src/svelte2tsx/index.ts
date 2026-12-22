@@ -353,7 +353,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
 
             if (hoist_to_module) {
                 str.move(start, end, snippetHoistTargetForModule);
-            } else if (scriptTag) {
+            } else {
                 str.move(start, end, renderFunctionStart);
             }
         }
