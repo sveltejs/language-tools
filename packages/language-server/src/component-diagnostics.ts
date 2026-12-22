@@ -8,8 +8,6 @@ import { getDiagnostics } from './plugins/svelte/features/getDiagnostics';
 import { SvelteDocument } from './plugins/svelte/SvelteDocument';
 import { pathToUrl } from './utils';
 
-export { offsetAt } from './lib/documents/utils';
-
 /** CLI entry point. Use the editor's diagnostics without loading the language server or TypeScript. */
 export function createComponentChecker(options: {
     workspace: string;

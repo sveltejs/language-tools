@@ -30,7 +30,12 @@ export async function getDiagnostics(
 ): Promise<Diagnostic[]> {
     const config = await svelteDoc.config;
     if (config?.loadConfigError) {
-        return getConfigLoadErrorDiagnostics(config.loadConfigError, config.configSource);
+        const diagnostics = getConfigLoadErrorDiagnostics(
+            config.loadConfigError,
+            config.configSource
+        );
+        if (mode === 'cli') diagnostics[0].data = { positionUnknown: true };
+        return diagnostics;
     }
 
     if (cancellationToken?.isCancellationRequested) {
@@ -43,7 +48,14 @@ export async function getDiagnostics(
         const diagnostics = getPreprocessErrorDiagnostics(document, error);
         // The CLI cannot certify a component that failed to preprocess.
         if (mode === 'cli') {
-            for (const diagnostic of diagnostics) diagnostic.severity = DiagnosticSeverity.Error;
+            for (const diagnostic of diagnostics) {
+                diagnostic.severity = DiagnosticSeverity.Error;
+                // Only script and style preprocessors have a tag to point at.
+                if (diagnostic.source === 'svelte') diagnostic.data = { positionUnknown: true };
+            }
+        } else {
+            Logger.error('Preprocessing failed');
+            Logger.error(error);
         }
         return diagnostics;
     }
@@ -98,6 +110,7 @@ async function tryGetDiagnostics(
                     source: 'svelte',
                     code: warning.code
                 };
+                if (mode === 'cli' && !warning.start) result.data = { positionUnknown: true };
                 const codeDescription = getCodeDescription(
                     warning.code,
                     'https://svelte.dev/docs/svelte/compiler-warnings#'
@@ -138,6 +151,8 @@ function createParserErrorDiagnostic(error: any, document: Document, mode: 'edit
         source: 'svelte',
         code: error.code
     };
+
+    if (mode === 'cli' && !error.start) diagnostic.data = { positionUnknown: true };
 
     if (diagnostic.message.includes('expected')) {
         const isInStyle = isInTag(diagnostic.range.start, document.styleInfo);
@@ -206,9 +221,6 @@ function isLowerLetter(charCode: number) {
  * Try to infer a nice diagnostic error message from the transpilation error.
  */
 function getPreprocessErrorDiagnostics(document: Document, error: any): Diagnostic[] {
-    Logger.error('Preprocessing failed');
-    Logger.error(error);
-
     if (document.styleInfo && error.__source === TranspileErrorSource.Style) {
         return getStyleErrorDiagnostics(error, document);
     }
@@ -329,7 +341,8 @@ function getOtherErrorDiagnostics(error: any): Diagnostic[] {
             return getErrorMessage(error.message, 'it');
         }
 
-        return error.message || 'Error. Transpilation failed.';
+        if (typeof error === 'string' && error) return error;
+        return error?.message || 'Error. Transpilation failed.';
     }
 }
 

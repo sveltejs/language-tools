@@ -25,7 +25,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .example("'src/**/*.svelte'")
         .option(
             '--output',
-            'What output format to use. Options are human, human-verbose, machine, machine-verbose.'
+            'Output format: human (default), human-verbose (include source for warnings), machine or machine-verbose.'
         )
         .option(
             '--watch',
@@ -97,7 +97,7 @@ function getOutputFormat(opts: Record<string, any>): OutputFormat {
         // https://github.com/sveltejs/language-tools/issues/2868
         return 'machine';
     } else {
-        return 'human-verbose';
+        return 'human';
     }
 }
 

@@ -53,7 +53,9 @@ Discovery respects `.gitignore` (including nested files), skips hidden directori
 -   `--compiler-warnings "a11y_missing_attribute:error,css_unused_selector:ignore"`: treat specific compiler warnings as errors or ignore them.
 -   `--fail-on-warnings`: exit with status 1 for warnings as well as errors.
 -   `--threshold error`: display only errors. This does not affect the exit status.
--   `--output`: choose `human`, `human-verbose`, `machine` or `machine-verbose`.
+-   `--output`: choose `human` (default), `human-verbose`, `machine` or `machine-verbose`.
+
+Human-readable output groups diagnostics by severity, source and code. Errors come first, then warnings, with the most frequent groups first within each severity. Each distinct message appears once above its locations. Paths are relative to the current directory, with 1-based line and column numbers. Errors include a source excerpt; use `--output human-verbose` to see excerpts for warnings too.
 
 ## Machine-Readable Output
 

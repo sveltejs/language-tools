@@ -4,15 +4,19 @@ const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
 const workspace = mkdtempSync(path.join(__dirname, 'svelte-check-test-'));
-function check(status, ...args) {
+function run(status, ...args) {
     const result = spawnSync(
         process.execPath,
-        [path.join(__dirname, 'bin/svelte-check'), '--output', 'machine-verbose', ...args],
-        { cwd: workspace, encoding: 'utf8' }
+        [path.join(__dirname, 'bin/svelte-check'), ...args],
+        { cwd: workspace, encoding: 'utf8', env: { ...process.env, CLAUDECODE: '0' } }
     );
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stderr + result.stdout);
     return result.stdout;
+}
+
+function check(status, ...args) {
+    return run(status, '--output', 'machine-verbose', ...args);
 }
 
 try {
@@ -33,6 +37,23 @@ try {
         check(1, '--compiler-warnings', 'a11y_missing_attribute:error'),
         /1 ERRORS 1 WARNINGS/
     );
+
+    // Identical warnings share one explanation, not one location. Errors come first.
+    const other = path.join(workspace, 'Other.svelte');
+    writeFileSync(other, '<img src="one">\n<img src="two">');
+    const human = run(1, '--no-color', '--compiler-warnings', 'a11y_missing_attribute:error');
+    assert.match(human, /^3 errors  https:\/\/svelte.dev\/e\/a11y_missing_attribute\n/);
+    assert.equal(human.match(/alt attribute/g)?.length, 1);
+    assert.match(human, /\n  App.svelte:1:1\n    <img src="photo.png">/);
+    assert.match(human, /\n  Other.svelte:1:1\n/);
+    assert.match(human, /\n  Other.svelte:2:1\n/);
+    assert.match(human, /1 warning  css\/unknownProperties/);
+    assert.match(human, /3 errors, 1 warning in 2 files/);
+    const compact = run(0, '--no-color', 'Other.svelte');
+    assert.match(compact, /\n  Other.svelte:1:1\n  Other.svelte:2:1\n/);
+    assert.doesNotMatch(compact, /src="one"/);
+    assert.match(run(0, '--output', 'human-verbose', 'Other.svelte'), /src="one"/);
+    rmSync(other);
 
     writeFileSync(component, '<script lang="ts">let a: number = 1;</script>{#if true}<div>{/if}');
     assert.match(check(1), /block_unexpected_close/);
@@ -72,9 +93,11 @@ try {
 
     writeFileSync(
         path.join(workspace, 'custom.mjs'),
-        `export default { preprocess: { markup() { throw new Error('Markup failed') } } }`
+        `export default { preprocess: { markup() { throw '\\x1b[31mMarkup failed\\x1b[0m' } } }`
     );
     assert.match(check(1, '--config', 'custom.mjs', '--threshold', 'error'), /Markup failed/);
+    const failure = run(1, '--no-color', '--config', 'custom.mjs', 'App.svelte');
+    assert.match(failure, /\nMarkup failed\n  App.svelte\n/);
 } finally {
     rmSync(workspace, { recursive: true, force: true });
 }
