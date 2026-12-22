@@ -63,10 +63,6 @@ export class ExportedNames {
     /** Original range of the name of the `$$Props` declaration */
     public $$propsNameRange: [number, number] | undefined;
     /**
-     * Component contains globals that have a rune name
-     */
-    private hasRunesGlobals = false;
-    /**
      * The `$props()` rune's type info as a string, if it exists.
      * If using TS, this returns the generic string, if using JS, returns the `@type {..}` string.
      */
@@ -1051,12 +1047,6 @@ export class ExportedNames {
         return this.isSvelte5Plus && !!(this.$props.type || this.$props.comment);
     }
 
-    checkGlobalsForRunes(globals: string[]) {
-        const runes = ['$state', '$derived', '$effect']; // no need to check for props, already handled through other means in here
-        this.hasRunesGlobals =
-            this.isSvelte5Plus && globals.some((global) => runes.includes(global));
-    }
-
     enterRunesMode() {
         this.isRunes = true;
     }
@@ -1602,6 +1592,6 @@ export class ExportedNames {
      * True if uses runes or top level await or await in template expressions
      */
     isRunesMode() {
-        return this.hasRunesGlobals || this.hasPropsRune() || this.isRunes;
+        return this.hasPropsRune() || this.isRunes;
     }
 }

@@ -18,6 +18,57 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
+    if (isSvelte5Plus) {
+        it('keeps named let exports when runes look like stores', () => {
+            for (const [name, initializer] of [
+                ['state', '$state(0)'],
+                ['state', '$state.raw(0)'],
+                ['state', '($state(0) as number)'],
+                ['derived', '$state(0); let derivedValue = $derived(derived + 1)'],
+                ['derived', '$derived(1)'],
+                ['id', '$props.id()'],
+                ['host', '$host()'],
+                ['count', '1; $inspect(count)']
+            ]) {
+                const { code } = svelte2tsx(
+                    `<script lang="ts">let ${name} = ${initializer}; export { ${name} };</script>`,
+                    { isTsFile: true }
+                );
+                assert.ok(code.includes(`exports: {} as any as { ${name}: typeof ${name} }`), code);
+                assert.ok(!code.includes('__sveltets_2_store_get'), code);
+            }
+        });
+
+        it('distinguishes module stores from runes when typing named exports', () => {
+            const shared = svelte2tsx(
+                `<script module>let state = $state(0);</script>
+                 <script>let value = state; export { value };</script>`
+            );
+            assert.ok(shared.code.includes('value: typeof value'), shared.code);
+
+            const module = `<script module>
+                import { writable } from 'svelte/store';
+                const props = writable({ id: () => 1 });
+                for (const state of [1, 2]) {}
+            </script>`;
+            const legacy = svelte2tsx(
+                `${module}<script>let id = $props.id(); export { id };</script>`
+            );
+            assert.ok(legacy.code.includes('exports: {}'), legacy.code);
+            assert.ok(legacy.code.includes('__sveltets_2_store_get(props)'), legacy.code);
+            const nested = svelte2tsx(
+                `${module}<script>let value = $state(0); export { value };</script>`
+            );
+            assert.ok(nested.code.includes('value: typeof value'), nested.code);
+            assert.ok(!nested.code.includes('__sveltets_2_store_get'), nested.code);
+            const runes = svelte2tsx(
+                `${module}<script>let props = $props.id(); export { props };</script>`
+            );
+            assert.ok(runes.code.includes('props: typeof props'), runes.code);
+            assert.ok(!runes.code.includes('__sveltets_2_store_get'), runes.code);
+        });
+    }
+
     it('ignores component documentation that would close the generated JSDoc', () => {
         const convert = (comments: string) =>
             svelte2tsx(`${comments}<p>Example</p>`, { isTsFile: true }).code;

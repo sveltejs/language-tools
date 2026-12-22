@@ -96,7 +96,7 @@ function resolveImplicitStoreValue(
     astOffset: any
 ) {
     if (ts.isVariableDeclaration(node)) {
-        implicitStoreValues.addVariableDeclaration(node);
+        implicitStoreValues.addVariableDeclaration(node, true);
     }
 
     if (ts.isImportClause(node)) {

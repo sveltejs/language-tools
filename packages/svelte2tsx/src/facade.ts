@@ -42,6 +42,7 @@ export const facadeMembers = [
     'isNamedExports',
     'isNamedImports',
     'isNamespaceImport',
+    'isNonNullExpression',
     'isNumericLiteral',
     'isObjectBindingPattern',
     'isObjectLiteralExpression',

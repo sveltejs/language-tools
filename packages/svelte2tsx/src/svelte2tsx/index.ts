@@ -267,12 +267,27 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
         ({ exportedNames, events, generics, uses$$SlotsInterface, hasTopLevelAwait } = res);
     }
 
-    exportedNames.usesAccessors = usesAccessors;
-    if (svelte5Plus) {
-        exportedNames.checkGlobalsForRunes(implicitStoreValues.getGlobals());
-        if (hasTopLevelAwait) {
-            exportedNames.enterRunesMode();
+    // Resolve stores from both scripts before deciding whether a `$` reference is a rune.
+    // The instance script must have moved before we edit the module script.
+    if (moduleScriptTag) {
+        processModuleScriptTag(
+            ts,
+            str,
+            moduleScriptTag,
+            implicitStoreValues,
+            moduleAst,
+            rewriteExternalImportsOptions
+        );
+        if (!scriptTag) {
+            moduleAst.tsAst.forEachChild((node) =>
+                exportedNames.hoistableInterfaces.analyzeModuleScriptNode(node)
+            );
         }
+    }
+
+    exportedNames.usesAccessors = usesAccessors;
+    if (svelte5Plus && (hasTopLevelAwait || implicitStoreValues.hasRunes())) {
+        exportedNames.enterRunesMode();
     }
 
     //wrap the script tag and template content in a function returning the slot and exports
@@ -294,29 +309,6 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
         mode: options.mode,
         emitJsDoc
     });
-
-    // we need to process the module script after the instance script has moved otherwise we get warnings about moving edited items
-    if (moduleScriptTag) {
-        processModuleScriptTag(
-            ts,
-            str,
-            moduleScriptTag,
-            new ImplicitStoreValues(
-                ts,
-                implicitStoreValues.getAccessedStores(),
-                renderFunctionStart,
-                svelte5Plus,
-                spanMapGenerator
-            ),
-            moduleAst,
-            rewriteExternalImportsOptions
-        );
-        if (!scriptTag) {
-            moduleAst.tsAst.forEachChild((node) =>
-                exportedNames.hoistableInterfaces.analyzeModuleScriptNode(node)
-            );
-        }
-    }
 
     if (moduleScriptTag && rootSnippets.length > 0) {
         exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets);
