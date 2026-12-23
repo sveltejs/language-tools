@@ -17,12 +17,14 @@ export function getLanguageServerLaunchConfig(
     // settings in a trusted workspace. Otherwise the bundled server runs on VS Code's own Node
     // without any extras.
     const configuredLsPath = settings['ls-path'];
-    const lsPath =
-        isTrusted && configuredLsPath && configuredLsPath.trim() !== ''
-            ? path.isAbsolute(configuredLsPath)
-                ? configuredLsPath
-                : path.join(rootPath as string, configuredLsPath)
-            : undefined;
+    let lsPath: string | undefined;
+    if (isTrusted && configuredLsPath?.trim()) {
+        if (path.isAbsolute(configuredLsPath)) {
+            lsPath = configuredLsPath;
+        } else if (rootPath) {
+            lsPath = path.join(rootPath, configuredLsPath);
+        }
+    }
     const serverRuntime = isTrusted && settings.runtime ? settings.runtime : undefined;
 
     const runExecArgv: string[] = [];
