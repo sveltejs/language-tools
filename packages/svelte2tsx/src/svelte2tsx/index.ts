@@ -343,6 +343,16 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
             }
         }
 
+        let instanceHoistTarget = renderFunctionStart;
+        if (!scriptTag) {
+            const firstHtmlNode = (htmlAst.children as Node[]).find(
+                (v) => v.start > renderFunctionStart
+            );
+            if (firstHtmlNode) {
+                instanceHoistTarget =
+                    firstHtmlNode.type === 'SnippetBlock' ? firstHtmlNode.end : firstHtmlNode.start;
+            }
+        }
         for (const [start, end, globals] of rootSnippets) {
             const hoist_to_module =
                 moduleScriptTag &&
@@ -353,8 +363,8 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
 
             if (hoist_to_module) {
                 str.move(start, end, snippetHoistTargetForModule);
-            } else {
-                str.move(start, end, renderFunctionStart);
+            } else if (instanceHoistTarget < start || instanceHoistTarget > end) {
+                str.move(start, end, instanceHoistTarget);
             }
         }
     }

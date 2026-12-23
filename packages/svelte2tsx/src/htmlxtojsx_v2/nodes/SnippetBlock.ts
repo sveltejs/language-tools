@@ -226,26 +226,34 @@ export function hoistSnippetBlock(str: MagicString, blockOrEl: BaseNode) {
 export function collectSnippetMarkupGlobals(body: BaseNode[] | undefined): string[] {
     const names = new Set<string>();
 
-    for (const root of body ?? []) {
-        walk(root as any, {
-            enter(node: BaseNode) {
-                if (node.type === 'Action' && node.name) {
+    const enter = (node: BaseNode) => {
+        switch (node.type) {
+            case 'InlineComponent':
+                if (node.name === 'svelte:component') {
+                    if (node.expression?.type === 'Identifier') {
+                        names.add(node.expression.name);
+                    }
+                } else if (
+                    node.name !== 'svelte:self' &&
+                    !node.name.startsWith('svelte:') &&
+                    /^([A-Z]|([a-zA-Z]+\.))/.test(node.name)
+                ) {
+                    names.add(node.name);
+                }
+                break;
+            case 'Action':
+            case 'Transition':
+            case 'Animation':
+                if (node.name) {
                     names.add(node.name.split('.')[0]);
                 }
-                if (node.type === 'InlineComponent') {
-                    if (node.name === 'svelte:component') {
-                        if (node.expression?.type === 'Identifier') {
-                            names.add(node.expression.name);
-                        }
-                    } else if (
-                        node.name !== 'svelte:self' &&
-                        !node.name.startsWith('svelte:') &&
-                        /^([A-Z]|([a-zA-Z]+\.))/.test(node.name)
-                    ) {
-                        names.add(node.name);
-                    }
-                }
-            }
+                break;
+        }
+    };
+
+    for (const root of body ?? []) {
+        walk(root as any, {
+            enter
         });
     }
 

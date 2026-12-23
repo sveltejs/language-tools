@@ -7,3 +7,13 @@
   <button use:action>{x}</button>
 {/snippet}
 {@render example()}
+
+{#snippet example2()}
+  <button transition:action>{x}</button>
+{/snippet}
+
+{#snippet example3()}
+  {#each '' as x}    
+    <button animate:action>{x}</button>
+  {/each}
+{/snippet}
