@@ -223,8 +223,7 @@ export function activateSvelteLanguageServer(
 
     const runtimeConfig = workspace.getConfiguration('svelte.language-server');
 
-    const { workspaceFolders } = workspace;
-    const rootPath = Array.isArray(workspaceFolders) ? workspaceFolders[0].uri.fsPath : undefined;
+    const rootPath = workspace.workspaceFolders?.[0]?.uri.fsPath;
 
     const { lsPath, serverRuntime, runExecArgv, debugArgs, port } = getLanguageServerLaunchConfig(
         {
