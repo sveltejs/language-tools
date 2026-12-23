@@ -171,6 +171,20 @@ describe('TS7 features through the API connection', function () {
             assert.deepStrictEqual(sortLocations(result), [loc('LocalStores.svelte', '$local')]);
         });
 
+        it('finds subscriptions declared on a line with a TS directive', async () => {
+            const file = 'LocalStores.svelte';
+            const { result } = await request<Location[]>('textDocument/references', {
+                textDocument: { uri: uriOf(file) },
+                position: positionOf(file, 'later'),
+                context: { includeDeclaration: true }
+            });
+            assert.deepStrictEqual(sortLocations(result), [
+                loc(file, 'later'),
+                loc(file, 'later', 1),
+                loc(file, '$later')
+            ]);
+        });
+
         it('leaves references of other identifiers alone', async () => {
             const { raw, result } = await request<Location[]>('textDocument/references', {
                 textDocument: { uri: uriOf('StoreUser.svelte') },

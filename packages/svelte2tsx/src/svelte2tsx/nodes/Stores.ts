@@ -1,6 +1,6 @@
 import { Node } from 'estree-walker';
 import MagicString from 'magic-string';
-import type { NodeRange } from '../../interfaces';
+import type { BaseNode, NodeRange } from '../../interfaces';
 import { isMember } from '../../utils/svelteAst';
 import { Scope, ScopeStack } from '../utils/Scope';
 import { extract_identifiers } from 'periscopic';
@@ -56,20 +56,27 @@ export class Stores {
     }
 
     handleDirective(node: Node, str: MagicString): void {
-        if (this.notAStore(node.name)) {
-            return;
-        }
+        // `use:$actions.tooltip` subscribes to `actions`, not `actions.tooltip`.
+        const name = node.name.split('.')[0];
+        if (this.notAStore(name)) return;
 
         const start = str.original.indexOf('$', node.start);
-        const end = start + node.name.length;
         this.possibleStores.push({
-            node: { type: 'Identifier', start, end, name: node.name },
+            node: { type: 'Identifier', start, end: start + name.length, name },
             scope: this.scope.current
         });
     }
 
-    handleIdentifier(node: Node, parent: Node, prop: string): void {
+    handleIdentifier(node: Node, path: BaseNode[], prop: string): void {
         if (this.notAStore(node.name)) return;
+        const parent = path[path.length - 2];
+        if (parent.type === 'TSTypeReference' || parent.type === 'TSImportType') return;
+        if (parent.type === 'TSQualifiedName') {
+            // Only `typeof $store.x` can refer to a store, not `import('pkg').$type.X`.
+            let i = path.length - 3;
+            while (path[i].type === 'TSQualifiedName') i--;
+            if (prop !== 'left' || path[i].type !== 'TSTypeQuery') return;
+        }
         // ESTree properties, class members and TS signatures have a boolean `computed`.
         // An each block's `key` is an expression and has no such flag.
         if (parent.computed === false && (isMember(parent, prop) || prop === 'key')) return;

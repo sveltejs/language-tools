@@ -5,7 +5,7 @@ import { Attribute, BaseNode } from '../../interfaces';
 import { Element } from './Element';
 import { InlineComponent } from './InlineComponent';
 import { getLeadingCommentTransformation, getTrailingCommentTransformation } from './Comment';
-import { SpanMapGenerator } from '../../utils/spanMap';
+import { hasTsDirective, SpanMapGenerator } from '../../utils/spanMap';
 
 /**
  * List taken from `elements.d.ts` in Svelte core by searching for all attributes of type `number | undefined | null`;
@@ -61,24 +61,35 @@ export function handleAttribute(
     element: Element | InlineComponent,
     spanMapGenerator: SpanMapGenerator | undefined
 ): void {
-    if (
-        parent.name === '!DOCTYPE' ||
-        ['Style', 'Script'].includes(parent.type) ||
-        (attr.name === 'name' && parent.type === 'Slot')
-    ) {
+    if (parent.name === '!DOCTYPE' || ['Style', 'Script'].includes(parent.type)) {
         // - <!DOCTYPE html> is already removed by now from MagicString
         // - Don't handle script / style tag attributes (context or lang for example)
-        // - name=".." of <slot> tag is already handled in Element
         return;
     }
 
+    const isSlotName = attr.name === 'name' && parent.type === 'Slot';
     if (
-        attr.name === 'slot' &&
-        attributeValueIsOfType(attr.value, 'Text') &&
-        element.parent instanceof InlineComponent
+        isSlotName ||
+        (attr.name === 'slot' &&
+            attributeValueIsOfType(attr.value, 'Text') &&
+            element.parent instanceof InlineComponent)
     ) {
-        // - slot=".." in context of slots with let:xx is handled differently
-        element.addSlotName([[attr.value[0].start, attr.value[0].end]]);
+        if (!isSlotName) element.addSlotName([[attr.value[0].start, attr.value[0].end]]);
+        // Slot names aren't emitted as properties, but their leading directive
+        // still protects checks and other attributes on the same source line.
+        if (
+            spanMapGenerator &&
+            attr.leadingComments?.length &&
+            hasTsDirective(str.original, attr.start)
+        ) {
+            const comments = [
+                ...getLeadingCommentTransformation(attr),
+                '...{}',
+                ...getTrailingCommentTransformation(attr)
+            ];
+            if (element instanceof Element) element.addAttribute(comments);
+            else element.addProp(comments);
+        }
         return;
     }
 

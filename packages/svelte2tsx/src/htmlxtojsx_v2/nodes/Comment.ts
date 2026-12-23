@@ -1,7 +1,7 @@
 import MagicString from 'magic-string';
 import { BaseNode } from '../../interfaces';
 import { TransformationArray } from '../utils/node-utils';
-import { SpanMapGenerator } from '../../utils/spanMap';
+import { hasTsDirective, SpanMapGenerator } from '../../utils/spanMap';
 
 /**
  * Removes comment altogether as it's unimportant for the output.
@@ -53,14 +53,87 @@ export function handleLeadingStartComment(
     }
 }
 
-function collectLeadingComments(str: MagicString, node: BaseNode, ast: BaseNode) {
+export function handleAttributeDirectives(
+    str: MagicString,
+    node: BaseNode,
+    parent: BaseNode,
+    ast: BaseNode
+) {
+    const source = str.original;
+    const inline = source.slice(node.start, node.end).includes('@ts-');
+    if (!inline && !hasTsDirective(source, node.start)) return;
+
+    const expression = node.value?.length === 1 ? node.value[0].expression : node.expression;
+    // Actions precede properties, and properties precede assignment statements.
+    // An inline directive can therefore end up before an earlier attribute or
+    // immediately before a child, even when it's not the last attribute.
+    const attributes: BaseNode[] = parent.attributes ?? [];
+    const end = inline && expression ? expression.end : node.start;
+    const last = inline && attributes.length ? attributes[attributes.length - 1] : node;
+    if (
+        (inline && attributes[0] !== node) ||
+        source.slice(end, last.end).includes('\n') ||
+        /^\s*\n/.test(source.slice(last.end))
+    ) {
+        // Properties stay together in the generated object. Don't split off
+        // siblings that are still on the directive's source line.
+        let trailing = node;
+        if (inline && isProperty(node)) {
+            const newline = source.indexOf('\n', end);
+            for (const sibling of attributes) {
+                if (newline !== -1 && sibling.end > newline) break;
+                if (sibling.start >= node.end && isProperty(sibling)) trailing = sibling;
+            }
+        }
+        trailing._trailingNewline = true;
+    }
+
+    function isProperty(attr: BaseNode) {
+        return (
+            (attr.type === 'Attribute' && attr.name !== 'slot' && parent.type !== 'Slot') ||
+            attr.type === 'Spread' ||
+            attr.type === 'AttachTag' ||
+            (attr.type === 'EventHandler' && parent.type !== 'InlineComponent')
+        );
+    }
+
+    // Style uses the full mustache tag, which handles its own comments.
+    if (!inline || !expression || node.type === 'Let' || node.type === 'StyleDirective') return;
+    recoverExpressionDirective(str, expression, ast, node.type !== 'Spread');
+    if (node.type === 'Binding' && expression.type === 'SequenceExpression') {
+        recoverExpressionDirective(str, expression.expressions[1], ast, true);
+    }
+}
+
+// The parser drops the leading comments of a parenthesized expression along
+// with the parentheses. Recover them without copying unmatched opening `(`s.
+export function recoverExpressionDirective(
+    str: MagicString,
+    expression: BaseNode,
+    ast: BaseNode,
+    stripParens: boolean
+) {
+    const source = str.original;
+    if (expression.leadingComments?.length || !hasTsDirective(source, expression.start)) return;
+    let start = expression.start;
+    while (start > 0 && /[ \t(]/.test(source[start - 1])) start--;
+    if (start === expression.start) return;
+    collectLeadingComments(str, expression, ast, start);
+    if (stripParens && expression.leadingComments?.length) str.remove(start, expression.start);
+}
+
+function collectLeadingComments(
+    str: MagicString,
+    node: BaseNode,
+    ast: BaseNode,
+    searchEnd = node.start
+) {
     const comments = ast._comments ?? [];
     if (!comments.length) {
         return;
     }
 
     const leadingComments: BaseNode[] = [];
-    let searchEnd = node.start;
 
     for (let i = comments.length - 1; i >= 0; i--) {
         const comment = comments[i];
@@ -176,7 +249,7 @@ export function getTrailingCommentTransformation(
     node: BaseNode & { trailingComments?: BaseNode[] }
 ): TransformationArray {
     if (!node.trailingComments?.length) {
-        return [];
+        return node._trailingNewline ? ['\n'] : [];
     }
 
     const transformations: TransformationArray = [];

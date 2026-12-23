@@ -337,17 +337,28 @@ export function withTrailingPropertyAccess(originalText: string, position: numbe
     return position;
 }
 
+/** Keep a directive inside `attr={ ... }` together with its expression. */
+export function expressionStart(
+    originalText: string,
+    node: BaseNode,
+    spanMapGenerator?: SpanMapGenerator
+): number {
+    return spanMapGenerator &&
+        node.leadingComments?.length &&
+        hasTsDirective(originalText, node.start)
+        ? node.leadingComments[0].start
+        : node.start;
+}
+
 export function rangeWithTrailingPropertyAccess(
     originalText: string,
     node: BaseNode,
     spanMapGenerator?: SpanMapGenerator
 ): [start: number, end: number] {
-    // Keep a directive inside `attr={ ... }` together with its expression.
-    const start =
-        spanMapGenerator && node.leadingComments?.length && hasTsDirective(originalText, node.start)
-            ? node.leadingComments[0].start
-            : node.start;
-    return [start, withTrailingPropertyAccess(originalText, node.end)];
+    return [
+        expressionStart(originalText, node, spanMapGenerator),
+        withTrailingPropertyAccess(originalText, node.end)
+    ];
 }
 
 export function unwrapTypescriptNode(node: any) {

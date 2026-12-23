@@ -1,5 +1,6 @@
 import MagicString from 'magic-string';
 import { BaseNode } from '../../interfaces';
+import { getSlotName } from '../../utils/svelteAst';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
 import {
     mapStartTagWhitespace,
@@ -56,6 +57,7 @@ export class InlineComponent {
     private isSelfclosing: boolean;
     private tagNameEnd: number;
     public child?: any;
+    public separateDefaultSlot = false;
 
     // Add const $$xxx = ... only if the variable name is actually used
     // in order to prevent "$$xxx is defined but never used" TS hints
@@ -290,6 +292,14 @@ export class InlineComponent {
                 endStart += this.node.start;
             }
 
+            const separateSlots = this.separateDefaultSlot && endStart !== this.node.end;
+            if (separateSlots) {
+                if (defaultSlotLetTransformation.length) {
+                    this.endTransformation.pop(); // close the let: block before the named slots
+                } else {
+                    defaultSlotLetTransformation.push('{');
+                }
+            }
             if (!this.node.name.startsWith('svelte:') && endStart !== this.node.end) {
                 // Ensure the end tag is mapped, too. </Component> -> Component}
                 this.endTransformation.push([endStart + 2, endStart + this.node.name.length + 2]);
@@ -341,6 +351,13 @@ export class InlineComponent {
                 ],
                 this.spanMapGenerator
             );
+            if (separateSlots) {
+                // Use the opening `<` of the closing tag to end the default slot block.
+                // This leaves a destination outside every child, even the last one.
+                this.str.overwrite(endStart, endStart + 1, '}');
+                endStart++;
+                this.moveNamedSlots(endStart);
+            }
             transform(
                 this.str,
                 endStart,
@@ -348,6 +365,23 @@ export class InlineComponent {
                 this.endTransformation,
                 this.spanMapGenerator
             );
+        }
+    }
+
+    /** Keep named slots outside the scope of default-slot `$` bindings in the generated TS too. */
+    private moveNamedSlots(destination: number) {
+        let start = this.startTagEnd;
+        for (const child of this.node.children) {
+            // Move leading comments (including TS directives) along with their slot.
+            if (child.type === 'Comment' || (child.type === 'Text' && !child.data.trim())) continue;
+            const slot = getSlotName(child);
+            if (slot && slot !== 'default') {
+                // The last generated chunk may be a moved attribute, not the original `>`.
+                // As in getHiresSegments, use the bundled MagicString's chunk order.
+                const end = (this.str as any).byStart[child.end].previous.end;
+                this.str.move(start, end, destination);
+            }
+            start = child.end;
         }
     }
 

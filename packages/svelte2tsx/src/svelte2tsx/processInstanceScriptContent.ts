@@ -180,6 +180,14 @@ export function processInstanceScriptContent(
         } else {
             //track potential store usage to be resolved
             if (text.startsWith('$')) {
+                // Of qualified names, only the root in `typeof $store.x` refers to
+                // a value. Even the root of `import('pkg').$type.X` is a member.
+                if (ts.isQualifiedName(parent)) {
+                    if (parent.left !== ident) return;
+                    let owner: ts.Node = parent.parent;
+                    while (ts.isQualifiedName(owner)) owner = owner.parent;
+                    if (!ts.isTypeQueryNode(owner)) return;
+                }
                 if (
                     (!ts.isPropertyAccessExpression(parent) || parent.expression == ident) &&
                     (!ts.isPropertyAssignment(parent) || parent.initializer == ident) &&
@@ -188,6 +196,7 @@ export function processInstanceScriptContent(
                     !ts.isPropertySignature(parent) &&
                     (!ts.isPropertyDeclaration(parent) || parent.initializer === ident) &&
                     !ts.isTypeReferenceNode(parent) &&
+                    !ts.isImportTypeNode(parent) &&
                     !ts.isTypeAliasDeclaration(parent) &&
                     !ts.isInterfaceDeclaration(parent)
                 ) {
@@ -395,7 +404,7 @@ export function processInstanceScriptContent(
 
     // declare implicit reactive variables we found in the script
     const implicitReactiveNames = implicitTopLevelNames.modifyCode(rootScope.declared);
-    implicitStoreValues.modifyCode(astOffset, str);
+    implicitStoreValues.modifyCode(astOffset, str, script.content.end);
 
     // move interfaces and types out of the render function if they are referenced
     // by a $$Generic, otherwise it will be used before being defined after the transformation
@@ -473,20 +482,33 @@ function getDirectiveTarget(
 ): DirectiveTarget | undefined {
     if (!hasTsDirective(source, start)) return;
     const line = source.lastIndexOf('\n', start);
+    // A clause, method or template span may start on the line but cannot itself
+    // be wrapped. Keep an expression within it as a safe fallback.
+    let expression: ts.Expression | undefined;
     while (node.parent !== file && offset + node.parent.getStart(file) > line) {
-        node = node.parent;
+        const parent = node.parent;
+        if (
+            ts.isExpression(node) &&
+            (ts.isExpressionStatement(parent) ||
+                parent.kind === ts.SyntaxKind.ReturnStatement ||
+                parent.kind === ts.SyntaxKind.ThrowStatement ||
+                parent.kind === ts.SyntaxKind.TemplateSpan ||
+                parent.kind === ts.SyntaxKind.CaseClause ||
+                (ts.isVariableDeclaration(parent) && node === parent.initializer))
+        ) {
+            expression = node;
+        }
+        node = parent;
     }
     const parent = node.parent;
 
-    // The directive covers the whole line. Check the first node's trivia to rule
-    // out strings containing a directive, even when the store is a later argument.
+    // Verify the directive is in leading trivia, not e.g. a multiline string.
+    // Include punctuation: in a chained call the `.` may own the comment.
     let first = node;
     if (offset + first.pos > line) {
         first = parent;
         do {
-            first = first.forEachChild((child) =>
-                offset + child.end > line + 1 ? child : undefined
-            );
+            first = first.getChildren(file).find((child) => offset + child.end > line + 1);
         } while (first && offset + first.getStart(file) <= line);
     }
     if (
@@ -537,7 +559,8 @@ function getDirectiveTarget(
     ) {
         node = node.initializer;
     }
-    if (node && ts.isExpression(node)) {
+    if (!node || !ts.isExpression(node)) node = expression;
+    if (node && source.lastIndexOf('\n', offset + node.getStart(file)) === line) {
         return {
             kind: 'expression',
             start: offset + node.getStart(file),

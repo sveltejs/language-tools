@@ -233,6 +233,62 @@ plain text
         assert.equal(output.match(/: error /g)?.length, 5, output);
     });
 
+    it('checks the root of a dotted directive or type query, not its members', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'types.ts'),
+            `export type $id = string; export namespace $id { export type Value = string; }`
+        );
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import { writable } from 'svelte/store';
+    const id: import('./types').$id.Value = 'a';
+    const doc = { $id: id };
+    const value: typeof doc.$id = id;
+    const actions = { tooltip(_node: HTMLElement) {} };
+    const valid = writable(actions);
+    type Tooltip = typeof $actions.tooltip;
+</script>
+{[value].map((v: typeof doc.$id & import('./types').$id & import('./types').$id.Value) => v)}
+<div use:$valid.tooltip></div>
+<div use:$actions.tooltip></div>
+{$actions}`
+        );
+        const { output } = runTsc(dir);
+        for (const position of ['8,27', '12,10', '13,2']) {
+            assert.ok(output.includes(`App.svelte(${position}): error svelte1002`), output);
+        }
+        assert.equal(output.match(/: error /g)?.length, 3, output);
+    });
+
+    it('keeps default-slot constants out of named slots', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(path.join(dir, 'src', 'Pane.svelte'), `<slot name="header"/><slot n={1}/>`);
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Pane from './Pane.svelte';
+    import { writable } from 'svelte/store';
+    const item = writable({ title: 'Edit' });
+    const form = { title: 'Edit' };
+</script>
+<Pane>
+    {@const $form = form}
+    {@const $item = 'local'}
+    <h1 slot="header">{$form.title} {$item.title}</h1>
+    {$form.title} {$item.toUpperCase()}
+</Pane>
+<Pane let:n={$item}>
+    <h1 slot="header">{$item.title}</h1>
+    <p slot="default">{$item.toFixed()}</p>
+</Pane>`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(10,24\): error svelte1002/);
+        assert.equal(output.match(/: error /g)?.length, 1, output);
+    });
+
     it('does not subscribe to type-only imports or re-exports', () => {
         const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
         writeFile(
@@ -328,6 +384,116 @@ export const count = writable(1);`
             assert.ok(output.includes(`App.svelte(${position}): error TS2578`), output);
         }
         assert.equal(output.match(/: error /g)?.length, 4, output);
+    });
+
+    it('keeps store checks on protected lines across statements, calls and spreads', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">import { writable } from 'svelte/store';
+    // @ts-expect-error
+    const count = 1; console.log($count);
+    // @ts-expect-error
+    const ok = writable(1); const wrong: string = $ok;
+    [1, 2]
+        // @ts-expect-error
+        .includes($count);
+    // @ts-expect-error
+    let later: typeof ok; later = writable(1);
+    const attrs = { title: 'Hello' };
+    // @ts-expect-error
+</script>
+<div {...
+    // @ts-expect-error
+    $attrs
+}></div>
+{$count} {$ok} {$later}
+{[1, 2]
+    // @ts-expect-error
+    .slice().includes($count)}`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(9,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(12,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(18,2\): error svelte1002/);
+        assert.equal(output.match(/: error /g)?.length, 3, output);
+    });
+
+    it('honors TS comments inside Svelte directives and before slot names', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(path.join(dir, 'src', 'Pane.svelte'), '<slot name="header" />');
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Pane from './Pane.svelte';
+    import { writable } from 'svelte/store';
+    const count = 1;
+    const input = writable<HTMLInputElement>();
+    function tip(node: HTMLElement, value: number) {}
+</script>
+<div class:active={
+    // @ts-expect-error
+    ($count > 0)
+} use:tip={
+    // @ts-expect-error
+    $count
+} {@attach
+    // @ts-ignore
+    $count
+}></div>
+<input bind:value={
+    // @ts-expect-error
+    $count
+} bind:this={
+    // @ts-expect-error
+    $input!
+}
+    title={missing}
+/>
+<slot
+    // @ts-expect-error
+    name="content" count={$count}
+/>
+<Pane>
+    <div
+        // @ts-expect-error
+        slot="header" title={$count}
+    ></div>
+</Pane>
+{$count}
+<input bind:value={
+    // @ts-expect-error
+    (() => $count),
+    // @ts-expect-error
+    (v => $count = v)
+}/>
+<div {...
+    // @ts-expect-error
+    ($count)
+} class:active={
+    // @ts-expect-error
+    $count
+}>{alsoMissing}</div>
+<div title={earlierMissing} use:tip={
+    // @ts-expect-error
+    $count} hidden></div>
+<div class:active={
+    // @ts-expect-error
+    $count} hidden
+>{laterMissing}</div>
+<div hidden title={
+    // @ts-expect-error
+    'ok'} id={sameLineMissing}
+></div>`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(22,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(25,12\): error TS2304/);
+        assert.match(output, /App\.svelte\(37,2\): error svelte1002/);
+        assert.match(output, /App\.svelte\(50,4\): error TS2304/);
+        assert.match(output, /App\.svelte\(51,13\): error TS2304/);
+        assert.match(output, /App\.svelte\(57,3\): error TS2304/);
+        assert.equal(output.match(/: error /g)?.length, 6, output);
     });
 
     it('checks bindability when the binding names are generic', () => {

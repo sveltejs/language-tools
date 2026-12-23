@@ -138,7 +138,7 @@ export function assertDirectivesCoverIgnoreRegions(
             expected.fill(0, argumentStart, argumentStart + match[1].length);
         }
     }
-    for (const match of code.matchAll(/\$\$check\(\);/g)) {
+    for (const match of code.matchAll(/\$\$check(?:_[^\s(]+)?\(\);/g)) {
         expected.fill(0, match.index, match.index + match[0].length);
     }
 

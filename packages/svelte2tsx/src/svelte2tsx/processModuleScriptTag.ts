@@ -75,7 +75,7 @@ export function processModuleScriptTag(
     tsAst.forEachChild((n) => walk(n));
 
     // declare store declarations we found in the script
-    implicitStoreValues.modifyCode(astOffset, str);
+    implicitStoreValues.modifyCode(astOffset, str, script.content.end);
 
     const scriptStartTagEnd = htmlx.indexOf('>', script.start) + 1;
     const scriptEndTagStart = htmlx.lastIndexOf('<', script.end - 1);

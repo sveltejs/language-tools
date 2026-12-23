@@ -1,8 +1,11 @@
 <script lang="ts">
-    import { writable } from 'svelte/store';
+    import { writable, type Writable } from 'svelte/store';
 
     const local = writable(1);
     const { inner: destructured } = { inner: writable('') };
+
+    // @ts-ignore
+    let later: Writable<number>; later = writable(1);
 
     function shadow() {
         const local = 5;
@@ -10,4 +13,4 @@
     }
 </script>
 
-<p>{$local} {$destructured} {shadow()}</p>
+<p>{$local} {$destructured} {$later} {shadow()}</p>
