@@ -41,9 +41,7 @@ export interface InstanceScriptProcessResult {
 
 interface PendingStoreResolution {
     node: ts.Identifier;
-    parent: ts.Node;
     scope: Scope;
-    isPropsId: boolean;
 }
 
 export function processInstanceScriptContent(
@@ -97,18 +95,12 @@ export function processInstanceScriptContent(
     //track if we are in a declaration scope
     let isDeclaration = false;
 
-    //track the variable declaration node
-    let variableDeclarationNode: ts.VariableDeclaration | null = null;
-
     //track $store variables since we are only supposed to give top level scopes special treatment, and users can declare $blah variables at higher scopes
     //which prevents us just changing all instances of Identity that start with $
-    let pendingStoreResolutions: PendingStoreResolution[] = [];
+    const pendingStoreResolutions: PendingStoreResolution[] = [];
 
     let scope = new Scope();
     const rootScope = scope;
-
-    //track is the variable declared as `props` comes from `$props()`
-    let isPropsDeclarationRune = false;
 
     const pushScope = () => (scope = new Scope(scope));
     const popScope = () => (scope = scope.parent);
@@ -123,8 +115,7 @@ export function processInstanceScriptContent(
             }
             scope = scope.parent;
         }
-        const storename = node.getText().slice(1);
-        implicitStoreValues.addStoreAccess(storename);
+        implicitStoreValues.addStoreAccess(name.slice(1), node);
     };
 
     const handleIdentifier = (ident: ts.Identifier, parent: ts.Node) => {
@@ -146,17 +137,6 @@ export function processInstanceScriptContent(
 
         if (ts.isLabeledStatement(parent) && parent.label == ident) {
             return;
-        }
-
-        //if we are in a variable declaration and the identifier is `props` we check the initializer
-        if (
-            text === 'props' &&
-            variableDeclarationNode &&
-            variableDeclarationNode.initializer &&
-            ts.isCallExpression(variableDeclarationNode.initializer) &&
-            variableDeclarationNode.initializer.getText(tsAst) === '$props()'
-        ) {
-            isPropsDeclarationRune = true;
         }
 
         if (isDeclaration || ts.isParameter(parent)) {
@@ -182,25 +162,7 @@ export function processInstanceScriptContent(
                     !ts.isTypeAliasDeclaration(parent) &&
                     !ts.isInterfaceDeclaration(parent)
                 ) {
-                    let isPropsId = false;
-                    if (
-                        text === '$props' &&
-                        ts.isPropertyAccessExpression(parent) &&
-                        parent.parent &&
-                        ts.isCallExpression(parent.parent) &&
-                        parent.parent.arguments.length === 0
-                    ) {
-                        isPropsId = parent.getText(tsAst) === '$props.id';
-                    }
-                    // Handle the const { ...props } = $props() case
-                    const is_rune =
-                        (text === '$props' || text === '$derived' || text === '$state') &&
-                        ts.isCallExpression(parent) &&
-                        ts.isVariableDeclaration(parent.parent) &&
-                        parent.parent.name.getText(tsAst).includes(text.slice(1));
-                    if (!is_rune) {
-                        pendingStoreResolutions.push({ node: ident, parent, scope, isPropsId });
-                    }
+                    pendingStoreResolutions.push({ node: ident, scope });
                 }
             }
         }
@@ -250,7 +212,6 @@ export function processInstanceScriptContent(
 
         let pushedScope = false;
         let resetDeclaration = false;
-        let resetVarDecl = false;
         let resetInterface = false;
 
         if (ts.isBlock(node) || ts.isFunctionLike(node)) {
@@ -258,14 +219,10 @@ export function processInstanceScriptContent(
             pushedScope = true;
         }
 
-        if (ts.isVariableDeclaration(parent) && parent.name == node) {
-            isDeclaration = true;
-            variableDeclarationNode = parent;
-            resetDeclaration = true;
-            resetVarDecl = true;
-        }
-
-        if (ts.isBindingElement(parent) && parent.name == node) {
+        if (
+            (ts.isVariableDeclaration(parent) || ts.isBindingElement(parent)) &&
+            parent.name == node
+        ) {
             isDeclaration = true;
             resetDeclaration = true;
         }
@@ -298,10 +255,7 @@ export function processInstanceScriptContent(
                     astOffset,
                     spanMapGenerator
                 );
-                // Only top level declarations can be stores
-                if (decl.parent?.parent?.parent === tsAst) {
-                    implicitStoreValues.addVariableDeclaration(decl);
-                }
+                implicitStoreValues.addVariableDeclaration(decl);
                 break;
             }
             case SK.CallExpression:
@@ -375,7 +329,6 @@ export function processInstanceScriptContent(
 
         if (pushedScope) popScope();
         if (resetDeclaration) isDeclaration = false;
-        if (resetVarDecl) variableDeclarationNode = null;
         if (resetInterface) interfacesAndTypes.node = null;
     };
 
@@ -383,11 +336,7 @@ export function processInstanceScriptContent(
     tsAst.forEachChild(walkChild);
 
     //resolve stores
-    if (isPropsDeclarationRune) {
-        //we filter out every pendingStore resolution that `isPropsId` if the variable names `props` comes from `$props()`
-        pendingStoreResolutions = pendingStoreResolutions.filter(({ isPropsId }) => !isPropsId);
-    }
-    pendingStoreResolutions.map(resolveStore);
+    pendingStoreResolutions.forEach(resolveStore);
 
     handleReactiveStatementDiagnostics(
         ts,
@@ -400,7 +349,6 @@ export function processInstanceScriptContent(
 
     // declare implicit reactive variables we found in the script
     const implicitReactiveNames = implicitTopLevelNames.modifyCode(rootScope.declared);
-    implicitStoreValues.modifyCode(astOffset, str);
 
     // move interfaces and types out of the render function if they are referenced
     // by a $$Generic, otherwise it will be used before being defined after the transformation

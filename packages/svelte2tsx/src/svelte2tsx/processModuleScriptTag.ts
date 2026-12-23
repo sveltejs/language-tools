@@ -74,9 +74,6 @@ export function processModuleScriptTag(
     //walk the ast and convert to tsx as we go
     tsAst.forEachChild((n) => walk(n));
 
-    // declare store declarations we found in the script
-    implicitStoreValues.modifyCode(astOffset, str);
-
     const scriptStartTagEnd = htmlx.indexOf('>', script.start) + 1;
     const scriptEndTagStart = htmlx.lastIndexOf('<', script.end - 1);
 
@@ -97,6 +94,10 @@ function resolveImplicitStoreValue(
 ) {
     if (ts.isVariableDeclaration(node)) {
         implicitStoreValues.addVariableDeclaration(node);
+    }
+
+    if (ts.isCallExpression(node)) {
+        implicitStoreValues.checkModuleCall(node);
     }
 
     if (ts.isImportClause(node)) {
