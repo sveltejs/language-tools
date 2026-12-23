@@ -24,7 +24,7 @@ const item = (
     },
     ...extra
 });
-const options = { keepMapperDiagnostics: false };
+const options = { svelteDiagnostics: [] as Diagnostic[] };
 
 describe('native CLI Svelte diagnostic postprocessing', () => {
     it('fans generated store errors out to simple regex $store usages with the subscribe message', () => {
@@ -125,25 +125,37 @@ describe('native CLI Svelte diagnostic postprocessing', () => {
         assert.strictEqual(diagnostic.data.positionUnknown, true);
     });
 
-    it('retains mapper parse errors only when requested, while always filtering unused fallout', () => {
+    it('only drops matching mapper errors, while always filtering unused fallout', () => {
         const diagnostics = [
             item(-1, 'Expected whitespace', { source: 'svelte' }),
+            item(-1, 'Unexpected mapper failure', { source: 'svelte' }),
             item(6133, 'Unused.'),
             item(2322, 'Other problem.')
         ];
         const doc = document('<script lang="typescript">let x;</script>');
-        assert.deepStrictEqual(
-            postProcessCliSvelteDiagnostics(doc, diagnostics, options).map((d) => d.code),
-            [2322]
-        );
-        const kept = postProcessCliSvelteDiagnostics(doc, diagnostics, {
-            keepMapperDiagnostics: true
+        const local = diagnostics[0].diagnostic;
+        const suppressed = postProcessCliSvelteDiagnostics(doc, diagnostics, {
+            svelteDiagnostics: [
+                { ...local, code: 'expected_whitespace', message: local.message + '\nAdvice' }
+            ]
         });
         assert.deepStrictEqual(
-            kept.map((d) => d.code),
-            [2322, -1]
+            suppressed.map((d) => d.message),
+            ['Other problem.', 'Unexpected mapper failure']
         );
-        assert.strictEqual(kept[1].source, 'ts');
+        for (const svelteDiagnostics of [
+            [],
+            [{ ...local, severity: DiagnosticSeverity.Warning }],
+            [{ ...local, source: 'css' }],
+            [{ ...local, range: { start: { line: 0, character: 0 }, end: local.range.end } }]
+        ]) {
+            const kept = postProcessCliSvelteDiagnostics(doc, diagnostics, { svelteDiagnostics });
+            assert.deepStrictEqual(
+                kept.map((d) => d.code),
+                [2322, -1, -1]
+            );
+            assert.strictEqual(kept[1].source, 'ts');
+        }
         assert.strictEqual(diagnostics[0].diagnostic.source, 'svelte');
     });
 

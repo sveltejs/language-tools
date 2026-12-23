@@ -1,6 +1,7 @@
 ///<reference types="svelte" />
 ;async function $$render<T>() {
-;type $$ComponentProps =  { prop?: T };  const x/*Ωignore_positionΩ*/ = ()/*Ωignore_startΩ*/: ReturnType<import('svelte').Snippet>/*Ωignore_endΩ*/ => { async ()/*Ωignore_positionΩ*/ => {
+
+ type $$ComponentProps =  { prop?: T };  const x/*Ωignore_positionΩ*/ = ()/*Ωignore_startΩ*/: ReturnType<import('svelte').Snippet>/*Ωignore_endΩ*/ => { async ()/*Ωignore_positionΩ*/ => {
     await promise;
 };return __sveltets_2_any(0)};
     let { prop }:/*Ωignore_startΩ*/$$ComponentProps/*Ωignore_endΩ*/ = $props();

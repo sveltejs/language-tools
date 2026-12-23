@@ -1,6 +1,6 @@
 {
     "name": "svelte-language-server",
-    "version": "0.19.0",
+    "version": "0.19.3",
     "description": "A language server for Svelte",
     "main": "dist/src/index.js",
     "typings": "dist/src/index",
@@ -48,8 +48,8 @@
         "@types/sinon": "^7.5.2",
         "@typescript/native": "npm:typescript@7.1.1-rc",
         "cross-env": "^7.0.2",
-        "mocha": "^11.7.6",
-        "sinon": "^11.0.0",
+        "mocha": "^12.0.3",
+        "sinon": "^11.1.2",
         "svelte": "^5.57.0",
         "ts-node": "^10.0.0",
         "typescript": "^6.0.3"

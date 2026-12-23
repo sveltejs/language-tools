@@ -179,75 +179,36 @@ test('finds additional Svelte installs from declaration files in the program clo
     const dependency = path.join(directory, 'node_modules/dependency');
     write(path.join(dependency, 'package.json'), '{"name":"dependency"}');
     const transitive = installSvelte(dependency);
-    const transitiveExtra = path.join(path.dirname(transitive), 'extra.d.ts');
-    write(transitiveExtra, ambient.replaceAll("'*.svelte'", '"*.svelte"'));
     const projectAmbient = path.join(directory, 'custom.d.ts');
     write(projectAmbient, ambient);
-    const missing = path.join(directory, 'generated/missing.d.ts');
+    const missing = path.join(
+        directory,
+        'node_modules/missing/node_modules/svelte/types/index.d.ts'
+    );
     assert.deepEqual(
         await removeSvelteAmbientDeclarations(
             [config(directory)],
-            [projectAmbient, transitive, transitiveExtra, transitive, missing]
+            [projectAmbient, transitive, transitive, missing]
         ),
-        [direct, transitive, transitiveExtra]
+        [direct, transitive]
     );
     assert.equal(read(projectAmbient), ambient);
     assert.equal(read(transitive), blank(ambient));
-    assert.equal(read(transitiveExtra), blank(ambient.replaceAll("'*.svelte'", '"*.svelte"')));
 });
 
-test('preserves custom ambient declarations, including lookalike paths and nested packages', async () => {
+test('preserves custom ambient declarations, including nested and non-node_modules paths', async () => {
     const directory = workspace();
     const owned = installSvelte(directory);
     const custom = [
         path.join(directory, 'app.d.ts'),
+        path.join(directory, 'src/svelte/types/index.d.ts'),
         path.join(directory, 'node_modules/svelte2tsx/svelte-shims.d.ts'),
         path.join(directory, 'node_modules/custom/types/index.d.ts'),
         path.join(directory, 'node_modules/svelte/vendor/types/index.d.ts')
     ];
-    write(path.join(directory, 'node_modules/svelte2tsx/package.json'), '{"name":"svelte2tsx"}');
-    write(path.join(directory, 'node_modules/custom/package.json'), '{"name":"custom"}');
-    write(path.join(directory, 'node_modules/svelte/vendor/package.json'), '{"name":"custom"}');
     for (const filename of custom) write(filename, ambient);
-    const lookalike = installSvelte(path.join(directory, 'lookalike'), ambient, {
-        json: { name: 'not-svelte' }
-    });
-    assert.deepEqual(
-        await removeSvelteAmbientDeclarations([config(directory)], [...custom, lookalike]),
-        [owned]
-    );
-    for (const filename of [...custom, lookalike]) assert.equal(read(filename), ambient);
-});
-
-test('uses package metadata rather than assuming types/index.d.ts', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory, ambient, {
-        typePath: 'declarations/public.d.mts',
-        json: {
-            types: undefined,
-            exports: {
-                '.': {
-                    types: { default: './declarations/public.d.mts' },
-                    default: './runtime.cjs'
-                },
-                './package.json': './package.json'
-            }
-        }
-    });
-    const unrelated = path.join(directory, 'node_modules/svelte/types/index.d.ts');
-    write(unrelated, ambient);
-    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), [filename]);
-    assert.equal(read(filename), blank(ambient));
-    assert.equal(read(unrelated), ambient);
-});
-
-test('resolves a Svelte package which does not export its package.json', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory, ambient, {
-        json: { exports: { '.': { types: './types/index.d.ts', default: './runtime.cjs' } } }
-    });
-    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)]), [filename]);
-    assert.equal(read(filename), blank(ambient));
+    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)], custom), [owned]);
+    for (const filename of custom) assert.equal(read(filename), ambient);
 });
 
 test('blanks the ambient declaration while preserving surrounding declarations and line offsets', async () => {
@@ -295,7 +256,7 @@ test('atomically replaces the file, preserves permissions and does not truncate 
     assertNoTemporaryFiles(filename);
 });
 
-test('keeps declaration symlinks and patches only their canonical Svelte-owned target', async () => {
+test('keeps declaration symlinks and patches only their canonical target', async () => {
     const directory = workspace();
     const filename = installSvelte(directory);
     const target = path.join(path.dirname(filename), 'actual.d.ts');
@@ -306,16 +267,4 @@ test('keeps declaration symlinks and patches only their canonical Svelte-owned t
     ]);
     assert.ok(fs.lstatSync(filename).isSymbolicLink());
     assert.equal(read(filename), blank(ambient));
-});
-
-test('never follows a Svelte declaration symlink into a custom project declaration', async () => {
-    const directory = workspace();
-    const filename = installSvelte(directory);
-    const custom = path.join(directory, 'custom.d.ts');
-    write(custom, ambient);
-    fs.unlinkSync(filename);
-    fs.symlinkSync(custom, filename);
-    assert.deepEqual(await removeSvelteAmbientDeclarations([config(directory)], [filename]), []);
-    assert.equal(read(custom), ambient);
-    assert.ok(fs.lstatSync(filename).isSymbolicLink());
 });

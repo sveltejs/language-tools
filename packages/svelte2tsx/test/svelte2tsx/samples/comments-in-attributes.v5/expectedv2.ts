@@ -15,7 +15,7 @@ const $$action_0 = __sveltets_2_ensureAction(action(svelteHTML.mapElementTag('di
 // event handler comment
 "on:click":handler,
 // attachment comment
-[Symbol("@attach")]:attachment,
+[Symbol(/*Ωignore_startΩ*/"@attach"/*Ωignore_endΩ*/)]:attachment,
 // spread comment
 ...spread_props,"trailing":true // trailing comment same line
 ,});
@@ -32,7 +32,7 @@ element = $$_div0; }}
 /* another comment */
 "baz":`qux`,
 // attachment comment
-[Symbol("@attach")]:attachment,
+[Symbol(/*Ωignore_startΩ*/"@attach"/*Ωignore_endΩ*/)]:attachment,
 // binding comment
 prop:bound_prop,
 // spread comment

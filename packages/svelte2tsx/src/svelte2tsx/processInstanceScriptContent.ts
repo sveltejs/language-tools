@@ -17,7 +17,7 @@ import { handleTypeAssertion } from './nodes/handleTypeAssertion';
 import { ImplicitStoreValues } from './nodes/ImplicitStoreValues';
 import { Generics } from './nodes/Generics';
 import { is$$SlotsDeclaration } from './nodes/slot';
-import { moveAllInstanceImports } from './nodes/handleImportDeclaration';
+import { moveAllInstanceImports, moveJsDocImports } from './nodes/handleImportDeclaration';
 import { InterfacesAndTypes } from './nodes/InterfacesAndTypes';
 import { ModuleAst } from './processModuleScriptTag';
 import {
@@ -216,6 +216,16 @@ export function processInstanceScriptContent(
         script.content.end,
         spanMapGenerator
     );
+    if (!isTSFile) {
+        exportedNames.hoistedJsDocImports = moveJsDocImports(
+            ts,
+            tsAst,
+            astOffset,
+            script.start,
+            str,
+            spanMapGenerator
+        );
+    }
 
     const SK = ts.SyntaxKind;
     // Reuse one callback for every recursive `forEachChild` call; safe because traversal is
@@ -307,6 +317,7 @@ export function processInstanceScriptContent(
                 break;
             case SK.TypeAliasDeclaration:
             case SK.InterfaceDeclaration: {
+                if (mode === 'dts' && !isTSFile && emitJsDoc) break;
                 const decl = node as ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
                 generics.addIfIsGeneric(decl);
                 if (is$$EventsDeclaration(ts, decl)) {
@@ -426,7 +437,7 @@ export function processInstanceScriptContent(
         exportedNames.finalizeUntypedPropsType(script.start + 1);
     }
 
-    if (mode === 'dts') {
+    if (mode === 'dts' && (isTSFile || !emitJsDoc)) {
         // Transform interface declarations to type declarations because indirectly
         // using interfaces inside the return type of a function is forbidden.
         // This is not a problem for intellisense/type inference but it will

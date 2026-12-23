@@ -1,8 +1,8 @@
 ///<reference types="svelte" />
-;;
+;
     interface Dependency {
         a: number;
-    };;
+    };
 
     interface Props {
         [k: string]: Dependency;

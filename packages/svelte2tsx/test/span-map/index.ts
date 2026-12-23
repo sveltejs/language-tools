@@ -110,10 +110,10 @@ describe('span maps: attribute names', () => {
 });
 
 describe('span maps: hoisted imports (auto-import anchors)', () => {
-    function transform(input: string) {
+    function transform(input: string, isTsFile = true) {
         const res = svelte2tsx(input, {
             filename: 'Input.svelte',
-            isTsFile: true,
+            isTsFile,
             mode: 'ts',
             version: VERSION,
             generateSpanMapping: true
@@ -165,6 +165,27 @@ describe('span maps: hoisted imports (auto-import anchors)', () => {
             (m) => m[0] > impStart && m[2] + m[3] === origImpStart
         );
         assert.deepStrictEqual(touchingStart, []);
+    });
+
+    it('keeps auto-imports out of hoisted JSDoc imports', () => {
+        const comment = `/** @import { Props } from './props.js' */`;
+        for (const script of [
+            `\n\t${comment}\n\tlet x = 1;\n`,
+            `${comment}\n\tlet x = 1;\n`,
+            `let x = 1,\n\t${comment}\n\ty = 2;\n`
+        ]) {
+            const { spanMappings } = transform(`<script>${script}</script>`, false);
+            // TS7 inserts at the first verbatim segment: the start of the script
+            const first = spanMappings.find((m) => m[4] === SpanMapKind.Verbatim);
+            assert.strictEqual(first?.[2], '<script>'.length);
+        }
+
+        // With a regular import, TS7 inserts next to that
+        const { code } = transform(
+            `<script>\n\timport a from './a.js';\n\t${comment}\n\tlet x = 1;\n</script>`,
+            false
+        );
+        assert.ok(!code.includes('/*\n*/'));
     });
 });
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.8.2
+
+### Patch Changes
+
+-   perf: reuse cached Svelte transformations across `svelte-check --tsgo --incremental` runs ([#3319](https://github.com/sveltejs/language-tools/pull/3319))
+
+## 4.8.1
+
+### Patch Changes
+
+-   fix: better surface svelte-check fatal errors in content mapper mode ([#3293](https://github.com/sveltejs/language-tools/pull/3293))
+
+-   fix: better approach to finding ambient Svelte declarations to blank ([#3292](https://github.com/sveltejs/language-tools/pull/3292))
+
+-   fix: report template errors in `dts` mode and TypeScript 7 svelte-check instead of recovering invalid templates ([#3284](https://github.com/sveltejs/language-tools/pull/3284))
+
+-   fix: unwrap nested type assertions in `bind:` directives ([#3282](https://github.com/sveltejs/language-tools/pull/3282))
+
+-   fix: exit after flushing output even when preprocessors such as `sass-embedded` keep the process alive ([#3289](https://github.com/sveltejs/language-tools/pull/3289))
+
 ## 4.8.0
 
 ### Minor Changes

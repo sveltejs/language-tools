@@ -5,7 +5,7 @@ import {
     TsgoDiagnosticCode,
     transformDiagnostics
 } from '../plugins/typescript-go/middleware/diagnostics';
-import { getSvelteFileSource, withUnknownVirtualPosition } from './convert';
+import { getSvelteFileSource, isDuplicateSvelteError, withUnknownVirtualPosition } from './convert';
 
 /** A compiler diagnostic parsed from terminal output. Ranges are zero-based UTF-16. */
 export interface SvelteCheckTs7CliDiagnostic {
@@ -63,7 +63,7 @@ export function addCliProjectReferenceHint(diagnostic: Diagnostic): Diagnostic {
 export function postProcessCliSvelteDiagnostics(
     document: Document,
     diagnostics: readonly SvelteCheckTs7CliDiagnostic[],
-    options: { keepMapperDiagnostics: boolean }
+    options: { svelteDiagnostics: readonly Diagnostic[] }
 ): Diagnostic[] {
     const source = getSvelteFileSource(document);
     const mapped: Diagnostic[] = [];
@@ -94,9 +94,11 @@ export function postProcessCliSvelteDiagnostics(
         ...diagnostic,
         source
     }));
-    if (options.keepMapperDiagnostics) {
-        result.push(...mapper);
-    }
+    result.push(
+        ...mapper.filter(
+            (diagnostic) => !isDuplicateSvelteError(diagnostic, options.svelteDiagnostics)
+        )
+    );
     return result;
 }
 

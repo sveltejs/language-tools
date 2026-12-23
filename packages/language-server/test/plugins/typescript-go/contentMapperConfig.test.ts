@@ -7,7 +7,7 @@ import {
     findContentMapperCandidates,
     findProjectConfigs
 } from '../../../src/plugins/typescript-go/content-mapper';
-import { pathToUrl } from '../../../src/utils';
+import { normalizePath, pathToUrl } from '../../../src/utils';
 
 const mapper = { package: '@sveltejs/ts-content-mapper', extensions: ['.svelte'] };
 
@@ -62,7 +62,8 @@ describe('findContentMapperCandidates', () => {
             assert.deepStrictEqual(found(), ['tsconfig.json', 'tsconfig.app.json']);
             // the workspace config is reported, not the extended one
             assert.deepStrictEqual(checkContentMapperConfig(folders()), {
-                configFile: path.join(root, 'tsconfig.json')
+                // only normalize drive letter because pathToUrl in folders returns a URL with normalized drive letter
+                configFile: path.join(normalizePath(root), 'tsconfig.json')
             });
         });
 
@@ -116,7 +117,8 @@ describe('findContentMapperCandidates', () => {
         assert.deepStrictEqual(checkContentMapperConfig(folders), { configFile: undefined });
         write(path.join(root, 'tsconfig.app.json'), { contentMappers: [mapper] });
         assert.deepStrictEqual(checkContentMapperConfig(folders), {
-            configFile: path.join(root, 'tsconfig.app.json')
+            // only normalize drive letter because pathToUrl in folders returns a URL with normalized drive letter
+            configFile: path.join(normalizePath(root), 'tsconfig.app.json')
         });
     });
 });

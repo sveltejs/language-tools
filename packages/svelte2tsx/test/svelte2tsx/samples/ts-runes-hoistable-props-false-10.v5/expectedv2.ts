@@ -1,5 +1,5 @@
 ///<reference types="svelte" />
-;;
+;
 type Props = {
     data: {cfg: string};
 };;function $$render() {

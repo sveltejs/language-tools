@@ -62,6 +62,97 @@ export function moveAllInstanceImports(
     }
 }
 
+/**
+ * TS7 rejects JSDoc imports inside $$render, and drops them during declaration emit.
+ * (TS6 treats them as if they were at the top level of the file.)
+ */
+export function moveJsDocImports(
+    ts: TsFacade,
+    tsAst: ts.SourceFile,
+    astOffset: number,
+    scriptStart: number,
+    str: MagicString,
+    spanMapGenerator?: SpanMapGenerator
+) {
+    let hasImports = false;
+    const moved: [number, number][] = [];
+
+    // getJSDocTags only sees the last block. Move just the import tags so that
+    // other tags (e.g. @type) stay attached to the original declaration.
+    const move = (root: ts.Node) => {
+        // `/** .. */ (a).b()`: the comment belongs to the parenthesized expression, not the statement
+        let node: ts.Node & { jsDoc?: ts.NodeArray<ts.JSDoc> } = root;
+        while (!node.jsDoc) {
+            node = ts.forEachChild(node, (child) => child);
+            if (node?.pos !== root.pos) return;
+        }
+        for (const doc of node.jsDoc) {
+            for (const tag of doc.tags ?? []) {
+                if (tag.kind === ts.SyntaxKind.JSDocImportTag) {
+                    const start = astOffset + tag.pos;
+                    const end = astOffset + tag.end;
+                    moved.push([start, end]);
+
+                    const directive =
+                        doc.tags.length === 1
+                            ? precedingDirective(str.original, astOffset, start)
+                            : undefined;
+                    if (directive !== undefined) {
+                        // Keep the script-start insertion point for snippets and store declarations.
+                        const from = Math.max(directive, astOffset + 1);
+                        if (from !== directive) {
+                            str.overwrite(directive, from, ' ', { contentOnly: true });
+                        }
+                        str.appendRight(from, '\n' + str.original.slice(directive, from));
+                        str.appendLeft(astOffset + doc.end, '\n');
+                        str.move(from, astOffset + doc.end, scriptStart + 1);
+                    } else {
+                        str.appendRight(start, '\n/** ');
+                        str.appendLeft(end, ' */\n');
+                        str.move(start, end, scriptStart + 1);
+                    }
+                }
+            }
+        }
+    };
+
+    for (const node of [...tsAst.statements, tsAst.endOfFileToken]) {
+        // Leading comments on regular imports already moved with them.
+        if (ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node)) {
+            hasImports = true;
+            continue;
+        }
+        move(node);
+        // `let a, /** @import .. */ b`: the comment belongs to the declaration of `b`
+        if (ts.isVariableStatement(node)) {
+            node.declarationList.declarations.forEach(move);
+        }
+    }
+
+    // Without regular imports, TS7 maps the position of new auto-imports to the next verbatim segment.
+    // That would be inside the user's comment, so put the first character of the script before it.
+    if (moved.length && !hasImports && spanMapGenerator && !spanMapGenerator.declarationMode) {
+        const first = String.fromCodePoint(str.original.codePointAt(astOffset));
+        str.appendLeft(scriptStart + 1, `/*${spanMapGenerator.mapVerbatim(first, astOffset)}*/`);
+    }
+    return moved;
+}
+
+/** A suppression on the line directly above a standalone JSDoc import. */
+function precedingDirective(source: string, astOffset: number, start: number) {
+    const newline = source.lastIndexOf('\n', start - 1);
+    if (newline < astOffset || source.slice(newline + 1, start).trim() !== '/**') return;
+    const prev = Math.max(astOffset, source.lastIndexOf('\n', newline - 1) + 1);
+    const line = source.slice(prev, newline).trim();
+    if (
+        /^\/\/\/?\s*@ts-(?:expect-error|ignore)\b/.test(line) ||
+        (/^\/\*+\s*@ts-(?:expect-error|ignore)\b/.test(line) &&
+            line.indexOf('*/') === line.length - 2)
+    ) {
+        return prev;
+    }
+}
+
 function moveImportGroup(
     ts: TsFacade,
     imports: Array<ts.ImportDeclaration | ts.ImportEqualsDeclaration>,

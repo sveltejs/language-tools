@@ -16,7 +16,12 @@ import {
     findUnresolvedSvelteImports
 } from '../plugins/typescript-go/middleware/unresolvedSvelteImports';
 import { not } from '../utils';
-import { ApiDiagnostic, toDiagnostic, withUnknownVirtualPosition } from './convert';
+import {
+    ApiDiagnostic,
+    isDuplicateSvelteError,
+    toDiagnostic,
+    withUnknownVirtualPosition
+} from './convert';
 import type { SvelteCheckTs7ApiAccess } from './resolvedImports';
 
 /** Source of the content mapper's own diagnostics (svelte2tsx parse errors), see the mapper's `initialize` */
@@ -25,11 +30,8 @@ const MAPPER_DIAGNOSTIC_SOURCE = 'svelte';
 export interface PostProcessOptions {
     /** `ts` or `js`, like TS6 svelte-check (see `getSvelteFileSource`) */
     source: 'ts' | 'js';
-    /**
-     * Keep the content mapper's parse errors. The middleware drops them because the Svelte
-     * compiler reports the same error; without Svelte diagnostics they're the only report.
-     */
-    keepMapperDiagnostics: boolean;
+    /** Actual local compiler diagnostics, used to suppress only matching mapper errors. */
+    svelteDiagnostics: readonly Diagnostic[];
     /**
      * Also report imports of `.svelte` files that don't exist (see `withUnresolvedSvelteImports`).
      * Only if the program got to the semantic check.
@@ -85,10 +87,11 @@ export async function postProcessSvelteDiagnostics(
           )
         : result;
 
-    if (options.keepMapperDiagnostics) {
-        for (const diagnostic of diagnostics) {
-            if (diagnostic.source === MAPPER_DIAGNOSTIC_SOURCE) {
-                withImports.push(toDiagnostic(diagnostic, options.source));
+    for (const diagnostic of diagnostics) {
+        if (diagnostic.source === MAPPER_DIAGNOSTIC_SOURCE) {
+            const mapped = toDiagnostic(diagnostic, options.source);
+            if (!isDuplicateSvelteError(mapped, options.svelteDiagnostics)) {
+                withImports.push(mapped);
             }
         }
     }

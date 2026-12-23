@@ -112,8 +112,6 @@ export function missingContentMapperError(
             `  and install the content mapper: npm install --save-dev ${CONTENT_MAPPER_PACKAGE}\n` +
             `- or, if this tsconfig isn't meant for Svelte files, point --tsconfig (or --workspace) ` +
             `at the tsconfig that includes your Svelte files\n` +
-            `(svelte-check uses content mappers automatically with TypeScript 7.1 or newer, or with \`--tsgo\` ` +
-            `when the selected native compiler is 7.1 or newer. Its legacy mode needs TypeScript 5 or 6 as \`typescript\`.)` +
             reported
     );
 }

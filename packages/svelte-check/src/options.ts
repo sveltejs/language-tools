@@ -48,7 +48,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         .option('--preserveWatchOutput', 'Do not clear the screen in watch mode', false)
         .option(
             '--incremental',
-            'Cache TypeScript checking on disk. With TypeScript 7.1, uses the native compiler build-info cache (.svelte-kit, node_modules/.svelte-check, or .svelte-check). With TypeScript 5 or 6, also writes transpiled Svelte files to disk (.svelte-kit if available, else .svelte-check).',
+            'Cache TypeScript build-info, Svelte/CSS diagnostics and transformed Svelte files on disk. Uses .svelte-kit/.svelte-check if available, then node_modules/.svelte-check with TypeScript 7.1+, otherwise .svelte-check.',
             false
         )
         .option(

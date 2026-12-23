@@ -1,6 +1,6 @@
 ///<reference types="svelte" />
 ;
-;;;
+;;
 type A = {
     Abc: A
 };function $$render() {

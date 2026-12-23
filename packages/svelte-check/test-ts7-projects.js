@@ -143,6 +143,38 @@ test('explainFiles config cannot replace native program membership with formatte
     assert.deepEqual(projects[0].diagnostics, []);
 });
 
+test('CLI backend reports mapper template errors despite inherited recovery', async (t) => {
+    const previous = process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR;
+    t.after(() => {
+        if (previous === undefined) {
+            delete process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR;
+        } else {
+            process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR = previous;
+        }
+    });
+    process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR = 'true';
+
+    const dir = workspace(t);
+    linkPackages(dir);
+    const root = write(dir, 'tsconfig.json', {
+        compilerOptions,
+        contentMappers: mapper,
+        files: ['App.svelte']
+    });
+    const app = write(
+        dir,
+        'App.svelte',
+        '<script lang="ts">export let open = false;</script>{#if open}<div>{/if}'
+    );
+
+    const projects = await backend(t, root).getDiagnostics();
+    const entry = projects[0].diagnostics.find((entry) => entry.filePath === app);
+    assert.ok(entry, 'The CLI must report the template error instead of silently recovering');
+    assert.equal(entry.diagnostic.source, 'svelte');
+    assert.equal(entry.diagnostic.severity, 1);
+    assert.match(entry.diagnostic.message, /Unexpected block closing tag/);
+});
+
 test('effective mapper metadata follows JSONC extends arrays and package tsconfig fields', async (t) => {
     const dir = workspace(t);
     linkPackages(dir);

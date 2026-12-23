@@ -77,6 +77,8 @@ function startMapper(env = {}) {
     fs.writeFileSync(loadLog, '');
     const childEnv = { ...process.env, TS_LOAD_LOG: loadLog };
     delete childEnv.SVELTE_CONTENT_MAPPER_TYPESCRIPT;
+    delete childEnv.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR;
+    delete childEnv.SVELTE_TS_CONTENT_MAPPER_CACHE;
     Object.assign(childEnv, env);
     const child = spawn(process.execPath, ['--import', loadHook, server], {
         env: childEnv,
@@ -235,11 +237,60 @@ describe('mapper process', () => {
 
             assert.deepEqual(declaration.diagnostics, []);
             assert.equal(declaration.extension, extension);
+            assert.match(declaration.text, /svelte-shims-v4\.d\.ts/);
             assert.match(declaration.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
             assert.doesNotMatch(checking.text, /interface \$\$__sveltets_2_IsomorphicComponent/);
             assert.ok(checking.mappings.length > 0);
             assert.equal(explicitChecking.text, checking.text);
             assert.equal((await transform('declarations', file, content)).text, declaration.text);
+        }
+    });
+
+    it('reports a template error in declaration mode, while editors recover what they can', async () => {
+        await open('broken-declarations', tsconfig, { mode: 'dts' });
+        await open('broken-checking');
+        const file = path.join(project, 'Broken.svelte');
+        const content = '<script lang="ts">export let open = false;</script>{#if open}<div>{/if}';
+
+        const declaration = await transform('broken-declarations', file, content);
+        assert.deepEqual(
+            declaration.diagnostics.map((d) => d.messageText.split('\n')[0]),
+            ['Unexpected block closing tag']
+        );
+        assert.deepEqual((await transform('broken-checking', file, content)).diagnostics, []);
+    });
+
+    it('reports template errors in every mode when svelte-check disables recovery', async () => {
+        const mapper = startMapper({ SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR: 'false' });
+        const script = 'export let open = false;';
+        const content = `<script lang="ts">${script}</script>{#if open}<div>{/if}`;
+        try {
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            for (const mode of [undefined, 'ts', 'dts']) {
+                await mapper.request('openProject', {
+                    configFileName: tsconfig,
+                    projectHandle: 'svelte-check',
+                    compilerOptions: {},
+                    options: mode ? { mode } : undefined
+                });
+                const result = await mapper.request('transform', {
+                    projectHandle: 'svelte-check',
+                    fileName: path.join(project, 'Broken.svelte'),
+                    content
+                });
+                assert.deepEqual(
+                    result.diagnostics.map((d) => d.messageText.split('\n')[0]),
+                    ['Unexpected block closing tag']
+                );
+                assert.equal(result.text, script);
+                assert.equal(result.extension, '.ts');
+                assert.ok(result.diagnosticDirectives.directives.length > 0);
+            }
+        } finally {
+            mapper.dispose();
         }
     });
 
@@ -372,6 +423,151 @@ describe('mapper process: --config directory scope', () => {
     });
 });
 
+describe('incremental transform cache (SVELTE_TS_CONTENT_MAPPER_CACHE)', () => {
+    const content = '<script lang="ts">let { a }: { a: string } = $props();</script>{a}';
+
+    /** Like TypeScript, kill the mapper as soon as it has returned its last result. */
+    async function run(project, requests, cacheDir) {
+        const mapper = startMapper(cacheDir ? { SVELTE_TS_CONTENT_MAPPER_CACHE: cacheDir } : {});
+        try {
+            await mapper.request('initialize', {
+                protocolVersion: 1,
+                positionEncodings: ['utf-16']
+            });
+            const results = [];
+            for (const {
+                config = 'tsconfig.json',
+                options,
+                compilerOptions = {},
+                name = 'A.svelte',
+                text = content
+            } of requests) {
+                await mapper.request('openProject', {
+                    configFileName: path.join(project, config),
+                    projectHandle: 'p',
+                    compilerOptions,
+                    options
+                });
+                results.push(
+                    await mapper.request('transform', {
+                        projectHandle: 'p',
+                        fileName: path.join(project, name),
+                        content: text
+                    })
+                );
+            }
+            return { results, loadedTypeScripts: mapper.loadedTypeScripts() };
+        } finally {
+            mapper.child.kill('SIGKILL');
+            mapper.dispose();
+        }
+    }
+
+    it(
+        'gives a later process the same results, without parsing, for the same input only',
+        { timeout: 60_000 },
+        async () => {
+            const project = createTs7Project({ 'tsconfig.json': '{}' });
+            const dir = createProject({});
+            const variants = [
+                {},
+                { text: content.replace('{a}', '<b>{a}</b>') },
+                { name: 'B.svelte' },
+                { options: { mode: 'dts' } },
+                { compilerOptions: { isolatedDeclarations: true }, options: { mode: 'dts' } }
+            ];
+            const uncached = await run(project, variants);
+            assert.deepEqual(fs.readdirSync(dir), []);
+
+            const first = await run(project, [variants[0]], dir);
+            assert.deepEqual(first.results, uncached.results.slice(0, 1));
+            assert.ok(first.loadedTypeScripts.length > 0);
+            const [firstFile] = fs.readdirSync(dir);
+            assert.match(firstFile, /^[0-9a-f]{64}\.json$/);
+
+            // A hit doesn't load TypeScript (no `tsc --api` process)
+            const hit = await run(project, [variants[0]], dir);
+            assert.deepEqual(hit.results, first.results);
+            assert.deepEqual(hit.loadedTypeScripts, []);
+
+            // Another content, file name, mode or compiler option is a miss, with the uncached
+            // result, and then a hit
+            for (let i = 1; i < variants.length; i++) {
+                const variant = variants[i];
+                const miss = await run(project, [variant], dir);
+                assert.deepEqual(miss.results, [uncached.results[i]]);
+                assert.ok(miss.loadedTypeScripts.length > 0);
+                const again = await run(project, [variant], dir);
+                assert.deepEqual(again.results, [uncached.results[i]]);
+                assert.deepEqual(again.loadedTypeScripts, []);
+            }
+            assert.equal(fs.readdirSync(dir).length, 2);
+            assert.ok(fs.existsSync(path.join(dir, firstFile)));
+        }
+    );
+
+    it('treats malformed results as misses and repairs them', async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const dir = createProject({});
+        const first = await run(project, [{}], dir);
+        const file = path.join(dir, fs.readdirSync(dir)[0]);
+        const { fingerprint, result } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        for (const invalid of [
+            'x',
+            JSON.stringify({ fingerprint, result: { ...result, text: undefined } }),
+            JSON.stringify({ fingerprint, result: { ...result, mappings: null } })
+        ]) {
+            fs.writeFileSync(file, invalid);
+            const next = await run(project, [{}], dir);
+            assert.deepEqual(next.results, first.results);
+            assert.ok(next.loadedTypeScripts.length > 0);
+            assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).result, first.results[0]);
+        }
+    });
+
+    it('keeps concurrent results for a shared file in two projects separate', async () => {
+        const configs = ['tsconfig.json', 'other.json'];
+        const project = createTs7Project({ 'tsconfig.json': '{}', 'other.json': '{}' });
+        const dir = path.join(project, 'cache');
+        const both = () => Promise.all(configs.map((config) => run(project, [{ config }], dir)));
+        const first = await both();
+        assert.equal(fs.readdirSync(dir).length, 2);
+        const warm = await both();
+        for (const [i, result] of warm.entries()) {
+            assert.deepEqual(result.results, first[i].results);
+            assert.deepEqual(result.loadedTypeScripts, []);
+        }
+    });
+
+    it('does not cache failed transforms or fail on an unwritable cache', async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const dir = createProject({});
+        const text = '<script lang="ts">type T = $$Generic<string, number>;</script>';
+        await assert.rejects(run(project, [{ text }], dir), /Invalid \$\$Generic declaration/);
+        assert.deepEqual(fs.readdirSync(dir), []);
+        const uncached = await run(project, [{}]);
+        const unavailable = await run(project, [{}], path.join(project, 'tsconfig.json'));
+        assert.deepEqual(unavailable.results, uncached.results);
+    });
+
+    it('misses when the Svelte config changes the options', { timeout: 60_000 }, async () => {
+        const project = createTs7Project({ 'tsconfig.json': '{}' });
+        const dir = createProject({});
+        // accessors only change the output of legacy components
+        const legacy = [{ text: '<script lang="ts">export let name: string;</script>{name}' }];
+        const before = await run(project, legacy, dir);
+        writeFile(
+            path.join(project, 'svelte.config.js'),
+            'export default { compilerOptions: { accessors: true } };'
+        );
+        const uncached = await run(project, legacy);
+        const after = await run(project, legacy, dir);
+        assert.deepEqual(after.results, uncached.results);
+        assert.notDeepEqual(after.results, before.results);
+        assert.ok(after.loadedTypeScripts.length > 0);
+    });
+});
+
 describe('which TypeScript parses the scripts', () => {
     it('TypeScript 7.1 in the project: only TypeScript 7 is loaded', async () => {
         const { results, stderr, loadedTypeScripts } = await transformIn(
@@ -388,12 +584,13 @@ describe('which TypeScript parses the scripts', () => {
         );
     });
 
-    it('nothing usable (no TypeScript, TypeScript 6 or 7.0): a diagnostic that says what is missing', async () => {
+    it('rejects transforms when no usable TypeScript can be loaded instead of reporting a parse error', async () => {
         for (const packages of [{}, { typescript: '6.0.3' }, { typescript: '7.0.2' }]) {
             const dir = createProjectWith(undefined, packages);
-            const { results } = await transformIn(dir, '<script lang="ts">let a = 1;</script>');
-            assert.equal(results[0].diagnostics.length, 1);
-            assert.match(results[0].diagnostics[0].messageText, /needs TypeScript 7\.1 or newer/);
+            await assert.rejects(
+                transformIn(dir, '<script lang="ts">let a = 1;</script>'),
+                /needs TypeScript 7\.1 or newer/
+            );
         }
     });
 
@@ -530,9 +727,16 @@ describe('concurrent pipelined transforms', () => {
 
             const expected = [];
             for (const input of inputs) {
-                expected.push(await request('transform', input));
+                expected.push(...(await Promise.allSettled([request('transform', input)])));
             }
-            const actual = await Promise.all(inputs.map((input) => request('transform', input)));
+            const actual = await Promise.allSettled(
+                inputs.map((input) => request('transform', input))
+            );
+            const rejected = actual.filter((result) => result.status === 'rejected');
+            assert.equal(rejected.length, 2);
+            for (const result of rejected) {
+                assert.match(result.reason.message, /Invalid \$\$Generic declaration/);
+            }
             assert.deepEqual(actual, expected);
             assert.equal(parseFrames(mapper.rawStdout).length, requests);
         }

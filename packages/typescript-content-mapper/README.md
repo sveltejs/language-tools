@@ -29,7 +29,11 @@ Tools that emit declarations can select svelte2tsx's declaration transform with 
 }
 ```
 
-The default mode is `"ts"`, for type checking and editors. `"dts"` is intended for declaration-only tools invoking TypeScript's API, not normal type checking. The caller must supply the ambient svelte2tsx shims to the TypeScript program and request declaration emission without gating on syntax/type diagnostics, as `emitDts` does. With `declarationMap`, the declaration maps of Svelte files point into the `.svelte` files: at the authored declarations, names and types that the declarations repeat. Generated helpers and inferred types have no original position.
+The default mode is `"ts"`, for type checking and editors. Use `"dts"` with `declaration`, `allowJs` and `noCheck` for declaration emit. The mapper references the required shims itself. A single `program.emitToString()` emits JavaScript and declarations for ordinary modules and only declarations for `.svelte` files.
+
+TypeScript 7.1 also reports syntactic diagnostics for generated TypeScript helpers in virtual JavaScript components. Don't gate emission on an empty `program.getSyntacticDiagnostics()` result. Authored syntax errors and Svelte parser errors appear in the same result.
+
+With `declarationMap`, the declaration maps of Svelte files point into the `.svelte` files: at the authored declarations, names and types that the declarations repeat. Generated helpers and inferred types have no original position.
 
 ## Which Svelte config applies
 

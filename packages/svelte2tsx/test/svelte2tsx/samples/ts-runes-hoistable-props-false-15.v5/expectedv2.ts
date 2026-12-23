@@ -3,7 +3,7 @@
 ;;
 
 import { store } from './foo';
-;
+
 interface A {
     Abc: typeof store
 };function $$render() {
