@@ -59,6 +59,7 @@ export function processInstanceScriptContent(
     isSvelte5Plus: boolean,
     isRunes: boolean,
     emitJsDoc: boolean,
+    moduleStoreValues: ImplicitStoreValues | undefined,
     rewriteExternalImports?: RewriteExternalImportsOptions,
     spanMapGenerator: SpanMapGenerator | undefined = undefined
 ): InstanceScriptProcessResult {
@@ -80,9 +81,10 @@ export function processInstanceScriptContent(
     const interfacesAndTypes = new InterfacesAndTypes();
 
     if (moduleAst) {
-        moduleAst.tsAst.forEachChild((n) =>
-            exportedNames.hoistableInterfaces.analyzeModuleScriptNode(n)
-        );
+        moduleAst.tsAst.forEachChild((n) => {
+            exportedNames.hoistableInterfaces.analyzeModuleScriptNode(n);
+            moduleStoreValues?.analyzeModuleScriptNode(n);
+        });
     }
 
     const implicitTopLevelNames = new ImplicitTopLevelNames(ts, str, astOffset);
@@ -401,6 +403,15 @@ export function processInstanceScriptContent(
     // declare implicit reactive variables we found in the script
     const implicitReactiveNames = implicitTopLevelNames.modifyCode(rootScope.declared);
     implicitStoreValues.modifyCode(astOffset, str);
+    if (moduleAst && moduleStoreValues) {
+        for (const store of implicitStoreValues.getAccessedStores()) {
+            moduleStoreValues.addStoreAccess(store);
+        }
+        moduleStoreValues.modifyCode(moduleAst.astOffset, str);
+        exportedNames.hoistableInterfaces.addDisallowed(
+            Array.from(moduleStoreValues.getDeclaredStores())
+        );
+    }
 
     // move interfaces and types out of the render function if they are referenced
     // by a $$Generic, otherwise it will be used before being defined after the transformation
@@ -411,7 +422,7 @@ export function processInstanceScriptContent(
 
     exportedNames.hoistableInterfaces.addDisallowed([
         ...implicitReactiveNames,
-        ...Array.from(implicitStoreValues.getDeclaredStores(), (name) => '$' + name)
+        ...Array.from(implicitStoreValues.getDeclaredStores())
     ]);
     if (spanMapGenerator) {
         const genericRefs = generics.getReferences();
