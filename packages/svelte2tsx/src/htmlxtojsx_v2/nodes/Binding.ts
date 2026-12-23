@@ -1,6 +1,7 @@
 import { mapGenerated, SpanMapGenerator } from '../../utils/spanMap';
 import MagicString from 'magic-string';
 import {
+    expressionStart,
     getEnd,
     isTypescriptNode,
     rangeWithTrailingPropertyAccess,
@@ -70,6 +71,15 @@ export function handleBinding(
     const leadingComments = getLeadingCommentTransformation(attr);
     const trailingComments = getTrailingCommentTransformation(attr);
 
+    const range = rangeWithTrailingPropertyAccess(str.original, attr.expression, spanMapGenerator);
+    const start = range[0];
+    // One-way bindings use the original expression as an assignment target. Keep
+    // the comment before the statement, not inside a wrapped left-hand side.
+    const assignmentComments: TransformationArray =
+        start < attr.expression.start
+            ? [...leadingComments, [start, attr.expression.start]]
+            : leadingComments;
+
     // bind this
     if (attr.name === 'this' && supportsBindThis.includes(parent.type)) {
         // bind:this is effectively only works bottom up - the variable is updated by the element, not
@@ -79,9 +89,9 @@ export function handleBinding(
         // worse DX for the 99% use case, and because null !== undefined which others might use to type the declaration.
         if (isGetSetBinding) {
             element.appendToStartEnd([
-                ...leadingComments,
+                ...assignmentComments,
                 '(',
-                [set.start, set.end],
+                [expressionStart(str.original, set, spanMapGenerator), set.end],
                 `)(${element.name});`,
                 ...trailingComments
             ]);
@@ -90,7 +100,7 @@ export function handleBinding(
                 attr,
                 ` = ${element.name}`,
                 element,
-                leadingComments,
+                assignmentComments,
                 trailingComments
             );
         }
@@ -105,7 +115,7 @@ export function handleBinding(
                 attr,
                 ' = __sveltets_2_any(null)',
                 element,
-                leadingComments,
+                assignmentComments,
                 trailingComments
             );
             return 'statement';
@@ -117,7 +127,7 @@ export function handleBinding(
                 attr,
                 `= ${element.name}.${attr.name}`,
                 element,
-                leadingComments,
+                assignmentComments,
                 trailingComments
             );
             return 'statement';
@@ -132,7 +142,7 @@ export function handleBinding(
                 : `/** @type {${bindingType}} */ (null)`;
             const unwrapped = unwrapTypescriptNode(attr.expression);
             element.appendToStartEnd([
-                ...leadingComments,
+                ...assignmentComments,
                 [unwrapped.start, getEnd(unwrapped)],
                 `= ${surroundWithIgnoreComments(bindingValue)};`,
                 ...trailingComments
@@ -161,7 +171,7 @@ export function handleBinding(
             );
             name = [...leadingComments, withQuote];
         } else {
-            const endIndex = str.original.lastIndexOf('=', attr.expression.start);
+            const endIndex = str.original.lastIndexOf('=', start);
             name = [...leadingComments, [attr.start, endIndex], '"'];
             str.overwrite(attr.start, attr.start + 1, '"' + str.original.charAt(attr.start), {
                 contentOnly: true
@@ -174,27 +184,26 @@ export function handleBinding(
             ? [...leadingComments, [attr.expression.start, attr.expression.end]]
             : [
                   ...leadingComments,
-                  [
-                      attr.start + 'bind:'.length,
-                      str.original.lastIndexOf('=', attr.expression.start)
-                  ]
+                  [attr.start + 'bind:'.length, str.original.lastIndexOf('=', start)]
               ];
     }
 
-    const value: TransformationArray | undefined = isShorthand
-        ? preserveBind && element instanceof Element
-            ? [rangeWithTrailingPropertyAccess(str.original, attr.expression), ...trailingComments]
-            : undefined
-        : isGetSetBinding
-          ? [
-                '__sveltets_2_get_set_binding(',
-                [get.start, get.end],
-                ',',
-                rangeWithTrailingPropertyAccess(str.original, set),
-                ')',
-                ...trailingComments
-            ]
-          : [rangeWithTrailingPropertyAccess(str.original, attr.expression), ...trailingComments];
+    const value: TransformationArray | undefined =
+        isShorthand && !(preserveBind && element instanceof Element)
+            ? undefined
+            : isGetSetBinding
+              ? [
+                    '__sveltets_2_get_set_binding(',
+                    // Keep only the leading trivia of the sequence. A parenthesized
+                    // getter starts after `(` and its range excludes the closing `)`.
+                    [start, attr.expression.start],
+                    [get.start, get.end],
+                    ',',
+                    rangeWithTrailingPropertyAccess(str.original, set, spanMapGenerator),
+                    ')',
+                    ...trailingComments
+                ]
+              : [range, ...trailingComments];
 
     if (!value) {
         name.push(...trailingComments);
@@ -254,9 +263,9 @@ function appendOneWayBinding(
     } else {
         array.push(assignment + (hasTypeAnnotation ? '' : ';'));
     }
-    array.push(...trailingComments);
     if (hasTypeAnnotation) {
         array.push([end, expression.end], ';');
     }
+    array.push(...trailingComments);
     element.appendToStartEnd(array);
 }

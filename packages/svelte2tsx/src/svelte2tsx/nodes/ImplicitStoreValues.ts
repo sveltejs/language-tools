@@ -61,9 +61,11 @@ export class ImplicitStoreValues {
         if (this.deferredChecks) {
             // Anchor to the closing tag. Imports and hoisted types can move the start
             // of the script outside $$render, out of scope of the validation variables.
+            // A semicolon on its own line stops a trailing TS directive from
+            // suppressing the intentional errors for valid stores.
             str.appendRight(
                 scriptEnd,
-                '\n' + surroundWithIgnoreComments(`;${this.deferredChecks}`)
+                '\n' + surroundWithIgnoreComments(`;\n${this.deferredChecks}`)
             );
         }
     }

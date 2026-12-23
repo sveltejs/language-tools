@@ -197,7 +197,11 @@ export class Element {
         if (attr.expression) {
             this.actionsTransformation.push(
                 ',(',
-                rangeWithTrailingPropertyAccess(this.str.original, attr.expression),
+                rangeWithTrailingPropertyAccess(
+                    this.str.original,
+                    attr.expression,
+                    this.spanMapGenerator
+                ),
                 ')'
             );
         }

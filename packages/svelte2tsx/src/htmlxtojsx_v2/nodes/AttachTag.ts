@@ -1,5 +1,6 @@
 import { BaseNode } from '../../interfaces';
-import { TransformationArray } from '../utils/node-utils';
+import type { SpanMapGenerator } from '../../utils/spanMap';
+import { expressionStart, TransformationArray } from '../utils/node-utils';
 import { Element } from './Element';
 import { InlineComponent } from './InlineComponent';
 import { getLeadingCommentTransformation, getTrailingCommentTransformation } from './Comment';
@@ -7,10 +8,15 @@ import { getLeadingCommentTransformation, getTrailingCommentTransformation } fro
 /**
  * {@attach xxx}   --->    [Symbol()]: xxx
  */
-export function handleAttachTag(tag: BaseNode, element: Element | InlineComponent): void {
+export function handleAttachTag(
+    original: string,
+    tag: BaseNode,
+    element: Element | InlineComponent,
+    spanMapGenerator?: SpanMapGenerator
+): void {
     const transformation = [...getLeadingCommentTransformation(tag), '[Symbol("@attach")]'];
     const value: TransformationArray = [
-        [tag.expression.start, tag.expression.end],
+        [expressionStart(original, tag.expression, spanMapGenerator), tag.expression.end],
         ...getTrailingCommentTransformation(tag)
     ];
     // element.addAttachment(attr);

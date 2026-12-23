@@ -235,19 +235,22 @@ plain text
 
     it('checks the root of a dotted directive or type query, not its members', () => {
         const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
-        writeFile(path.join(dir, 'src', 'types.ts'), `export type $id = string;`);
+        writeFile(
+            path.join(dir, 'src', 'types.ts'),
+            `export type $id = string; export namespace $id { export type Value = string; }`
+        );
         writeFile(
             path.join(dir, 'src', 'App.svelte'),
             `<script lang="ts">
     import { writable } from 'svelte/store';
-    const id: import('./types').$id = 'a';
+    const id: import('./types').$id.Value = 'a';
     const doc = { $id: id };
     const value: typeof doc.$id = id;
     const actions = { tooltip(_node: HTMLElement) {} };
     const valid = writable(actions);
     type Tooltip = typeof $actions.tooltip;
 </script>
-{[value].map((v: typeof doc.$id & import('./types').$id) => v)}
+{[value].map((v: typeof doc.$id & import('./types').$id & import('./types').$id.Value) => v)}
 <div use:$valid.tooltip></div>
 <div use:$actions.tooltip></div>
 {$actions}`
@@ -398,6 +401,7 @@ export const count = writable(1);`
     // @ts-expect-error
     let later: typeof ok; later = writable(1);
     const attrs = { title: 'Hello' };
+    // @ts-expect-error
 </script>
 <div {...
     // @ts-expect-error
@@ -410,8 +414,86 @@ export const count = writable(1);`
         );
         const { output } = runTsc(dir);
         assert.match(output, /App\.svelte\(9,5\): error TS2578/);
-        assert.match(output, /App\.svelte\(17,2\): error svelte1002/);
-        assert.equal(output.match(/: error /g)?.length, 2, output);
+        assert.match(output, /App\.svelte\(12,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(18,2\): error svelte1002/);
+        assert.equal(output.match(/: error /g)?.length, 3, output);
+    });
+
+    it('honors TS comments inside Svelte directives and before slot names', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(path.join(dir, 'src', 'Pane.svelte'), '<slot name="header" />');
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Pane from './Pane.svelte';
+    import { writable } from 'svelte/store';
+    const count = 1;
+    const input = writable<HTMLInputElement>();
+    function tip(node: HTMLElement, value: number) {}
+</script>
+<div class:active={
+    // @ts-expect-error
+    ($count > 0)
+} use:tip={
+    // @ts-expect-error
+    $count
+} {@attach
+    // @ts-ignore
+    $count
+}></div>
+<input bind:value={
+    // @ts-expect-error
+    $count
+} bind:this={
+    // @ts-expect-error
+    $input!
+}
+    title={missing}
+/>
+<slot
+    // @ts-expect-error
+    name="content" count={$count}
+/>
+<Pane>
+    <div
+        // @ts-expect-error
+        slot="header" title={$count}
+    ></div>
+</Pane>
+{$count}
+<input bind:value={
+    // @ts-expect-error
+    (() => $count),
+    // @ts-expect-error
+    (v => $count = v)
+}/>
+<div {...
+    // @ts-expect-error
+    ($count)
+} class:active={
+    // @ts-expect-error
+    $count
+}>{alsoMissing}</div>
+<div title={earlierMissing} use:tip={
+    // @ts-expect-error
+    $count} hidden></div>
+<div class:active={
+    // @ts-expect-error
+    $count} hidden
+>{laterMissing}</div>
+<div hidden title={
+    // @ts-expect-error
+    'ok'} id={sameLineMissing}
+></div>`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(22,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(25,12\): error TS2304/);
+        assert.match(output, /App\.svelte\(37,2\): error svelte1002/);
+        assert.match(output, /App\.svelte\(50,4\): error TS2304/);
+        assert.match(output, /App\.svelte\(51,13\): error TS2304/);
+        assert.match(output, /App\.svelte\(57,3\): error TS2304/);
+        assert.equal(output.match(/: error /g)?.length, 6, output);
     });
 
     it('checks bindability when the binding names are generic', () => {

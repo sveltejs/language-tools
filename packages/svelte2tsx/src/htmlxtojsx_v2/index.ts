@@ -22,8 +22,10 @@ import {
     getLeadingCommentTransformation,
     getTrailingCommentTransformation,
     handleComment,
+    handleAttributeDirectives,
     handleLeadingStartComment,
-    handleTrailingEndComment
+    handleTrailingEndComment,
+    recoverExpressionDirective
 } from './nodes/Comment';
 import { handleConstTag } from './nodes/ConstTag';
 import { handleDeclarationTag } from './nodes/DeclarationTag';
@@ -107,6 +109,12 @@ function getInlineDirectiveTarget(
         parent.type === 'MustacheTag' ||
         parent.type === 'Spread' ||
         parent.type === 'EventHandler' ||
+        parent.type === 'Class' ||
+        parent.type === 'Action' ||
+        parent.type === 'Transition' ||
+        parent.type === 'Animation' ||
+        parent.type === 'AttachTag' ||
+        (parent.type === 'SequenceExpression' && grandparent.type === 'Binding') ||
         (parent.type === 'VariableDeclarator' && prop === 'init') ||
         (parent.type === 'ArrowFunctionExpression' &&
             prop === 'body' &&
@@ -342,6 +350,9 @@ export function convertHtmlxToJsx(
     function handleAttributeComments(node: BaseNode, parent: BaseNode) {
         handleLeadingStartComment(str, node, ast);
         handleTrailingEndComment(str, node, parent, ast);
+        if (options.spanMapGenerator && ast._comments?.length) {
+            handleAttributeDirectives(str, node, parent, ast);
+        }
     }
 
     // Leading comments move with the generated property or statement. Anchor the
@@ -408,7 +419,7 @@ export function convertHtmlxToJsx(
                 switch (node.type) {
                     case 'Identifier':
                         handleIdentifier(node);
-                        stores.handleIdentifier(node, parent, prop);
+                        stores.handleIdentifier(node, path, prop);
                         eventHandler.handleIdentifier(node, parent, prop);
                         break;
                     case 'ImportExpression': {
@@ -510,6 +521,9 @@ export function convertHtmlxToJsx(
                         }
                         break;
                     case 'MustacheTag':
+                        if (options.spanMapGenerator && ast._comments?.length) {
+                            recoverExpressionDirective(str, node.expression, ast, false);
+                        }
                         handleMustacheTag(str, node, parent);
                         break;
                     case 'RawMustacheTag':
@@ -542,7 +556,7 @@ export function convertHtmlxToJsx(
                     case 'AttachTag':
                         handleAttributeComments(node, parent);
                         registerAttributeCheck(node, 'property');
-                        handleAttachTag(node, element);
+                        handleAttachTag(str.original, node, element, options.spanMapGenerator);
                         break;
                     case 'InlineComponent':
                         if (element) {
@@ -620,6 +634,24 @@ export function convertHtmlxToJsx(
                             options.spanMapGenerator
                         );
                         registerAttributeCheck(node, bindingKind);
+                        const expression = node.expression;
+                        if (
+                            options.spanMapGenerator &&
+                            expression.leadingComments?.length &&
+                            hasTsDirective(str.original, expression.start)
+                        ) {
+                            // A function binding turns the sequence into two arguments.
+                            const value =
+                                expression.type === 'SequenceExpression'
+                                    ? expression.expressions[0]
+                                    : expression;
+                            stores.directiveTargets.set(
+                                str.original.lastIndexOf('\n', expression.start),
+                                bindingKind === 'statement'
+                                    ? { kind: 'statement', start: expression.start }
+                                    : { kind: 'expression', start: value.start, end: value.end }
+                            );
+                        }
                         break;
                     case 'Class':
                     case 'StyleDirective':
@@ -627,7 +659,12 @@ export function convertHtmlxToJsx(
                         registerAttributeCheck(node, 'statement');
                         element.appendToStartEnd(getLeadingCommentTransformation(node));
                         if (node.type === 'Class') {
-                            handleClassDirective(str, node as BaseDirective, element as Element);
+                            handleClassDirective(
+                                str,
+                                node as BaseDirective,
+                                element as Element,
+                                options.spanMapGenerator
+                            );
                         } else {
                             handleStyleDirective(str, node as StyleDirective, element as Element);
                         }

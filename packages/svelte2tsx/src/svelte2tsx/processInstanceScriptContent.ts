@@ -180,9 +180,16 @@ export function processInstanceScriptContent(
         } else {
             //track potential store usage to be resolved
             if (text.startsWith('$')) {
+                // Of qualified names, only the root in `typeof $store.x` refers to
+                // a value. Even the root of `import('pkg').$type.X` is a member.
+                if (ts.isQualifiedName(parent)) {
+                    if (parent.left !== ident) return;
+                    let owner: ts.Node = parent.parent;
+                    while (ts.isQualifiedName(owner)) owner = owner.parent;
+                    if (!ts.isTypeQueryNode(owner)) return;
+                }
                 if (
                     (!ts.isPropertyAccessExpression(parent) || parent.expression == ident) &&
-                    (!ts.isQualifiedName(parent) || parent.left === ident) &&
                     (!ts.isPropertyAssignment(parent) || parent.initializer == ident) &&
                     !(ts.isFunctionLike(parent) && parent.name === ident) &&
                     !(ts.isBindingElement(parent) && parent.propertyName === ident) &&

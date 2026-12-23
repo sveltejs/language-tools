@@ -38,7 +38,7 @@ export function handleAnimateDirective(
     if (attr.expression) {
         transformations.push(
             ',(',
-            rangeWithTrailingPropertyAccess(str.original, attr.expression),
+            rangeWithTrailingPropertyAccess(str.original, attr.expression, spanMapGenerator),
             ')'
         );
     }
