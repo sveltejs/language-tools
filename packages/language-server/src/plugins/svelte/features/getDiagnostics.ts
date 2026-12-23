@@ -10,12 +10,13 @@ import {
     Document,
     isInTag,
     mapObjWithRangeToOriginal,
+    mapRangeToOriginal,
     TagInformation
 } from '../../../lib/documents';
 import { Logger } from '../../../logger';
 import { CompilerWarningsSettings } from '../../../ls-config';
 import { getLastPartOfPath, moveRangeStartToEndIfNecessary } from '../../../utils';
-import { SvelteDocument, TranspileErrorSource } from '../SvelteDocument';
+import { ITranspiledSvelteDocument, SvelteDocument, TranspileErrorSource } from '../SvelteDocument';
 
 /**
  * Returns diagnostics from the svelte compiler.
@@ -30,7 +31,12 @@ export async function getDiagnostics(
 ): Promise<Diagnostic[]> {
     const config = await svelteDoc.config;
     if (config?.loadConfigError) {
-        return getConfigLoadErrorDiagnostics(config.loadConfigError, config.configSource);
+        const diagnostics = getConfigLoadErrorDiagnostics(
+            config.loadConfigError,
+            config.configSource
+        );
+        if (mode === 'cli') diagnostics[0].data = { positionUnknown: true };
+        return diagnostics;
     }
 
     if (cancellationToken?.isCancellationRequested) {
@@ -43,7 +49,13 @@ export async function getDiagnostics(
         const diagnostics = getPreprocessErrorDiagnostics(document, error);
         // The CLI cannot certify a component that failed to preprocess.
         if (mode === 'cli') {
-            for (const diagnostic of diagnostics) diagnostic.severity = DiagnosticSeverity.Error;
+            for (const diagnostic of diagnostics) {
+                diagnostic.severity = DiagnosticSeverity.Error;
+                diagnostic.data = getPreprocessErrorData(error, document, diagnostic);
+            }
+        } else {
+            Logger.error('Preprocessing failed');
+            Logger.error(error);
         }
         return diagnostics;
     }
@@ -98,6 +110,7 @@ async function tryGetDiagnostics(
                     source: 'svelte',
                     code: warning.code
                 };
+                if (mode === 'cli' && !warning.start) result.data = { positionUnknown: true };
                 const codeDescription = getCodeDescription(
                     warning.code,
                     'https://svelte.dev/docs/svelte/compiler-warnings#'
@@ -107,8 +120,7 @@ async function tryGetDiagnostics(
                 }
                 return result;
             })
-            .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
-            .map((diag) => adjustMappings(diag, document))
+            .map((diag) => mapDiagnostic(diag, transpiled, document, mode))
             .filter((diag) =>
                 isNoFalsePositive(
                     diag,
@@ -119,9 +131,9 @@ async function tryGetDiagnostics(
                 )
             );
     } catch (err) {
-        return createParserErrorDiagnostic(err, document, mode)
-            .map((diag) => mapObjWithRangeToOriginal(transpiled, diag))
-            .map((diag) => adjustMappings(diag, document));
+        return createParserErrorDiagnostic(err, document, mode).map((diag) =>
+            mapDiagnostic(diag, transpiled, document, mode)
+        );
     }
 }
 
@@ -138,6 +150,8 @@ function createParserErrorDiagnostic(error: any, document: Document, mode: 'edit
         source: 'svelte',
         code: error.code
     };
+
+    if (mode === 'cli' && !error.start) diagnostic.data = { positionUnknown: true };
 
     if (diagnostic.message.includes('expected')) {
         const isInStyle = isInTag(diagnostic.range.start, document.styleInfo);
@@ -206,16 +220,13 @@ function isLowerLetter(charCode: number) {
  * Try to infer a nice diagnostic error message from the transpilation error.
  */
 function getPreprocessErrorDiagnostics(document: Document, error: any): Diagnostic[] {
-    Logger.error('Preprocessing failed');
-    Logger.error(error);
-
-    if (document.styleInfo && error.__source === TranspileErrorSource.Style) {
+    if (document.styleInfo && error?.__source === TranspileErrorSource.Style) {
         return getStyleErrorDiagnostics(error, document);
     }
 
     if (
         (document.scriptInfo || document.moduleScriptInfo) &&
-        error.__source === TranspileErrorSource.Script
+        error?.__source === TranspileErrorSource.Script
     ) {
         return getScriptErrorDiagnostics(error, document);
     }
@@ -233,6 +244,55 @@ function getConfigLoadErrorDiagnostics(error: any, configSource?: 'svelte' | 'vi
             source: 'svelte'
         }
     ];
+}
+
+function getPreprocessErrorData(error: any, document: Document, diagnostic: Diagnostic) {
+    // A preprocessor's coordinates can refer to a script fragment or an imported
+    // stylesheet. Prefer its own frame over a caret at the editor's fallback range.
+    const frame = typeof error?.frame === 'string' ? error.frame.trimEnd() : '';
+    const location = diagnostic.source === 'svelte(style)' && getStyleErrorData(error, document);
+    return {
+        ...(location || { positionUnknown: true }),
+        frame: frame && !diagnostic.message.includes(frame) ? frame : undefined
+    };
+}
+
+/** Less reports a 1-based line and 0-based column. Vite wraps these in `loc`. */
+function getStyleErrorData(error: any, document: Document) {
+    const file = error.loc?.file ?? error.filename;
+    const { line, column } = error.loc ?? error;
+    if (
+        typeof file !== 'string' ||
+        !Number.isInteger(line) ||
+        line < 1 ||
+        !Number.isInteger(column) ||
+        column < 0
+    )
+        return;
+
+    const name = getLastPartOfPath(file);
+    const component = getLastPartOfPath(document.getFilePath() || '');
+    if (name !== component && !name.startsWith(`${component}.vite-preprocess.`)) {
+        const point = Position.create(line - 1, column);
+        return { referencedFile: file, displayRange: Range.create(point, point) };
+    }
+
+    // Injected Less (e.g. Vite's additionalData) can shift even in-bounds positions.
+    // Direct Less errors include a source extract; Vite's virtual files don't.
+    if (!Array.isArray(error.extract)) return;
+    const [before, current, after] = error.extract;
+    const { content, startPos } = document.styleInfo!;
+    const lines = content.split(/\r?\n/);
+    // An earlier occurrence could be the actual error shifted by prepended lines.
+    const match = lines.findIndex(
+        (text, i) => text === current && lines[i - 1] === before && lines[i + 1] === after
+    );
+    if (match !== line - 1 || column > lines[match].length) return;
+    const point = Position.create(
+        startPos.line + line - 1,
+        column + (line === 1 ? startPos.character : 0)
+    );
+    return { displayRange: Range.create(point, point) };
 }
 
 /**
@@ -329,7 +389,8 @@ function getOtherErrorDiagnostics(error: any): Diagnostic[] {
             return getErrorMessage(error.message, 'it');
         }
 
-        return error.message || 'Error. Transpilation failed.';
+        if (typeof error === 'string' && error) return error;
+        return error?.message || 'Error. Transpilation failed.';
     }
 }
 
@@ -392,10 +453,56 @@ function isNoFalsePositive(
     return !hasExportedEnumWithThatName;
 }
 
-/**
- * Some mappings might be invalid. Try to catch these cases here.
- */
-function adjustMappings(diag: Diagnostic, doc: Document): Diagnostic {
+function shiftFirstLine(range: Range, offset: number): Range {
+    const shift = (p: Position) =>
+        p.line === 0 ? Position.create(0, Math.max(0, p.character + offset)) : p;
+    return Range.create(shift(range.start), shift(range.end));
+}
+
+function mapDiagnostic(
+    generated: Diagnostic,
+    transpiled: ITranspiledSvelteDocument,
+    doc: Document,
+    mode: 'editor' | 'cli'
+): Diagnostic {
+    const diag = mapObjWithRangeToOriginal(transpiled, generated);
+    const unusedSelector =
+        diag.code === 'css-unused-selector' || diag.code === 'css_unused_selector';
+    // Keep the fallback range for LSP and machine output, but don't point at unrelated source.
+    if (mode === 'cli' && !diag.data?.positionUnknown) {
+        // The compiler strips the BOM, but source maps and tag offsets count it.
+        // Preprocessing can also move text onto or off the first line.
+        const generatedRange =
+            generated.range.start.line === 0 && transpiled.getText().startsWith('\uFEFF')
+                ? shiftFirstLine(generated.range, 1)
+                : generated.range;
+        let displayRange =
+            generatedRange === generated.range
+                ? diag.range
+                : mapRangeToOriginal(transpiled, generatedRange);
+        const { start, end } = displayRange;
+        if (
+            start.line < 0 ||
+            start.character < 0 ||
+            transpiled.isMappedToComponent?.(generatedRange.start, doc) === false ||
+            (unusedSelector && doc.styleInfo && !isInTag(start, doc.styleInfo))
+        ) {
+            diag.data = { positionUnknown: true };
+        } else {
+            if (
+                end.line < 0 ||
+                end.character < 0 ||
+                transpiled.isMappedToComponent?.(generatedRange.end, doc) === false
+            ) {
+                displayRange = Range.create(start, start);
+            }
+            if (start.line === 0 && doc.getText().startsWith('\uFEFF')) {
+                displayRange = shiftFirstLine(displayRange, -1);
+            }
+            if (displayRange !== diag.range) diag.data = { displayRange };
+        }
+    }
+
     if (diag.range.start.character < 0) {
         diag.range.start.character = 0;
     }
@@ -410,11 +517,7 @@ function adjustMappings(diag: Diagnostic, doc: Document): Diagnostic {
     }
     diag.range = moveRangeStartToEndIfNecessary(diag.range);
 
-    if (
-        (diag.code === 'css-unused-selector' || diag.code === 'css_unused_selector') &&
-        doc.styleInfo &&
-        !isInTag(diag.range.start, doc.styleInfo)
-    ) {
+    if (unusedSelector && doc.styleInfo && !isInTag(diag.range.start, doc.styleInfo)) {
         diag.range.start = (doc.styleInfo as TagInformation).startPos;
         diag.range.end = diag.range.start;
     }

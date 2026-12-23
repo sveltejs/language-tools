@@ -67,7 +67,6 @@ export function writeDiagnostics(
     for (const diagnostic of diagnostics) {
         writer.file(
             diagnostic.diagnostics,
-            workspaceUri.fsPath,
             path.relative(workspaceUri.fsPath, diagnostic.filePath),
             diagnostic.text
         );
