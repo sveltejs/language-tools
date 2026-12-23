@@ -348,7 +348,8 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
                     commitCharactersOptions,
                     asStore,
                     existingImports,
-                    preferComponents
+                    preferComponents,
+                    wordInfo.word
                 );
                 if (completion) {
                     completionItems.push(
@@ -662,7 +663,8 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
         commitCharactersOptions: CommitCharactersOptions,
         asStore: boolean,
         existingImports: Set<string>,
-        preferComponents: boolean
+        preferComponents: boolean,
+        currentWord: string
     ): AppCompletionItem<CompletionResolveInfo> | null {
         const completionLabelAndInsert = this.getCompletionLabelAndInsert(snapshot, comp);
         if (!completionLabelAndInsert) {
@@ -702,8 +704,11 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
                   }
                 : undefined);
 
+        const filterText = comp.filterText ?? this.getFilterText(comp, currentWord);
+
         return {
             label,
+            filterText,
             insertText,
             kind: scriptElementKindToCompletionItemKind(comp.kind),
             commitCharacters: this.getCommitCharacters(comp, commitCharactersOptions, isSvelteComp),
@@ -775,6 +780,52 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
             isSvelteComp,
             isRunesCompletion
         };
+    }
+
+    // ported from https://github.com/microsoft/vscode/blob/7c72ad73f2ddda8ff3036e6e7ec7d6e1e5e7295e/extensions/typescript-language-features/src/languageFeatures/completions.ts#L392
+    // and https://github.com/microsoft/TypeScript/blob/fa381208a351c8293d38ea796aed80374e92b87a/tsc/internal/ls/completions.go#L2961
+    private getFilterText(comp: ts.CompletionEntry, currentWord: string): string | undefined {
+        if (comp.name.startsWith('#')) {
+            const wordStart = currentWord[0];
+            if (comp.insertText) {
+                if (comp.insertText.startsWith('this.#')) {
+                    return wordStart === '#' ? comp.insertText : comp.insertText.slice(5); //'this.#.'.length
+                } else {
+                    return comp.insertText;
+                }
+            }
+            return wordStart === '#' ? undefined : comp.name.slice(1);
+        }
+        if (comp.insertText?.startsWith('this.')) {
+            return undefined;
+        }
+
+        if (comp.insertText?.startsWith('[')) {
+            return '.' + this.trimElementAccess(comp.insertText);
+        }
+
+        if (comp.insertText?.startsWith('?.')) {
+            if (comp.insertText?.startsWith('?.[')) {
+                return '.' + this.trimElementAccess(comp.insertText.slice(2));
+            }
+            return '.' + comp.insertText.slice(2);
+        }
+
+        return comp.insertText;
+    }
+
+    // `["ab c"]` -> `ab c`
+    // `['ab c']` -> `ab c`
+    // `[123]` -> `123`
+    private trimElementAccess(text: string) {
+        text = text.slice(1, -1);
+        if (
+            (text.startsWith("'") && text.endsWith("'")) ||
+            (text.startsWith('"') && text.endsWith('"'))
+        ) {
+            text = text.slice(1, -1);
+        }
+        return text;
     }
 
     private getCommitCharactersOptions(
@@ -877,37 +928,6 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
         if (TextEdit.is(generatedTextEdit)) {
             checkRangeMappingWithGeneratedSemi(textEdit.range, generatedTextEdit.range, tsDoc);
         }
-
-        const {
-            newText,
-            range: { start }
-        } = textEdit;
-
-        //If the textEdit is out of the word range of the triggered position
-        // vscode would refuse to show the completions
-        // split those edits into additionalTextEdit to fix it
-
-        if (start.line !== wordRange.start.line || start.character > wordRange.start.character) {
-            return completionItem;
-        }
-
-        textEdit.newText = newText.substring(wordRange.start.character - start.character);
-        textEdit.range.start = {
-            line: start.line,
-            character: wordRange.start.character
-        };
-        completionItem.additionalTextEdits = [
-            TextEdit.replace(
-                {
-                    start,
-                    end: {
-                        line: start.line,
-                        character: wordRange.start.character
-                    }
-                },
-                newText.substring(0, wordRange.start.character - start.character)
-            )
-        ];
 
         return completionItem;
     }
@@ -1013,9 +1033,7 @@ export class CompletionsProviderImpl implements CompletionsProvider<CompletionRe
                 }
             }
 
-            completionItem.additionalTextEdits = (completionItem.additionalTextEdits ?? []).concat(
-                edit
-            );
+            completionItem.additionalTextEdits = edit;
         }
 
         return completionItem;

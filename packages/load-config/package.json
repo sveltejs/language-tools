@@ -16,6 +16,7 @@
     },
     "scripts": {
         "build": "tsc",
+        "test": "tsc && node --test test/cache.test.mjs",
         "prepublishOnly": "pnpm build"
     },
     "files": [
