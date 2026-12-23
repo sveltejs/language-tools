@@ -26,6 +26,7 @@ export interface StoreBinding {
 }
 
 const storeGetName = '__sveltets_2_store_get';
+const uncheckedStoreGetName = '__sveltets_2_store_get_unchecked';
 
 export interface RequestContext {
     project: tsApiAsync.Project;
@@ -53,10 +54,11 @@ function asSubscription(ast: typeof tsAst, node: tsAst.Node): Subscription | und
         return undefined;
     }
     const { expression, arguments: args } = node.initializer;
-    const store = args[0];
+    // An uninitialized store on a protected line uses `store!` to avoid TS2454.
+    const store = args[0] && ast.isNonNullExpression(args[0]) ? args[0].expression : args[0];
     if (
         !ast.isIdentifier(expression) ||
-        expression.text !== storeGetName ||
+        (expression.text !== storeGetName && expression.text !== uncheckedStoreGetName) ||
         !store ||
         !ast.isIdentifier(store)
     ) {
@@ -70,7 +72,8 @@ export function subscriptionOfArgument(
     ast: typeof tsAst,
     node: tsAst.Node
 ): Subscription | undefined {
-    const declaration = node.parent?.parent;
+    const argument = node.parent && ast.isNonNullExpression(node.parent) ? node.parent : node;
+    const declaration = argument?.parent?.parent;
     const subscription = declaration && asSubscription(ast, declaration);
     return subscription && sameNode(subscription.store, node) ? subscription : undefined;
 }

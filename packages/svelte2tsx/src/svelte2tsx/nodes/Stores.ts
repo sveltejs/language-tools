@@ -56,20 +56,25 @@ export class Stores {
     }
 
     handleDirective(node: Node, str: MagicString): void {
-        if (this.notAStore(node.name)) {
-            return;
-        }
+        // `use:$actions.tooltip` subscribes to `actions`, not `actions.tooltip`.
+        const name = node.name.split('.')[0];
+        if (this.notAStore(name)) return;
 
         const start = str.original.indexOf('$', node.start);
-        const end = start + node.name.length;
         this.possibleStores.push({
-            node: { type: 'Identifier', start, end, name: node.name },
+            node: { type: 'Identifier', start, end: start + name.length, name },
             scope: this.scope.current
         });
     }
 
     handleIdentifier(node: Node, parent: Node, prop: string): void {
         if (this.notAStore(node.name)) return;
+        if (
+            parent.type === 'TSTypeReference' ||
+            parent.type === 'TSImportType' ||
+            (parent.type === 'TSQualifiedName' && prop === 'right')
+        )
+            return;
         // ESTree properties, class members and TS signatures have a boolean `computed`.
         // An each block's `key` is an expression and has no such flag.
         if (parent.computed === false && (isMember(parent, prop) || prop === 'key')) return;

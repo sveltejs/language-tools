@@ -53,6 +53,7 @@ export const facadeMembers = [
     'isPropertyAssignment',
     'isPropertyDeclaration',
     'isPropertySignature',
+    'isQualifiedName',
     'isSatisfiesExpression',
     'isShorthandPropertyAssignment',
     'isSourceFile',

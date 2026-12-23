@@ -178,6 +178,8 @@ declare function __sveltets_2_with_any_event<Props = {}, Events = {}, Slots = {}
 // A valid store selects the first overload, so calling its result fails (mapper Expect).
 declare function __sveltets_2_notStore<T extends SvelteStore<any> | undefined | null>(store: T): void;
 declare function __sveltets_2_notStore<T>(store: T): () => void;
+// A lookup on a user-suppressed line must not consume the directive itself.
+declare function __sveltets_2_store_get_unchecked<Store>(store: Store): Store extends SvelteStore<infer T> ? T : Store extends null | undefined ? Store : any;
 declare function __sveltets_2_store_get<T = any>(store: SvelteStore<T>): T
 declare function __sveltets_2_store_get<Store extends SvelteStore<any> | undefined | null>(store: Store): Store extends SvelteStore<infer T> ? T : Store;
 declare function __sveltets_2_any(dummy: any): any;

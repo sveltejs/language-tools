@@ -233,6 +233,59 @@ plain text
         assert.equal(output.match(/: error /g)?.length, 5, output);
     });
 
+    it('checks the root of a dotted directive or type query, not its members', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(path.join(dir, 'src', 'types.ts'), `export type $id = string;`);
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import { writable } from 'svelte/store';
+    const id: import('./types').$id = 'a';
+    const doc = { $id: id };
+    const value: typeof doc.$id = id;
+    const actions = { tooltip(_node: HTMLElement) {} };
+    const valid = writable(actions);
+    type Tooltip = typeof $actions.tooltip;
+</script>
+{[value].map((v: typeof doc.$id & import('./types').$id) => v)}
+<div use:$valid.tooltip></div>
+<div use:$actions.tooltip></div>
+{$actions}`
+        );
+        const { output } = runTsc(dir);
+        for (const position of ['8,27', '12,10', '13,2']) {
+            assert.ok(output.includes(`App.svelte(${position}): error svelte1002`), output);
+        }
+        assert.equal(output.match(/: error /g)?.length, 3, output);
+    });
+
+    it('keeps default-slot constants out of named slots', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(path.join(dir, 'src', 'Pane.svelte'), `<slot name="header"/><slot n={1}/>`);
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">
+    import Pane from './Pane.svelte';
+    import { writable } from 'svelte/store';
+    const item = writable({ title: 'Edit' });
+    const form = { title: 'Edit' };
+</script>
+<Pane>
+    {@const $form = form}
+    {@const $item = 'local'}
+    <h1 slot="header">{$form.title} {$item.title}</h1>
+    {$form.title} {$item.toUpperCase()}
+</Pane>
+<Pane let:n={$item}>
+    <h1 slot="header">{$item.title}</h1>
+    <p slot="default">{$item.toFixed()}</p>
+</Pane>`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(10,24\): error svelte1002/);
+        assert.equal(output.match(/: error /g)?.length, 1, output);
+    });
+
     it('does not subscribe to type-only imports or re-exports', () => {
         const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
         writeFile(
@@ -328,6 +381,37 @@ export const count = writable(1);`
             assert.ok(output.includes(`App.svelte(${position}): error TS2578`), output);
         }
         assert.equal(output.match(/: error /g)?.length, 4, output);
+    });
+
+    it('keeps store checks on protected lines across statements, calls and spreads', () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        writeFile(
+            path.join(dir, 'src', 'App.svelte'),
+            `<script lang="ts">import { writable } from 'svelte/store';
+    // @ts-expect-error
+    const count = 1; console.log($count);
+    // @ts-expect-error
+    const ok = writable(1); const wrong: string = $ok;
+    [1, 2]
+        // @ts-expect-error
+        .includes($count);
+    // @ts-expect-error
+    let later: typeof ok; later = writable(1);
+    const attrs = { title: 'Hello' };
+</script>
+<div {...
+    // @ts-expect-error
+    $attrs
+}></div>
+{$count} {$ok} {$later}
+{[1, 2]
+    // @ts-expect-error
+    .slice().includes($count)}`
+        );
+        const { output } = runTsc(dir);
+        assert.match(output, /App\.svelte\(9,5\): error TS2578/);
+        assert.match(output, /App\.svelte\(17,2\): error svelte1002/);
+        assert.equal(output.match(/: error /g)?.length, 2, output);
     });
 
     it('checks bindability when the binding names are generic', () => {

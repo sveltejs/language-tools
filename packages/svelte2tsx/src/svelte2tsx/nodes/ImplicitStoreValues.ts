@@ -5,7 +5,7 @@ import type { TsFacade } from '../../facade';
 import { surroundWithIgnoreComments } from '../../utils/ignore';
 import { getCurrentPrepends, preprendStr } from '../../utils/magic-string';
 import { extractIdentifiers, getNamesFromLabeledStatement } from '../utils/tsAst';
-import { SpanMapGenerator } from '../../utils/spanMap';
+import { hasTsDirective, SpanMapGenerator } from '../../utils/spanMap';
 
 /**
  * Tracks all store-usages as well as all variable declarations and imports in the component.
@@ -17,6 +17,8 @@ export class ImplicitStoreValues {
     private variableDeclarations: ts.VariableDeclaration[] = [];
     private reactiveDeclarations: ts.LabeledStatement[] = [];
     private importStatements: Array<ts.ImportClause | ts.ImportSpecifier> = [];
+
+    private deferredChecks = '';
 
     public addVariableDeclaration(node: ts.VariableDeclaration) {
         // A loop header can be just as close to the source file as a top-level declaration.
@@ -46,7 +48,7 @@ export class ImplicitStoreValues {
      * All variable declartaions and imports which
      * were used as stores are appended with `let $xx = __sveltets_2_store_get(xx)` to create the store variables.
      */
-    public modifyCode(astOffset: number, str: MagicString) {
+    public modifyCode(astOffset: number, str: MagicString, scriptEnd: number) {
         this.variableDeclarations.forEach((node) =>
             this.attachStoreValueDeclarationToDecl(node, astOffset, str)
         );
@@ -56,6 +58,14 @@ export class ImplicitStoreValues {
         );
 
         this.attachStoreValueDeclarationOfImportsToRenderFn(str);
+        if (this.deferredChecks) {
+            // Anchor to the closing tag. Imports and hoisted types can move the start
+            // of the script outside $$render, out of scope of the validation variables.
+            str.appendRight(
+                scriptEnd,
+                '\n' + surroundWithIgnoreComments(`;${this.deferredChecks}`)
+            );
+        }
     }
 
     public getUnresolvedStores(): StoreAccesses {
@@ -82,13 +92,19 @@ export class ImplicitStoreValues {
             return;
         }
 
-        const storeDeclarations = surroundWithIgnoreComments(
-            this.createStoreDeclarations(storeNames, str)
-        );
         const nodeEnd =
             this.ts.isVariableDeclarationList(node.parent) && node.parent.declarations.length > 1
                 ? node.parent.declarations[node.parent.declarations.length - 1].getEnd()
                 : node.getEnd();
+
+        const storeDeclarations = surroundWithIgnoreComments(
+            this.createStoreDeclarations(
+                storeNames,
+                str,
+                nodeEnd + astOffset,
+                !!node.type && !node.initializer
+            )
+        );
 
         // Quick-fixing https://github.com/sveltejs/language-tools/issues/1950
         // TODO think about a SourceMap-wrapper that does these things for us,
@@ -113,10 +129,10 @@ export class ImplicitStoreValues {
             return;
         }
 
-        const storeDeclarations = surroundWithIgnoreComments(
-            this.createStoreDeclarations(storeNames, str)
-        );
         const endPos = node.getEnd() + astOffset;
+        const storeDeclarations = surroundWithIgnoreComments(
+            this.createStoreDeclarations(storeNames, str, endPos)
+        );
 
         // Quick-fixing https://github.com/sveltejs/language-tools/issues/1097
         // TODO think about a SourceMap-wrapper that does these things for us,
@@ -176,22 +192,44 @@ export class ImplicitStoreValues {
         );
     }
 
-    private createStoreDeclarations(storeNames: string[], str: MagicString): string {
+    private createStoreDeclarations(
+        storeNames: string[],
+        str: MagicString,
+        position?: number,
+        uninitialized = false
+    ): string {
+        // Don't split a line protected by a TS directive before its last statement.
+        const inline =
+            this.spanMapGenerator &&
+            !this.spanMapGenerator.declarationMode &&
+            position !== undefined &&
+            hasTsDirective(str.original, position) &&
+            /^[ \t;]*[^;\s]/.test(str.original.slice(position));
         let declarations = '';
         for (let i = 0; i < storeNames.length; i++) {
-            declarations += this.createStoreDeclaration(storeNames[i], str);
+            declarations += this.createStoreDeclaration(storeNames[i], str, inline, uninitialized);
         }
         return declarations;
     }
 
-    private createStoreDeclaration(storeName: string, str: MagicString): string {
+    private createStoreDeclaration(
+        storeName: string,
+        str: MagicString,
+        inline: boolean,
+        uninitialized: boolean
+    ): string {
         const mapper = this.spanMapGenerator;
-        const argument = mapper?.declarationMode ? mapper.keepDiagnostics(storeName) : storeName;
-        let code = `;let $${storeName} = __sveltets_2_store_get(${argument});`;
+        const getter = inline ? '__sveltets_2_store_get_unchecked' : '__sveltets_2_store_get';
+        // A read before assignment would itself consume a directive with TS2454.
+        // The assertion prevents that; the type argument preserves null and undefined.
+        const call =
+            inline && uninitialized
+                ? `<typeof ${storeName}>(${storeName}!)`
+                : `(${mapper?.declarationMode ? mapper.keepDiagnostics(storeName) : storeName})`;
+        let code = `;let $${storeName} = ${getter}${call};`;
         if (mapper && !mapper.declarationMode) {
-            // Check once, outside Expect: an uninitialized store can itself trigger TS2454.
-            // Keep generated checks off the line of a user-suppressed declaration.
-            code = `\n${code}`;
+            if (!inline) code = `\n${code}`;
+            const checkName = inline ? `$$check_${storeName}` : '$$check';
             let checks = '';
             const diagnostic = {
                 code: 1002,
@@ -218,13 +256,24 @@ export class ImplicitStoreValues {
                     continue;
                 }
                 checks += mapper.expectDiagnostic(
-                    '$$check();',
+                    `${checkName}();`,
                     '',
                     [start, start + storeName.length + 1],
                     diagnostic
                 );
             }
-            if (checks) code += `{const $$check = __sveltets_2_notStore(${storeName});${checks}}`;
+            if (checks) {
+                // Check once at the declaration, outside Expect: an uninitialized store
+                // can itself trigger TS2454. Don't let a directive suppress the inverted
+                // calls: on a shared line, defer them until the end of the script.
+                const validate = `const ${checkName} = __sveltets_2_notStore${call};`;
+                if (inline) {
+                    code += validate;
+                    this.deferredChecks += checks;
+                } else {
+                    code += `{${validate}${checks}}`;
+                }
+            }
         }
         return code;
     }

@@ -157,6 +157,7 @@ describe('virtual code diagnostic relocation', () => {
         };
         Object.assign(ast, {
             getTouchingToken: () => store,
+            isNonNullExpression: (node: any) => node.type === 'nonNull',
             isVariableDeclaration: (node: any) => node.type === 'declaration',
             isIdentifier: (node: any) => node.type === 'identifier',
             isCallExpression: (node: any) => node.type === 'call'
