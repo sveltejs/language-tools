@@ -49,5 +49,107 @@
         "message": "Object literal may only specify known properties, and '\"on:wat\"' does not exist in type 'HTMLProps<\"div\", HTMLAttributes<any>>'.",
         "code": 2353,
         "tags": []
+    },
+    {
+        "range": {
+            "start": {
+                "line": 5,
+                "character": 11
+            },
+            "end": {
+                "line": 5,
+                "character": 16
+            }
+        },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:click' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    },
+    {
+        "range": {
+            "start": {
+                "line": 5,
+                "character": 29
+            },
+            "end": {
+                "line": 5,
+                "character": 34
+            }
+        },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:click' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    },
+    {
+        "range": {
+            "start": {
+                "line": 6,
+                "character": 18
+            },
+            "end": {
+                "line": 6,
+                "character": 25
+            }
+        },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:keydown' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    },
+    {
+        "range": {
+            "start": {
+                "line": 6,
+                "character": 44
+            },
+            "end": {
+                "line": 6,
+                "character": 51
+            }
+        },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:keydown' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    },
+    {
+        "range": {
+            "start": {
+                "line": 8,
+                "character": 11
+            },
+            "end": {
+                "line": 8,
+                "character": 16
+            }
+        },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:click' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    },
+    {
+        "range": {
+            "start": {
+                "line": 8,
+                "character": 29
+            },
+            "end": {
+                "line": 8,
+                "character": 34
+            }
+        },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:click' is deprecated.",
+        "code": 6385,
+        "tags": [2]
     }
 ]
