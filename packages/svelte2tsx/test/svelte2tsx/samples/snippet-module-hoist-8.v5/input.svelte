@@ -13,7 +13,19 @@
 {/snippet}
 
 {#snippet example3()}
-  {#each '' as x}    
+  {#each '' as x (x)}    
     <button animate:action>{x}</button>
+  {/each}
+{/snippet}
+
+{#snippet example4()}
+  {#each '' as x (x)}    
+    <button style:action>{x}</button>
+  {/each}
+{/snippet}
+
+{#snippet example5()}
+  {#each '' as x (x)}    
+    <button class:action>{x}</button>
   {/each}
 {/snippet}

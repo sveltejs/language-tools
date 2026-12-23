@@ -5,8 +5,16 @@
 };return __sveltets_2_any(0)};  const example2/*Ωignore_positionΩ*/ = ()/*Ωignore_startΩ*/: ReturnType<import('svelte').Snippet>/*Ωignore_endΩ*/ => { async ()/*Ωignore_positionΩ*/ => {
    { svelteHTML.createElement("button", { });__sveltets_2_ensureTransition(action(svelteHTML.mapElementTag('button')));x; }
 };return __sveltets_2_any(0)};  const example3/*Ωignore_positionΩ*/ = ()/*Ωignore_startΩ*/: ReturnType<import('svelte').Snippet>/*Ωignore_endΩ*/ => { async ()/*Ωignore_positionΩ*/ => {
-    for(let x of __sveltets_2_ensureArray('')){    
+     for(let x of __sveltets_2_ensureArray('')){x;    
      { svelteHTML.createElement("button", { });__sveltets_2_ensureAnimation(action(svelteHTML.mapElementTag('button'),__sveltets_2_AnimationMove));x; }
+  }
+};return __sveltets_2_any(0)};  const example4/*Ωignore_positionΩ*/ = ()/*Ωignore_startΩ*/: ReturnType<import('svelte').Snippet>/*Ωignore_endΩ*/ => { async ()/*Ωignore_positionΩ*/ => {
+     for(let x of __sveltets_2_ensureArray('')){x;    
+     { svelteHTML.createElement("button", { });__sveltets_2_ensureType(String, Number, action);x; }
+  }
+};return __sveltets_2_any(0)};  const example5/*Ωignore_positionΩ*/ = ()/*Ωignore_startΩ*/: ReturnType<import('svelte').Snippet>/*Ωignore_endΩ*/ => { async ()/*Ωignore_positionΩ*/ => {
+     for(let x of __sveltets_2_ensureArray('')){x;    
+     { svelteHTML.createElement("button", { });action;x; }
   }
 };return __sveltets_2_any(0)};
   function action(el: HTMLElement) { el.focus(); }
@@ -16,6 +24,10 @@ async () => {
 
 
 ;__sveltets_2_ensureSnippet(example());
+
+
+
+
 
 
 

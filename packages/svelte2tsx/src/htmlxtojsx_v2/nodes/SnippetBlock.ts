@@ -244,6 +244,8 @@ export function collectSnippetMarkupGlobals(body: BaseNode[] | undefined): strin
             case 'Action':
             case 'Transition':
             case 'Animation':
+            case 'StyleDirective':
+            case 'ClassDirective':
                 if (node.name) {
                     names.add(node.name.split('.')[0]);
                 }
