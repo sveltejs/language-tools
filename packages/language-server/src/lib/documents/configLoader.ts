@@ -123,7 +123,7 @@ export class ConfigLoader {
 
     /**
      * TypeScript 7 (content mapper mode): the Svelte config of a file is the one of its TypeScript
-     * project, like the content mapper uses it: the one inside or above the directory of the
+     * project: the one inside or above the directory of the
      * project's tsconfig (see `loadConfigForDirectory`). `resolver` returns that directory, or
      * `undefined` for a file in no configured project, which gets the config of its own directory.
      * Without a resolver, the config closest to the file applies.

@@ -36,7 +36,6 @@ function createHostProject(mapper) {
                 include: ['src/**/*'],
                 contentMappers: [mapper]
             }),
-            // `fooBar`: the namespace `foreign` keeps the attribute's case in the error message
             'src/App.svelte':
                 '<script lang="ts">\n    let ok: number = "not a number";\n</script>\n\n<div fooBar={ok}></div>\n'
         }
@@ -75,15 +74,11 @@ describe('with TypeScript 7', () => {
         assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
     });
 
-    it('gives custom elements accessors with `customElement` as a function of the file name', () => {
+    it('types legacy prop accessors when enabled in the mapper registration', () => {
         const dir = createHostProject({
             package: '@sveltejs/ts-content-mapper',
-            extensions: ['.svelte']
+            options: { accessors: true }
         });
-        writeFile(
-            path.join(dir, 'svelte.config.js'),
-            "export default { compilerOptions: { customElement: ({ filename }) => filename.endsWith('Child.svelte') } };"
-        );
         writeFile(
             path.join(dir, 'src', 'Child.svelte'),
             '<script lang="ts">export let value: string;</script>\n{value}\n'
@@ -250,7 +245,7 @@ describe('with TypeScript 7', () => {
         }
     });
 
-    it('transforms the files again when the Svelte config changes (dynamicConfig)', async () => {
+    it('retransforms unchanged files when tsconfig svelteOptions.namespace changes', async () => {
         const dir = createHostProject({
             package: '@sveltejs/ts-content-mapper',
             extensions: ['.svelte']
@@ -260,27 +255,29 @@ describe('with TypeScript 7', () => {
         const api = new API({ cwd: dir, runExternalCode: true });
         const tsconfig = path.join(dir, 'tsconfig.json');
         const app = path.join(dir, 'src', 'App.svelte');
-        const config = path.join(dir, 'svelte.config.js');
+        const config = JSON.parse(fs.readFileSync(tsconfig, 'utf-8'));
         let snapshot = await api.createSnapshot({ openProjects: [tsconfig] });
-        const attribute = async () => {
+        const diagnosticCodes = async () => {
             const diagnostics = await snapshot
                 .getConfiguredProject(tsconfig)
                 .program.getSemanticDiagnostics([app]);
-            return JSON.stringify(diagnostics).match(/'\\"(fooBar|foobar)\\"'/)?.[1];
+            return diagnostics.map((d) => d.code).sort((a, b) => a - b);
         };
-        const update = async (fileNotifications) => {
+        const updateNamespace = async (namespace) => {
+            writeFile(tsconfig, JSON.stringify({ ...config, svelteOptions: { namespace } }));
             const previous = snapshot;
-            snapshot = await previous.update({ fileNotifications, ensurePrograms: true });
+            snapshot = await previous.update({
+                fileNotifications: { changed: [tsconfig] },
+                ensurePrograms: true
+            });
             if (snapshot !== previous) await previous.dispose();
         };
         try {
-            assert.equal(await attribute(), 'foobar');
-            writeFile(config, "export default { compilerOptions: { namespace: 'foreign' } };");
-            await update({ created: [config] });
-            assert.equal(await attribute(), 'fooBar');
-            fs.rmSync(config);
-            await update({ deleted: [config] });
-            assert.equal(await attribute(), 'foobar');
+            assert.deepEqual(await diagnosticCodes(), [2322, 2353]);
+            await updateNamespace('svelteNative.JSX');
+            assert.deepEqual(await diagnosticCodes(), [2322]);
+            await updateNamespace(undefined);
+            assert.deepEqual(await diagnosticCodes(), [2322, 2353]);
         } finally {
             await snapshot.dispose().catch(() => {});
             await api.close().catch(() => {});
@@ -326,6 +323,8 @@ const declarationFixtures = {
 `,
     'src/Generic.svelte': `<script lang="ts" generics="T extends { id: string }, K extends keyof T = keyof T">
     let { items, key }: { items: T[]; key: K } = $props();
+    let count = $derived(items.length);
+    export { count };
 </script>
 
 {#each items as item}{item[key]}{/each}
@@ -568,8 +567,9 @@ export function check(internals: ComponentInternals, target: HTMLElement) {
     expect<Equal<(typeof card.$$slot_def)['footer'], { size: Size }>>();
     expect<Equal<IsAny<ComponentProps<typeof Card>>, false>>();
 
-    // generic constraints
-    Generic(internals, { items: [{ id: 'a', n: 1 }], key: 'n' });
+    // generic constraints and named runes exports without legacy accessors
+    const generic = Generic(internals, { items: [{ id: 'a', n: 1 }], key: 'n' });
+    expect<Equal<typeof generic.count, number>>();
     // @ts-expect-error T extends { id: string }
     Generic(internals, { items: [{ id: 1 }], key: 'id' });
     // @ts-expect-error K extends keyof T

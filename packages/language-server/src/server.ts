@@ -255,7 +255,7 @@ export function startServer(options?: LSOptions) {
                   evt.initializationOptions?.tsGoContentMapperOptions,
                   configManager
               );
-        // Like for the content mapper (and in svelte-check), the Svelte config of a Svelte file is
+        // Like in svelte-check, the Svelte config of a Svelte file is
         // the one of its TypeScript project
         configLoader.setProjectDirectoryResolver(
             tsApiService

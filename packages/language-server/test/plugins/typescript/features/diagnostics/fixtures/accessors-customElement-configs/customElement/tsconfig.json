@@ -13,7 +13,8 @@
     "contentMappers": [
         {
             "package": "@sveltejs/ts-content-mapper",
-            "extensions": [".svelte"]
+            "extensions": [".svelte"],
+            "options": { "accessors": true }
         }
     ]
 }

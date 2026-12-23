@@ -97,8 +97,7 @@ interface SvelteConfigGroup {
 }
 
 /**
- * Passed on to the content mapper: an explicit Svelte config for projects in its directory tree.
- * Outside that tree config discovery is unchanged. Also in the mapper's `svelte-config.ts`.
+ * Older content mappers read the explicit Svelte config from the environment.
  */
 const CONTENT_MAPPER_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
 
@@ -109,9 +108,8 @@ const CONTENT_MAPPER_CONFIG_ENV = 'SVELTE_TS_CONTENT_MAPPER_CONFIG';
  * `SvelteCheck`.
  *
  * The Svelte config belongs to a TypeScript project, like its compiler options: the one inside or
- * above the directory of its tsconfig (or `--config`), which the content mapper uses for the
- * project, too. A Svelte file in several projects with different Svelte configs is checked with
- * each of them, identical diagnostics are reported once.
+ * above the directory of its tsconfig (or `--config`). A Svelte file in several projects with
+ * different Svelte configs is checked with each. Identical diagnostics are reported once.
  *
  * Reports the same files as `SvelteCheck` with a tsconfig (the program's files, see `files.ts`),
  * in the same shape. Nothing in here loads TypeScript, neither 6 nor the `typescript` package of 7:
@@ -670,8 +668,8 @@ export class SvelteCheckTs7 {
     }
 
     /**
-     * The Svelte config of a project: the one inside or above the directory of its tsconfig, which
-     * the content mapper uses for the project, or `--config`
+     * The Svelte config of a project: the one inside or above the directory of its tsconfig,
+     * or `--config`
      */
     private getConfigGroup(tsconfig: string): Promise<SvelteConfigGroup> {
         const directory = dirname(resolve(tsconfig));

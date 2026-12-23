@@ -35,11 +35,26 @@ TypeScript 7.1 also reports syntactic diagnostics for generated TypeScript helpe
 
 With `declarationMap`, the declaration maps of Svelte files point into the `.svelte` files: at the authored declarations, names and types that the declarations repeat. Generated helpers and inferred types have no original position.
 
-## Which Svelte config applies
+## Svelte configuration
 
-Each TypeScript project has one Svelte config: the first `vite.config.*` with a Svelte (or SvelteKit) plugin, or `svelte.config.*`, in the directory of its tsconfig or above.
+The mapper doesn't load or watch `svelte.config.*` or `vite.config.*`. This avoids running project config and plugins when TypeScript opens a project or transforms a file. In SvelteKit projects, run `svelte-kit sync` to generate the tsconfig and types before checking. Sync can itself load project config, as can tools that run the Svelte compiler separately.
 
-With svelte-check's `--config`, TypeScript projects whose tsconfig is in the explicit config's directory or any subdirectory use only that config, ignoring normal discovery and any nearer configs. This includes every tsconfig in the subtree, not just the entry project. Projects outside that subtree discover configs normally, exactly as without `--config`.
+For legacy components compiled with prop accessors, set `options.accessors` to `true` so the instance types expose those props:
+
+```json
+{
+    "contentMappers": [
+        {
+            "package": "@sveltejs/ts-content-mapper",
+            "options": { "accessors": true }
+        }
+    ]
+}
+```
+
+This boolean defaults to `false` and affects types only. The mapper can't infer accessors from `compilerOptions.customElement` or evaluate a per-file predicate. For individual legacy components, `<svelte:options accessors />` overrides the project default. This option does not change runes component types.
+
+The mapper still reads `svelteOptions.namespace` directly from the project's tsconfig (not from `extends`) to select the element typings, e.g. `svelteNative.JSX` instead of `svelteHTML`. This is separate from the Svelte compiler's `namespace` option: the mapper no longer preserves attribute case based on `namespace: 'foreign'` in a Svelte config.
 
 ## Which TypeScript parses the scripts
 

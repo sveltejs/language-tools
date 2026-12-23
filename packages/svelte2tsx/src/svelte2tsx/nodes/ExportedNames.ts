@@ -63,10 +63,6 @@ export class ExportedNames {
     /** Original range of the name of the `$$Props` declaration */
     public $$propsNameRange: [number, number] | undefined;
     /**
-     * Component contains globals that have a rune name
-     */
-    private hasRunesGlobals = false;
-    /**
      * The `$props()` rune's type info as a string, if it exists.
      * If using TS, this returns the generic string, if using JS, returns the `@type {..}` string.
      */
@@ -958,50 +954,40 @@ export class ExportedNames {
         }
     }
 
+    private getInstanceExports() {
+        const runes = this.isRunesMode();
+        // A named `let` export in runes mode is an instance export, not a legacy prop.
+        return Array.from(this.exports.entries()).filter(
+            ([, { isLet, isNamedExport }]) => !isLet || (runes ? isNamedExport : this.usesAccessors)
+        );
+    }
+
     /**
      * In runes mode, exports are no longer part of props because you cannot `bind:` to them,
      * which is why we need a separate return type for them. In Svelte 5, the isomorphic component
      * needs them separate, too.
      */
     createExportsStr(): string {
-        const names = Array.from(this.exports.entries());
-        const others = names.filter(
-            ([, { isLet, isNamedExport }]) => !isLet || (this.isRunesMode() && isNamedExport)
-        );
-        const needsAccessors = this.usesAccessors && names.length > 0 && !this.isRunesMode(); // runes mode doesn't support accessors
-
-        if (this.isSvelte5Plus) {
-            let str = '';
-
-            if (others.length > 0 || this.isRunesMode() || needsAccessors) {
-                const exports = needsAccessors ? names : others;
-
-                if (others.length > 0 || needsAccessors) {
-                    if (this.isTsFile) {
-                        str +=
-                            // Reference imports that have a type, else they are marked as unused if nothing in the component references them
-                            `, exports: {${this.createReturnElements(this.isRunesMode() ? others : [], false, true)}} as any as { ` +
-                            this.createReturnElementsType(exports, undefined, true).join(',') +
-                            ' }';
-                    } else {
-                        str += `, exports: /** @type {{${this.createReturnElementsType(exports, false, true)}}} */ ({})`;
-                    }
-                } else {
-                    // Always add that, in TS5.5+ the type for Exports is infered to never when this is not present, which breaks types.
-                    // Don't cast to `Record<string, never>` because that will break the union type we use elsewhere
-                    str += ', exports: {}';
-                }
-
-                str += `, bindings: ${this.createBindingsStr()}`;
-            } else {
-                // always add that, in TS5.5+ the type for Exports is infered to never when this is not present, which breaks types
-                str += `, exports: {}, bindings: ${this.createBindingsStr()}`;
-            }
-
-            return str;
+        if (!this.isSvelte5Plus) {
+            return '';
         }
 
-        return '';
+        const exports = this.getInstanceExports();
+        // Without an explicit empty object, TS5.5+ infers never for Exports.
+        let str = ', exports: {}';
+        if (exports.length > 0) {
+            if (this.isTsFile) {
+                // Reference imports that have a type, else they are marked as unused if nothing in the component references them
+                str =
+                    `, exports: {${this.createReturnElements(this.isRunesMode() ? exports : [], false, true)}} as any as { ` +
+                    this.createReturnElementsType(exports, undefined, true).join(',') +
+                    ' }';
+            } else {
+                str = `, exports: /** @type {{${this.createReturnElementsType(exports, false, true)}}} */ ({})`;
+            }
+        }
+
+        return str + `, bindings: ${this.createBindingsStr()}`;
     }
 
     private createReturnElements(
@@ -1054,18 +1040,11 @@ export class ExportedNames {
     }
 
     hasExports(): boolean {
-        const names = Array.from(this.exports.entries());
-        return this.usesAccessors ? names.length > 0 : names.some(([, { isLet }]) => !isLet);
+        return this.getInstanceExports().length > 0;
     }
 
     hasPropsRune() {
         return this.isSvelte5Plus && !!(this.$props.type || this.$props.comment);
-    }
-
-    checkGlobalsForRunes(globals: string[]) {
-        const runes = ['$state', '$derived', '$effect']; // no need to check for props, already handled through other means in here
-        this.hasRunesGlobals =
-            this.isSvelte5Plus && globals.some((global) => runes.includes(global));
     }
 
     enterRunesMode() {
@@ -1257,13 +1236,7 @@ export class ExportedNames {
      * statically knowable without inspecting `$$render()`, or `undefined` to fall back.
      */
     getStaticExportsType(generics: Generics): string | undefined {
-        const names = Array.from(this.exports.entries());
-        const others = names.filter(
-            ([, { isLet, isNamedExport }]) => !isLet || (this.isRunesMode() && isNamedExport)
-        );
-        const needsAccessors = this.usesAccessors && names.length > 0 && !this.isRunesMode();
-        const targetExports = needsAccessors ? names : others;
-
+        const targetExports = this.getInstanceExports();
         if (targetExports.length === 0) {
             return '{}';
         }
@@ -1619,6 +1592,6 @@ export class ExportedNames {
      * True if uses runes or top level await or await in template expressions
      */
     isRunesMode() {
-        return this.hasRunesGlobals || this.hasPropsRune() || this.isRunes;
+        return this.hasPropsRune() || this.isRunes;
     }
 }
