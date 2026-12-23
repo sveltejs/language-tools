@@ -22,7 +22,12 @@ import {
 import { LSAndTSDocResolver } from '../../../../src/plugins/typescript/LSAndTSDocResolver';
 import { LSConfigManager } from '../../../../src/ls-config';
 import { __resetCache } from '../../../../src/plugins/typescript/service';
-import { getRandomVirtualDirPath, serviceWarmup, setupVirtualEnvironment } from '../test-utils';
+import {
+    deprecatedEventDirectives,
+    getRandomVirtualDirPath,
+    serviceWarmup,
+    setupVirtualEnvironment
+} from '../test-utils';
 import { VERSION } from 'svelte/compiler';
 
 const testDir = join(__dirname, '..');
@@ -271,7 +276,7 @@ describe('CompletionProviderImpl', function () {
             commitCharacters: ['.', ',', ';', '('],
             label: 'on:touchend',
             labelDetails: undefined,
-            sortText: '11',
+            sortText: deprecatedEventDirectives ? 'z11' : '11',
             kind: CompletionItemKind.Field,
             textEdit: {
                 range: { start: { line: 0, character: 8 }, end: { line: 0, character: 14 } },

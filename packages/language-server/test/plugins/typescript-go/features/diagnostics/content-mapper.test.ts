@@ -16,7 +16,7 @@ import {
     DocumentDiagnosticReport,
     DocumentDiagnosticRequest
 } from 'vscode-languageserver';
-import { getPackageInfo } from '../../../../../src/importPackage';
+import { expectedFiles, contentMapperExpected, deprecatedEventsOverride } from './expected-files';
 import { Document } from '../../../../../src/lib/documents';
 import { TemplateASTParseLoader } from '../../../../../src/plugins/svelte/TemplateASTLoader';
 import { getScriptKindFromAttributes } from '../../../../../src/plugins/typescript/utils';
@@ -62,15 +62,6 @@ const fixtureRoots = [
     { name: 'typescript-go/fixtures', dir: path.join(__dirname, 'fixtures'), raw: true }
 ];
 const reasonsFile = path.join(__dirname, 'content-mapper-overrides.md');
-
-const {
-    version: { major }
-} = getPackageInfo('svelte', __dirname);
-const expected = 'expectedv2.json';
-const newSvelteMajorExpected = `expected_svelte_${major}.json`;
-const expectedTsGo = 'expected_tsgo.json';
-const newSvelteMajorExpectedTsGo = `expected_tsgo_svelte_${major}.json`;
-const contentMapperExpected = 'expected_tsgo_content_mapper.json';
 
 /** "Virtual code produced by the content mapper '...' has problems with no corresponding location" */
 const VIRTUAL_CODE_PROBLEMS = 18080;
@@ -172,13 +163,7 @@ async function executeTest(
     });
     const { diagnostics, raw } = await getDiagnostics(document, services, transformer);
 
-    const sharedExpectedFile =
-        [
-            path.join(dir, newSvelteMajorExpectedTsGo),
-            path.join(dir, newSvelteMajorExpected),
-            path.join(dir, expectedTsGo)
-        ].find(existsSync) ?? path.join(dir, expected);
-    const overrideFile = path.join(dir, contentMapperExpected);
+    const { shared: sharedExpectedFile, override: overrideFile } = expectedFiles(dir);
     reportRawDifferences(dir, raw, existsSync(overrideFile) ? overrideFile : sharedExpectedFile);
     const auto = process.argv.includes('--auto');
     const matches = (file: string) => {
@@ -349,7 +334,7 @@ function findOverrides(dir: string): string[] {
         const entryPath = path.join(dir, entry);
         if (statSync(entryPath).isDirectory()) {
             result.push(...findOverrides(entryPath));
-        } else if (entry === contentMapperExpected) {
+        } else if (entry === contentMapperExpected || entry === deprecatedEventsOverride) {
             result.push(dir);
         }
     }
