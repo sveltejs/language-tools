@@ -134,6 +134,8 @@ describe('TS7 features through the API connection', function () {
                 sortLocations(result),
                 sortLocations([
                     loc('stores.ts', 'count'),
+                    loc('crossProject/Ref.svelte', 'count'),
+                    loc('crossProject/Ref.svelte', '$count'),
                     loc('StoreUser.svelte', 'count'),
                     loc('StoreUser.svelte', '$count'),
                     loc('StoreUser.svelte', '$count', 1),
@@ -155,6 +157,7 @@ describe('TS7 features through the API connection', function () {
                 (l) => !raw.some((r) => JSON.stringify(r) === JSON.stringify(l))
             );
             assert.deepStrictEqual(added, [
+                loc('crossProject/Ref.svelte', '$count'),
                 loc('StoreAlias.svelte', '$c'),
                 loc('StoreUser.svelte', '$count'),
                 loc('StoreUser.svelte', '$count', 1)
@@ -319,6 +322,26 @@ describe('TS7 features through the API connection', function () {
                 editsOf(result, 'StoreAlias.svelte'),
                 editsOf(raw, 'StoreAlias.svelte')
             );
+        });
+
+        it('renames $store usages across projects', async () => {
+            const crossProjectFile = 'crossProject/Ref.svelte';
+            const uri = uriOf(crossProjectFile);
+            services.docManager.openClientDocument({ uri, text: textOf(crossProjectFile) });
+
+            const { raw, result } = await request<WorkspaceEdit>('textDocument/rename', {
+                textDocument: { uri: uriOf('stores.ts') },
+                position: positionOf('stores.ts', 'count', 1),
+                newName: 'total'
+            });
+
+            assert.deepStrictEqual(result.changes?.[uri], [
+                ...(raw.changes?.[uri] ?? []),
+                {
+                    range: rangeOf(crossProjectFile, '$count'),
+                    newText: '$total'
+                }
+            ]);
         });
 
         it('leaves renames starting at $store to the extension', async () => {
@@ -490,7 +513,7 @@ describe('TS7 features through the API connection', function () {
 
             assert.deepStrictEqual(
                 locations.filter((v) => v.uri === crossProjectRefUri),
-                [Location.create(crossProjectRefUri, Range.create(4, 1, 4, 10))]
+                [Location.create(crossProjectRefUri, Range.create(5, 1, 5, 10))]
             );
         });
     });

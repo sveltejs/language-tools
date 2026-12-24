@@ -15,7 +15,7 @@ import { isNotNullOrUndefined, isPositionEqual, normalizeUri } from '../../../ut
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
 import { TsApiService } from '../TsApiService';
 import type { tsApiAsync, tsAst } from '../types';
-import { dedupeBy } from '../utils';
+import { crossProjectResults, dedupeBy } from '../utils';
 
 /** Has to match the extension's `$store` rename middleware */
 export const StoreBindingRequest = '$/tsgoStoreBinding';
@@ -166,7 +166,7 @@ export class TsgoStores {
         params: ReferenceParams,
         result: Location[] | null
     ): Promise<Location[] | null> {
-        const references = await this.withIdentifier(
+        const references = await this.withIdentifiers(
             params,
             this.ast.SpanMapFeature.References,
             async (ctx, identifier) => {
@@ -188,7 +188,7 @@ export class TsgoStores {
         if (!references) {
             return result;
         }
-        return dedupeBy([...(result ?? []), ...references], (loc) => [
+        return dedupeBy([...(result ?? []), ...references.flat()], (loc) => [
             normalizeUri(loc.uri),
             loc.range
         ]);
@@ -202,7 +202,7 @@ export class TsgoStores {
         if (result && (!Array.isArray(result) || result.length)) {
             return result;
         }
-        const links = await this.withSubscription(
+        const links = await this.withSubscriptions(
             params,
             this.ast.SpanMapFeature.Definition,
             async (ctx, identifier, subscription) => {
@@ -220,7 +220,13 @@ export class TsgoStores {
                     .filter(isNotNullOrUndefined);
             }
         );
-        return links?.length ? links : result;
+        const flattened = links?.flat();
+        return flattened?.length
+            ? dedupeBy(flattened, (link) => [
+                  normalizeUri(link.targetUri),
+                  link.targetSelectionRange
+              ])
+            : result;
     }
 
     /** Only `store` of `$store` is renamed, like in TS6 */
@@ -275,7 +281,7 @@ export class TsgoStores {
             return result;
         }
         const newName = params.newName;
-        await this.withIdentifier(
+        await this.withIdentifiers(
             params,
             this.ast.SpanMapFeature.Rename,
             async (ctx, identifier) => {
@@ -335,6 +341,24 @@ export class TsgoStores {
         );
     }
 
+    private async withSubscriptions<T>(
+        params: TextDocumentPositionParams,
+        feature: tsAst.SpanMapFeature,
+        fn: (
+            ctx: RequestContext,
+            identifier: tsAst.Identifier,
+            subscription: Subscription
+        ) => Promise<T | undefined>
+    ): Promise<T[] | undefined> {
+        if (!params.textDocument.uri.endsWith('.svelte')) {
+            return undefined;
+        }
+        return this.withIdentifiers(params, feature, async (ctx, identifier) => {
+            const subscription = await this.getSubscriptionAt(ctx, identifier);
+            return subscription && fn(ctx, identifier, subscription);
+        });
+    }
+
     private async withIdentifier<T>(
         params: TextDocumentPositionParams,
         feature: tsAst.SpanMapFeature,
@@ -344,24 +368,70 @@ export class TsgoStores {
     ): Promise<T | undefined> {
         const uri = params.textDocument.uri;
         return this.api.withSourceFile(uri, async (project, sourceFile) => {
-            const documentText = this.getDocumentText(uri);
-            if (documentText !== undefined && documentText !== sourceFile.originalText) {
-                // TS7's snapshot is ahead of or behind what the response was computed for
-                if (failOnStaleSnapshot) {
-                    throw new Error("TypeScript's snapshot doesn't match the document");
-                }
-                return undefined;
+            return this.withIdentifierInProject(
+                params,
+                project,
+                sourceFile,
+                feature,
+                fn,
+                failOnStaleSnapshot
+            );
+        });
+    }
+
+    private async withIdentifiers<T>(
+        params: TextDocumentPositionParams,
+        feature: tsAst.SpanMapFeature,
+        fn: (ctx: RequestContext, identifier: tsAst.Identifier) => Promise<T | undefined>
+    ): Promise<T[] | undefined> {
+        const uri = params.textDocument.uri;
+        const fullResult = await this.api.withAllProjectsForFile(
+            uri,
+            async (defaultProject, otherProjects) => {
+                return crossProjectResults(defaultProject, otherProjects, async (project) => {
+                    const sourceFile = await project.program.getSourceFile({ uri });
+                    if (!sourceFile) {
+                        return null;
+                    }
+                    const result = await this.withIdentifierInProject(
+                        params,
+                        project,
+                        sourceFile,
+                        feature,
+                        fn
+                    );
+                    return result === undefined ? null : [result];
+                });
             }
-            const ctx: RequestContext = { project, mapper: new TsApiLocationMapper(this.ast) };
-            const offset = ctx.mapper.toOriginalOffset(sourceFile, params.position);
-            for (const virtualOffset of ctx.mapper.toVirtualOffsets(sourceFile, offset, feature)) {
-                const token = this.ast.getTouchingToken(sourceFile, virtualOffset);
-                if (token && this.ast.isIdentifier(token)) {
-                    return fn(ctx, token);
-                }
+        );
+        return fullResult ?? undefined;
+    }
+
+    private async withIdentifierInProject<T>(
+        params: TextDocumentPositionParams,
+        project: tsApiAsync.Project,
+        sourceFile: tsAst.SourceFile,
+        feature: tsAst.SpanMapFeature,
+        fn: (ctx: RequestContext, identifier: tsAst.Identifier) => Promise<T | undefined>,
+        failOnStaleSnapshot = false
+    ): Promise<T | undefined> {
+        const documentText = this.getDocumentText(params.textDocument.uri);
+        if (documentText !== undefined && documentText !== sourceFile.originalText) {
+            // TS7's snapshot is ahead of or behind what the response was computed for
+            if (failOnStaleSnapshot) {
+                throw new Error("TypeScript's snapshot doesn't match the document");
             }
             return undefined;
-        });
+        }
+        const ctx: RequestContext = { project, mapper: new TsApiLocationMapper(this.ast) };
+        const offset = ctx.mapper.toOriginalOffset(sourceFile, params.position);
+        for (const virtualOffset of ctx.mapper.toVirtualOffsets(sourceFile, offset, feature)) {
+            const token = this.ast.getTouchingToken(sourceFile, virtualOffset);
+            if (token && this.ast.isIdentifier(token)) {
+                return fn(ctx, token);
+            }
+        }
+        return undefined;
     }
 
     /** The subscription `identifier` (a `$store` usage) refers to */

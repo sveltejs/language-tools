@@ -60,7 +60,7 @@ export async function findComponentReferences(
                             return null;
                         }
                         if (seen) {
-                            const key = ref.path + "-" + resolved.pos + '-' + resolved.end;
+                            const key = ref.path + '-' + resolved.pos + '-' + resolved.end;
                             if (!trackNewInSet(seen, key)) {
                                 return null;
                             }
