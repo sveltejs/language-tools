@@ -225,18 +225,22 @@ export function activateSvelteLanguageServer(
 
     const rootPath = workspace.workspaceFolders?.[0]?.uri.fsPath;
 
-    const { lsPath, serverRuntime, runExecArgv, debugArgs, port } = getLanguageServerLaunchConfig(
-        {
-            'ls-path': runtimeConfig.get<string>('ls-path'),
-            runtime: runtimeConfig.get<string>('runtime'),
-            'runtime-args': runtimeConfig.get<string[]>('runtime-args'),
-            port: runtimeConfig.get<number>('port')
-        },
-        workspace.isTrusted,
-        rootPath,
-        add_experimental_strip_types_flag
-    );
-    const serverModule = require.resolve(lsPath || 'svelte-language-server/bin/server.js');
+    const { lsPath, lsPathWarning, serverRuntime, runExecArgv, debugArgs, port } =
+        getLanguageServerLaunchConfig(
+            {
+                'ls-path': runtimeConfig.get<string>('ls-path'),
+                runtime: runtimeConfig.get<string>('runtime'),
+                'runtime-args': runtimeConfig.get<string[]>('runtime-args'),
+                port: runtimeConfig.get<number>('port')
+            },
+            workspace.isTrusted,
+            rootPath,
+            add_experimental_strip_types_flag
+        );
+    if (lsPathWarning) {
+        window.showWarningMessage(lsPathWarning);
+    }
+    const serverModule = lsPath ?? require.resolve('svelte-language-server/bin/server.js');
     console.log('Loading server from ', serverModule);
     if (port >= 0) {
         console.log('setting port to', port);

@@ -16,15 +16,10 @@ export function getLanguageServerLaunchConfig(
     // The server path, the runtime, its arguments and the inspector port are only taken from the
     // settings in a trusted workspace. Otherwise the bundled server runs on VS Code's own Node
     // without any extras.
-    const configuredLsPath = settings['ls-path'];
-    let lsPath: string | undefined;
-    if (isTrusted && configuredLsPath?.trim()) {
-        if (path.isAbsolute(configuredLsPath)) {
-            lsPath = configuredLsPath;
-        } else if (rootPath) {
-            lsPath = path.join(rootPath, configuredLsPath);
-        }
-    }
+    const { lsPath, lsPathWarning } = resolveLsPath(
+        isTrusted ? settings['ls-path'] : undefined,
+        rootPath
+    );
     const serverRuntime = isTrusted && settings.runtime ? settings.runtime : undefined;
 
     const runExecArgv: string[] = [];
@@ -51,5 +46,29 @@ export function getLanguageServerLaunchConfig(
     }
     debugArgs.push(...runExecArgv);
 
-    return { lsPath, serverRuntime, runExecArgv, debugArgs, port };
+    return { lsPath, lsPathWarning, serverRuntime, runExecArgv, debugArgs, port };
+}
+
+function resolveLsPath(configuredPath: string | undefined, rootPath: string | undefined) {
+    if (!configuredPath?.trim()) {
+        return {};
+    }
+
+    let candidate = configuredPath;
+    if (!path.isAbsolute(candidate)) {
+        if (!rootPath) {
+            return {
+                lsPathWarning: `Cannot resolve the relative svelte.language-server.ls-path "${candidate}" without an open workspace folder. Using the bundled Svelte language server.`
+            };
+        }
+        candidate = path.join(rootPath, candidate);
+    }
+
+    try {
+        return { lsPath: require.resolve(candidate) };
+    } catch {
+        return {
+            lsPathWarning: `Cannot resolve svelte.language-server.ls-path at "${candidate}". Using the bundled Svelte language server.`
+        };
+    }
 }
