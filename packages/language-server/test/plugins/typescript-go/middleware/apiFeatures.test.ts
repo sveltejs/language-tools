@@ -430,6 +430,29 @@ describe('TS7 features through the API connection', function () {
                 ]
             );
         });
+
+        it('find cross project component references', async () => {
+            const plugin = new TypeScriptGoPlugin(api, services.lsConfigManager);
+            const componentPath = 'componentRef/Component.svelte';
+            const uri = uriOf(componentPath);
+            services.docManager.openClientDocument({
+                uri,
+                text: textOf(componentPath)
+            });
+            const crossProjectRefPath = 'crossProject/Ref.svelte';
+            const crossProjectRefUri = uriOf(crossProjectRefPath);
+            services.docManager.openClientDocument({
+                uri: crossProjectRefUri,
+                text: textOf(crossProjectRefPath)
+            });
+
+            const locations = await plugin.fileReferences(uri);
+
+            assert.deepStrictEqual(
+                locations?.filter((v) => v.uri === crossProjectRefUri),
+                [Location.create(crossProjectRefUri, Range.create(1, 27, 1, 59))]
+            );
+        });
     });
 
     describe('component prop prepareRename', () => {
@@ -441,6 +464,34 @@ describe('TS7 features through the API connection', function () {
             const range = rangeOf('ClassComponentUser.svelte', 'name="name"', 0, 0, 'name'.length);
             assert.deepStrictEqual(raw, { range, placeholder: '"name"' });
             assert.deepStrictEqual(result, { range, placeholder: 'name' });
+        });
+    });
+
+    describe('file references', () => {
+        it('find cross project file references', async () => {
+            const plugin = new TypeScriptGoPlugin(api, services.lsConfigManager);
+            const componentPath = 'componentRef/Component.svelte';
+            const uri = uriOf(componentPath);
+            services.docManager.openClientDocument({
+                uri,
+                text: textOf(componentPath)
+            });
+            const crossProjectRefPath = 'crossProject/Ref.svelte';
+            const crossProjectRefUri = uriOf(crossProjectRefPath);
+            services.docManager.openClientDocument({
+                uri: crossProjectRefUri,
+                text: textOf(crossProjectRefPath)
+            });
+            const document = services.docManager.get(uri)!;
+
+            const lens = CodeLens.create(Range.create(0, 0, 0, 1));
+            const resolved = await plugin.resolveCodeLens(document, lens);
+            const locations = resolved.command?.arguments?.[2] as Location[];
+
+            assert.deepStrictEqual(
+                locations.filter((v) => v.uri === crossProjectRefUri),
+                [Location.create(crossProjectRefUri, Range.create(4, 1, 4, 10))]
+            );
         });
     });
 });

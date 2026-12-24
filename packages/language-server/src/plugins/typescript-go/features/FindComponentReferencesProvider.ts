@@ -3,7 +3,8 @@ import { Location } from 'vscode-languageserver-types';
 import { isNotNullOrUndefined, pathToUrl } from '../../../utils';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
 import { TsApiService } from '../TsApiService';
-import type { tsAst } from '../types';
+import type { tsApiAsync, tsAst } from '../types';
+import { crossProjectResults, trackNewInSet } from '../utils';
 
 export async function findComponentReferences(
     tsApiService: TsApiService,
@@ -12,14 +13,23 @@ export async function findComponentReferences(
     cancellationToken?: CancellationToken
 ): Promise<Location[] | null> {
     const ast = tsApiService.astModule;
-    const result = await tsApiService.withSourceFile(uri, async (project, file) => {
+
+    const loadProjectResult = async (
+        project: tsApiAsync.Project,
+        seen?: Set<string> | undefined
+    ) => {
         if (cancellationToken?.isCancellationRequested) {
+            return null;
+        }
+        const file = await project.program.getSourceFile({ uri });
+        if (!file) {
             return null;
         }
         const node = findDefinitionNode(ast, file);
         if (!node) {
             return null;
         }
+
         const refs = await project.languageService.getReferencedSymbolsForNode(
             node,
             node.getStart()
@@ -48,6 +58,12 @@ export async function findComponentReferences(
                     ref.resolve().then((resolved) => {
                         if (!resolved || isDeclarationOfSymbol(ast, declarations, resolved)) {
                             return null;
+                        }
+                        if (seen) {
+                            const key = ref.path + "-" + resolved.pos + '-' + resolved.end;
+                            if (!trackNewInSet(seen, key)) {
+                                return null;
+                            }
                         }
                         const sourceFile = resolved.getSourceFile();
                         // Undefined for references in generated code (e.g. svelte2tsx's hidden helpers), which
@@ -85,7 +101,15 @@ export async function findComponentReferences(
         return (await waitWithCancellation(locationPromises, cancellationToken)).filter(
             isNotNullOrUndefined
         );
-    });
+    };
+
+    const result = await tsApiService.withAllProjectsForFile(
+        uri,
+        async (defaultProject, otherProjects) => {
+            return crossProjectResults(defaultProject, otherProjects, loadProjectResult);
+        }
+    );
+
     return result ?? null;
 }
 

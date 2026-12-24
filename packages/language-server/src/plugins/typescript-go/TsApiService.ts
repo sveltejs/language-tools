@@ -89,6 +89,31 @@ export class TsApiService {
         });
     }
 
+    async withAllProjectsForFile<T>(
+        uri: string,
+        fn: (defaultProject: tsApiAsync.Project, otherProjects: tsApiAsync.Project[]) => Promise<T>
+    ): Promise<T | undefined> {
+        return this.withSnapshot(async (snapshot) => {
+            const identifier = { uri };
+            const defaultProject = await snapshot.getDefaultProjectForFile(identifier);
+            if (!defaultProject) {
+                return undefined;
+            }
+
+            const allProjects = snapshot.getProjects().filter((p) => p !== defaultProject);
+            const fileExistentChecks = await Promise.all(
+                allProjects.map((p) =>
+                    p.program.getSourceFileMetadata(identifier).then((meta) => [!!meta, p] as const)
+                )
+            );
+            const projectsWithFile = fileExistentChecks
+                .filter(([hasFile]) => hasFile)
+                .map(([, p]) => p);
+
+            return fn(defaultProject, projectsWithFile);
+        });
+    }
+
     /**
      * The tsconfig of the file's default project, `undefined` if no tsconfig contains the file.
      * Like `didOpen`, the API session opens the file first, which finds and loads its project even
@@ -151,5 +176,9 @@ export class TsApiService {
         return this.configManager.getClientTsUserConfig(
             sourceFile.scriptKind == this.astModule.ScriptKind.TS ? 'typescript' : 'javascript'
         );
+    }
+
+    getCanonicalFileName(fileName: string): string {
+        return this.tsApi.getCanonicalFileName(fileName);
     }
 }

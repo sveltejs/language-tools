@@ -35,3 +35,29 @@ export async function resolveModuleSpecifiers(
             : []
     );
 }
+
+export function trackNewInSet<T>(seen: Set<T>, id: T): boolean {
+    const sizeBefore = seen.size;
+    seen.add(id);
+    return seen.size > sizeBefore;
+}
+
+export async function crossProjectResults<T>(
+    defaultProject: tsApiAsync.Project,
+    otherProjects: tsApiAsync.Project[],
+    loadProjectResult: (project: tsApiAsync.Project, seen?: Set<string>) => Promise<T[] | null>
+) {
+    if (!otherProjects.length) {
+        return await loadProjectResult(defaultProject);
+    }
+    const seen = new Set<string>();
+    const results = (await loadProjectResult(defaultProject, seen)) ?? [];
+
+    for (const proj of otherProjects) {
+        const projectResult = await loadProjectResult(proj, seen);
+        if (projectResult) {
+            results.push(...projectResult);
+        }
+    }
+    return results.length ? results : undefined;
+}

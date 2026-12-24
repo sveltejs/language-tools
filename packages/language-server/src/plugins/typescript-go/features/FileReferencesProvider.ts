@@ -1,9 +1,10 @@
 import { Location } from 'vscode-languageserver-types';
-import { filterAsync, pathToUrl, urlToPath } from '../../../utils';
+import { filterAsync, normalizePath, pathToUrl, urlToPath } from '../../../utils';
 import { FileReferencesProvider } from '../../interfaces';
 import { TsApiLocationMapper } from '../TsApiLocationMapper';
 import { TsApiService } from '../TsApiService';
-import { resolveModuleSpecifiers } from '../utils';
+import { crossProjectResults, resolveModuleSpecifiers, trackNewInSet } from '../utils';
+import { tsApiAsync } from '../types';
 
 /**
  * "Find File References" in content mapper mode: the import specifiers that resolve to the file,
@@ -21,9 +22,12 @@ export class TsGoFileReferencesProvider implements FileReferencesProvider {
             return null;
         }
         const ast = this.tsApiService.astModule;
-        const result = await this.tsApiService.withProject(uri, async (project) => {
+        const normalize = (path: string) =>
+            this.tsApiService.getCanonicalFileName(normalizePath(path));
+        const target = normalize(targetPath);
+
+        const loadProjectResult = async (project: tsApiAsync.Project, seen?: Set<string>) => {
             const program = project.program;
-            const target = normalize(targetPath);
             const mapper = new TsApiLocationMapper(ast);
             const locations: Location[] = [];
 
@@ -45,9 +49,14 @@ export class TsGoFileReferencesProvider implements FileReferencesProvider {
             );
             await Promise.all(
                 fileNames.map(async (fileName) => {
-                    if (normalize(fileName) === target) {
+                    const normalizePath = normalize(fileName);
+                    if (normalizePath === target) {
                         return;
                     }
+                    if (seen && !trackNewInSet(seen, normalizePath)) {
+                        return;
+                    }
+
                     const sourceFile = await program.getSourceFile(fileName);
                     if (!sourceFile) {
                         return;
@@ -79,12 +88,15 @@ export class TsGoFileReferencesProvider implements FileReferencesProvider {
                     a.range.start.line - b.range.start.line ||
                     a.range.start.character - b.range.start.character
             );
-        });
+        };
+
+        const result = await this.tsApiService.withAllProjectsForFile(
+            uri,
+            async (defaultProject, otherProjects) => {
+                return crossProjectResults(defaultProject, otherProjects, loadProjectResult);
+            }
+        );
+
         return result ?? null;
     }
-}
-
-function normalize(fileName: string) {
-    const forward = fileName.replace(/\\/g, '/');
-    return process.platform === 'win32' ? forward.toLowerCase() : forward;
 }
