@@ -29,5 +29,5 @@ Left as they are (uncommon, mostly Svelte 4 syntax); TS7 reports them differentl
 -   Transitions: for an overloaded transition function, the last overload decides whether svelte2tsx passes the third argument; a function that narrows the options type (`{ direction: 'in' }`) is an error under any directive, because svelte2tsx passes Svelte's declared `{ direction: 'in' | 'out' | 'both' }`.
 -   Transitions without params (`<div in:fade />`) for a function that requires three parameters: TS7 reports "Expected 3 arguments, but got 2." (2554), which TS6 filtered.
 -   `$:` comma lists: whether an operand is a `let` is decided by name against the component's top-level `let`s, so a block-local `let` in `$: { ... }` still gets 2695, and a block-local `const` that shadows a top-level `let` doesn't.
--   `$:` comma lists in parentheses or nested (`$: (a, b, update())`): TS7 reports 2695 for their operands, which TS6 filtered.
+-   Comma expressions nested inside an operand of a `$:` comma list can still report 2695 for dependencies that TS6 filtered.
 -   Template `<!-- @ts-ignore -->` / `<!-- @ts-expect-error -->` are line-based (see `fixtures/template-ts-directives.v5/README.md`): with two elements on the next line, they cover both.
