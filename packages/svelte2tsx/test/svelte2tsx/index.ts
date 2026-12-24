@@ -18,6 +18,23 @@ describe('svelte2tsx', () => {
         'ts'
     );
 
+    it('ignores component documentation that would close the generated JSDoc', () => {
+        const convert = (comments: string) =>
+            svelte2tsx(`${comments}<p>Example</p>`, { isTsFile: true }).code;
+        const valid = '<!-- @component Use /* to start a comment -->';
+        const documented = convert(valid);
+        assert.ok(documented.includes('/** Use /* to start a comment */'));
+
+        for (const invalid of [
+            '<!-- @component /* one */ and /* two */ -->',
+            '<!-- /**\n * @component Example\n */ -->',
+            '<!-- *@component/ -->'
+        ]) {
+            assert.strictEqual(convert(invalid), convert(''));
+            assert.strictEqual(convert(valid + invalid), documented);
+        }
+    });
+
     it('keeps the order of shimPaths and leaves the array as it is', () => {
         const shimPaths = ['/shims/a.d.ts', '/shims/b.d.ts', '/shims/c.d.ts'];
         const references = () =>

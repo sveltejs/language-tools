@@ -1,0 +1,18 @@
+[
+    {
+        "range": { "start": { "line": 5, "character": 6 }, "end": { "line": 5, "character": 11 } },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:click' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    },
+    {
+        "range": { "start": { "line": 5, "character": 15 }, "end": { "line": 5, "character": 19 } },
+        "severity": 4,
+        "source": "ts",
+        "message": "'on:click' is deprecated.",
+        "code": 6385,
+        "tags": [2]
+    }
+]

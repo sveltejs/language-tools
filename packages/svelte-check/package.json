@@ -58,7 +58,7 @@
         "rollup": "3.30.0",
         "rollup-plugin-cleanup": "^3.2.0",
         "rollup-plugin-copy": "^3.5.0",
-        "svelte": "^5.57.0",
+        "svelte": "^5.62.0",
         "svelte-language-server": "workspace:*",
         "svelte2tsx": "workspace:*",
         "typescript": "^6.0.3",
