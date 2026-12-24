@@ -96,7 +96,8 @@ export class SvelteDocument {
     async getCompiledWith(options: CompileOptions = {}): Promise<SvelteCompileResult> {
         return this.parent.compiler.compile((await this.getTranspiled()).getText(), {
             ...options,
-            filename: this.getFilePath()
+            // empty string filePath will cause an error while the compiler is building the component name
+            filename: this.getFilePath() || undefined
         });
     }
 }
