@@ -1,5 +1,11 @@
 # @sveltejs/load-config
 
+## 0.2.5
+
+### Patch Changes
+
+-   fix: respect `traverse` regardless of lookup order and share config evaluation across sibling directories ([#3345](https://github.com/sveltejs/language-tools/pull/3345))
+
 ## 0.2.4
 
 ### Patch Changes

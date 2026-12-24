@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.8.3
+
+### Patch Changes
+
+-   fix: keep checking all project files in `svelte-check` above the editor size limit ([#3360](https://github.com/sveltejs/language-tools/pull/3360))
+
+-   fix: ignore `@component` comments containing `*/` so they don't hide unrelated type errors ([#3310](https://github.com/sveltejs/language-tools/pull/3310))
+
 ## 4.8.2
 
 ### Patch Changes
