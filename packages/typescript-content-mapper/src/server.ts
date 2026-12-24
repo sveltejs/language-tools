@@ -94,6 +94,7 @@ function startServer() {
     connection.onRequest('transform', async (v: TransformParams): Promise<TransformResult> => {
         const { fileName, content } = v;
         let context: ProjectContext | undefined;
+        let diagnostic: MapperDiagnostic | undefined;
 
         try {
             const project = projects.get(v.projectHandle);
@@ -116,8 +117,7 @@ function startServer() {
                 filename: fileName,
                 isTsFile: 'infer',
                 mode,
-                // Editors recover incomplete templates, but svelte-check and declaration emit
-                // report the parse error instead.
+                // Only editors need the recovered code. svelte-check and declaration emit skip it.
                 emitOnTemplateError:
                     mode === 'ts' &&
                     process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR !== 'false',
@@ -145,11 +145,26 @@ function startServer() {
             if (cached) {
                 return cached;
             }
-            const res = await svelte2tsx(content, {
+            const transformOptions = {
                 ...options,
                 typescript: await context.getTypeScript(),
                 parse: compiler.parse
-            });
+            };
+            // TypeScript doesn't distinguish editors from CLI checks. Parse strictly first so
+            // checks see the error even when we can recover the template for editor features.
+            let res: SvelteCompiledToTsx;
+            try {
+                res = await svelte2tsx(content, {
+                    ...transformOptions,
+                    emitOnTemplateError: false
+                });
+            } catch (error: any) {
+                if (!options.emitOnTemplateError || error?.start == null) {
+                    throw error;
+                }
+                diagnostic = toDiagnostic(content, error);
+                res = await svelte2tsx(content, transformOptions);
+            }
             // invalid segments or directives that svelte2tsx dropped (a bug), the rest still works
             const spanMapIssues: string[] | undefined = (res as any).spanMapIssues;
             if (spanMapIssues) {
@@ -161,7 +176,7 @@ function startServer() {
                 extension: res.isTsFile ? '.ts' : '.js',
                 mappings: res.spanMappings ?? [],
                 diagnosticDirectives: res.diagnosticDirectives,
-                diagnostics: []
+                diagnostics: diagnostic ? [diagnostic] : []
             };
             // Not a result that warned: a cached one would not warn again
             if (!spanMapIssues) {
@@ -191,14 +206,6 @@ function startServer() {
                 isTs(scriptTags.module?.attributes?.lang)
                     ? '.ts'
                     : '.js';
-            const start = error.start != null ? offsetAt(content, error.start) : 0;
-            const diagnostic: MapperDiagnostic = {
-                messageText: (error as Error).message,
-                start,
-                length: error.end != null ? Math.max(0, offsetAt(content, error.end) - start) : 0,
-                code: -1
-            };
-
             const script = scriptTags.instance ?? scriptTags.module;
             const length = script ? script.content.end - script.content.start : 0;
             return {
@@ -218,7 +225,7 @@ function startServer() {
                               ]
                           }
                         : undefined,
-                diagnostics: [diagnostic]
+                diagnostics: [diagnostic ?? toDiagnostic(content, error)]
             };
         }
     });
@@ -417,6 +424,16 @@ function getAccessors(options: SvelteCompilerOptions, fileName: string): boolean
         }
     }
     return customElement == null ? undefined : !!customElement;
+}
+
+function toDiagnostic(content: string, error: any): MapperDiagnostic {
+    const start = offsetAt(content, error.start);
+    return {
+        messageText: error.message,
+        start,
+        length: error.end != null ? Math.max(0, offsetAt(content, error.end) - start) : 0,
+        code: -1
+    };
 }
 
 function offsetAt(text: string, pos: { line?: number; column?: number }): number {
