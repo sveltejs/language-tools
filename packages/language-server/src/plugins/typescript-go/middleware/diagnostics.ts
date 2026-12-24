@@ -66,7 +66,10 @@ export function transformDiagnostics(
     // over it (like TS6, only the parse error counts). Directives don't cover suggestions, so the
     // "unused" hints (template usages are unknown) are dropped here. The parse error itself is
     // already reported by the Svelte plugin (svelte compiler diagnostics), so drop the duplicate, too.
-    const mapperParseFailed = items.some((d) => d.source === MAPPER_DIAGNOSTIC_SOURCE);
+    // Only -1 means script-only fallback. With -2 the mapper recovered the template.
+    const mapperParseFailed = items.some(
+        (d) => d.source === MAPPER_DIAGNOSTIC_SOURCE && d.code === -1
+    );
 
     const result: Diagnostic[] = [];
     for (const diagnostic of items) {

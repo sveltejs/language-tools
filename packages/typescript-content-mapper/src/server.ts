@@ -116,8 +116,7 @@ function startServer() {
                 filename: fileName,
                 isTsFile: 'infer',
                 mode,
-                // Editors recover incomplete templates, but svelte-check and declaration emit
-                // report the parse error instead.
+                // Keep template mappings for editors unless recovery was explicitly disabled.
                 emitOnTemplateError:
                     mode === 'ts' &&
                     process.env.SVELTE_TS_CONTENT_MAPPER_EMIT_ON_TEMPLATE_ERROR !== 'false',
@@ -145,10 +144,29 @@ function startServer() {
             if (cached) {
                 return cached;
             }
+            const diagnostics: MapperDiagnostic[] = [];
+            // -2 distinguishes a recovered template from the script-only fallback (-1),
+            // so the language server knows that template usages are still available.
+            function onRecoverableError(error: { message: string; position: [number, number] }) {
+                const [start, end] = error.position;
+                diagnostics.push({
+                    messageText: error.message,
+                    start,
+                    length: end - start,
+                    code: -2
+                });
+            }
             const res = await svelte2tsx(content, {
                 ...options,
                 typescript: await context.getTypeScript(),
-                parse: compiler.parse
+                // Older project compilers ignore the callback.
+                parse: (source: string, opts?: object) =>
+                    compiler.parse(
+                        source,
+                        opts && 'loose' in opts && opts.loose
+                            ? { ...opts, onRecoverableError }
+                            : opts
+                    )
             });
             // invalid segments or directives that svelte2tsx dropped (a bug), the rest still works
             const spanMapIssues: string[] | undefined = (res as any).spanMapIssues;
@@ -161,7 +179,7 @@ function startServer() {
                 extension: res.isTsFile ? '.ts' : '.js',
                 mappings: res.spanMappings ?? [],
                 diagnosticDirectives: res.diagnosticDirectives,
-                diagnostics: []
+                diagnostics
             };
             // Not a result that warned: a cached one would not warn again
             if (!spanMapIssues) {

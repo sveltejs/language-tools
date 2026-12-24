@@ -374,6 +374,9 @@ importers:
       '@types/node':
         specifier: ^18.0.0
         version: 18.19.46
+      svelte:
+        specifier: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d
+        version: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d
 
   packages/typescript-plugin:
     dependencies:
@@ -1340,6 +1343,10 @@ packages:
     resolution: {integrity: sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==}
     engines: {node: '>=18'}
 
+  devalue@6.0.4:
+    resolution: {integrity: sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==}
+    engines: {node: '>=18'}
+
   diff@4.0.4:
     resolution: {integrity: sha512-X07nttJQkwkfKfvTPG/KSnE2OMdcUCao6+eXF3wmnIQRn2aPAHH3VxDbDOdegkd6JbPsXqShpvEOHfAT+nCNwQ==}
     engines: {node: '>=0.3.1'}
@@ -1976,6 +1983,11 @@ packages:
 
   svelte@5.63.0:
     resolution: {integrity: sha512-tCXMsu5zRW6DY8VEoHUhC+FQrrq9zNWW0/TijEaP4RJVYildSl2M5MwWtYyE+NPBS45/sI571jeT6OGDH5Ts5Q==}
+    engines: {node: '>=18'}
+
+  svelte@https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d:
+    resolution: {integrity: sha512-u4Qasa7IVprcnKdZDXJmeYhFPGMiQhzvc5iC6AtW+UizlhqrPEb2hEJl06jBp5Xn1ydFA/BPzU4NUZhijkcmZA==, tarball: https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d}
+    version: 5.63.0
     engines: {node: '>=18'}
 
   textmate-grammar-test@0.6.0:
@@ -3004,6 +3016,8 @@ snapshots:
 
   devalue@6.0.4: {}
 
+  devalue@6.0.4: {}
+
   diff@4.0.4: {}
 
   diff@5.2.2: {}
@@ -3634,6 +3648,25 @@ snapshots:
   supports-preserve-symlinks-flag@1.0.0: {}
 
   svelte@5.63.0:
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      '@jridgewell/sourcemap-codec': 1.6.0
+      '@sveltejs/acorn-typescript': 1.0.13(acorn@8.19.2)
+      '@types/estree': 1.0.11
+      acorn: 8.19.2
+      aria-query: 5.3.1
+      axobject-query: 4.1.0
+      devalue: 6.0.4
+      esm-env: 1.2.2
+      esrap: 2.4.2
+      is-reference: 3.0.3
+      locate-character: 3.0.0
+      magic-string: 0.30.11
+      zimmerframe: 1.1.5
+    transitivePeerDependencies:
+      - '@typescript-eslint/types'
+
+  svelte@https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d:
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0

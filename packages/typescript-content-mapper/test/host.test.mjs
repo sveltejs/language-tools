@@ -20,7 +20,7 @@ const typescript7 = fs.realpathSync(
 const svelte = fs.realpathSync(path.dirname(fromSvelte2tsx.resolve('svelte/package.json')));
 
 /** A TS7-only project with the mapper (this package) registered, `mapper` is the registration */
-function createHostProject(mapper) {
+function createHostProject(mapper, svelteDir = svelte) {
     const dir = createProject(
         {},
         {
@@ -44,17 +44,16 @@ function createHostProject(mapper) {
     const nodeModules = path.join(dir, 'node_modules');
     fs.mkdirSync(path.join(nodeModules, '@sveltejs'), { recursive: true });
     fs.symlinkSync(typescript7, path.join(nodeModules, 'typescript'));
-    fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
+    fs.symlinkSync(svelteDir, path.join(nodeModules, 'svelte'));
     fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
     return dir;
 }
 
-describe('with TypeScript 7', () => {
-    it("checks Svelte files with a registration without `extensions` (the manifest's default)", () => {
-        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
-        let output = '';
-        try {
-            execFileSync(
+function runTsc(dir) {
+    try {
+        return {
+            ok: true,
+            output: execFileSync(
                 process.execPath,
                 [
                     path.join(typescript7, 'bin', 'tsc'),
@@ -68,11 +67,29 @@ describe('with TypeScript 7', () => {
                     encoding: 'utf-8',
                     env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
                 }
-            );
-        } catch (error) {
-            output = error.stdout;
-        }
-        assert.match(output, /src\/App\.svelte\(2,9\): error TS2322/);
+            )
+        };
+    } catch (error) {
+        return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
+    }
+}
+
+describe('with TypeScript 7', () => {
+    it("checks Svelte files with a registration without `extensions` (the manifest's default)", () => {
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' });
+        assert.match(runTsc(dir).output, /src\/App\.svelte\(2,9\): error TS2322/);
+    });
+
+    it('reports recoverable template errors by default', () => {
+        const preview = path.dirname(createRequire(import.meta.url).resolve('svelte/package.json'));
+        const dir = createHostProject({ package: '@sveltejs/ts-content-mapper' }, preview);
+        writeFile(path.join(dir, 'src', 'App.svelte'), '<div>{#if a}</div>');
+        const { ok, output } = runTsc(dir);
+        assert.equal(ok, false);
+        assert.match(
+            output,
+            /src\/App\.svelte\(1,13\): error svelte-2: `<\/div>` attempted to close/
+        );
     });
 
     it('gives custom elements accessors with `customElement` as a function of the file name', () => {
@@ -953,31 +970,6 @@ describe('with TypeScript 7: isolatedDeclarations', () => {
         fs.symlinkSync(svelte, path.join(nodeModules, 'svelte'));
         fs.symlinkSync(mapperDir, path.join(nodeModules, '@sveltejs', 'ts-content-mapper'));
         return dir;
-    }
-
-    function runTsc(dir) {
-        try {
-            return {
-                ok: true,
-                output: execFileSync(
-                    process.execPath,
-                    [
-                        path.join(typescript7, 'bin', 'tsc'),
-                        '-p',
-                        dir,
-                        '--runExternalCode',
-                        '--pretty',
-                        'false'
-                    ],
-                    {
-                        encoding: 'utf-8',
-                        env: { ...process.env, SVELTE_CONTENT_MAPPER_TYPESCRIPT: '' }
-                    }
-                )
-            };
-        } catch (error) {
-            return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}` };
-        }
     }
 
     it('checks Svelte components with statically knowable types without isolatedDeclarations errors', () => {

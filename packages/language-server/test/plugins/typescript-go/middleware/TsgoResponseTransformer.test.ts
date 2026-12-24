@@ -164,6 +164,20 @@ describe('TsgoResponseTransformer', () => {
             assert.deepStrictEqual(items, [typeError]);
         });
 
+        it('drops the duplicate parse error but keeps unused hints after template recovery', async () => {
+            const content = '<script>let unused = 1;</script><div>';
+            const unused = diag(
+                [0, 12, 0, 18],
+                6133,
+                "'unused' is declared but its value is never read."
+            );
+            const items = await transformDiagnostics(content, [
+                diag([0, 32, 0, 33], -2, '`<div>` was left open', { source: 'svelte' }),
+                unused
+            ]);
+            assert.deepStrictEqual(items, [unused]);
+        });
+
         describe('virtual code diagnostic (18080)', () => {
             // What the TS7 API placed (see apiFeatures.test.ts for that part)
             const relocated = diag(

@@ -40,6 +40,7 @@
         "vscode-jsonrpc": "^8.2.0"
     },
     "devDependencies": {
-        "@types/node": "^18.0.0"
+        "@types/node": "^18.0.0",
+        "svelte": "https://pkg.svelte.dev/svelte/c/e556de4427a32c7abddb84c3a93da59e2d62bb3d"
     }
 }
