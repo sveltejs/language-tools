@@ -709,7 +709,7 @@ async function testWatchMode() {
         tsconfig: simpleTsconfig,
         files: {
             'Counter.svelte':
-                '<script lang="ts">\n\timport { initial } from "./values";\n\tlet count: number = initial;\n</script>\n\n<button onclick={() => count++}>{count}</button>\n',
+                '<script lang="ts">\n\timport { initial } from "./values";\n\tconst count: number = initial;\n</script>\n\n<p>{count}</p>\n',
             // 7006 with `strict`
             'values.ts':
                 'export const initial: number = 0;\nexport function double(x) { return x * 2; }\n'
@@ -754,7 +754,7 @@ async function testWatchMode() {
             change: () =>
                 write(
                     'Counter.svelte',
-                    '<script lang="ts">\n\timport { initial } from "./values";\n\tlet count: number = Number(initial);\n</script>\n\n<img src="y.png" />\n<button onclick={() => count++}>{count}</button>\n'
+                    '<script lang="ts">\n\timport { initial } from "./values";\n\tconst count: number = Number(initial);\n</script>\n\n<img src="y.png" />\n<p>{count}</p>\n'
                 ),
             expected: [
                 'Broken.svelte 2322 ERROR',
@@ -1230,7 +1230,7 @@ async function main() {
                         // the config above
                         'c/tsconfig.json': project,
                         'c/Legacy.svelte': legacyComponent,
-                        // b: the warning; c: the runes mode error, which ends the compilation
+                        // b reports the warnings, c the runes mode error that ends the compilation
                         'shared/Shared.svelte': legacyComponent + '<img src="x.png" />\n',
                         // the same warning in both: reported once
                         'shared/Image.svelte': '<img src="x.png" />\n'
@@ -1238,10 +1238,13 @@ async function main() {
                 })
             ),
             [
+                'b/Legacy.svelte legacy_mode_deprecated WARNING',
                 'c/Legacy.svelte legacy_export_invalid ERROR',
                 'shared/Image.svelte a11y_missing_attribute WARNING',
+                'shared/Image.svelte legacy_mode_deprecated WARNING',
                 'shared/Shared.svelte a11y_missing_attribute WARNING',
-                'shared/Shared.svelte legacy_export_invalid ERROR'
+                'shared/Shared.svelte legacy_export_invalid ERROR',
+                'shared/Shared.svelte legacy_mode_deprecated WARNING'
             ]
         );
     });
@@ -1249,7 +1252,7 @@ async function main() {
         const files = {
             'svelte.config.js': 'export default {};\n',
             'custom.config.js':
-                "export default {\n\tcompilerOptions: {\n\t\taccessors: true,\n\t\twarningFilter: (warning) =>\n\t\t\t!['a11y_missing_attribute', 'options_deprecated_accessors'].includes(warning.code)\n\t}\n};\n",
+                "export default {\n\tcompilerOptions: {\n\t\taccessors: true,\n\t\twarningFilter: (warning) =>\n\t\t\t!['a11y_missing_attribute', 'legacy_mode_deprecated', 'options_deprecated_accessors'].includes(warning.code)\n\t}\n};\n",
             // with `accessors`, `foo` is a `number` property of the component instance, else `any`
             'Child.svelte':
                 '<script lang="ts">\n\texport let foo: number = 1;\n</script>\n\n<img src="x.png" />\n<p>{foo}</p>\n',
@@ -1258,7 +1261,8 @@ async function main() {
         };
         return [
             ...expectEntries(runSvelteCheck(createWorkspace({ tsconfig: simpleTsconfig, files })), [
-                'Child.svelte a11y_missing_attribute WARNING'
+                'Child.svelte a11y_missing_attribute WARNING',
+                'Child.svelte legacy_mode_deprecated WARNING'
             ]),
             ...expectEntries(
                 runSvelteCheck(createWorkspace({ tsconfig: simpleTsconfig, files }), {
@@ -1271,7 +1275,7 @@ async function main() {
 
     // Accessor types exercise the content mapper; runes and warningFilter exercise Svelte diagnostics.
     const accessorsConfig =
-        "export default { compilerOptions: { runes: false, accessors: true, warningFilter: (warning) => !['a11y_missing_attribute', 'options_deprecated_accessors'].includes(warning.code) } };\n";
+        "export default { compilerOptions: { runes: false, accessors: true, warningFilter: (warning) => !['a11y_missing_attribute', 'legacy_mode_deprecated', 'options_deprecated_accessors'].includes(warning.code) } };\n";
     const accessorFiles = {
         'Child.svelte':
             '<script lang="ts">\n\texport let foo: number = 1;\n</script>\n\n<img src="x.png" />\n<p>{foo}</p>\n',
@@ -1362,7 +1366,10 @@ async function main() {
                     { args: ['--config', './config/explicit.config.js'] }
                 ),
                 resolution === 'none'
-                    ? ['external/lib/Child.svelte a11y_missing_attribute WARNING']
+                    ? [
+                          'external/lib/Child.svelte a11y_missing_attribute WARNING',
+                          'external/lib/Child.svelte legacy_mode_deprecated WARNING'
+                      ]
                     : ['external/lib/read.ts 2322 ERROR']
             ));
     }
@@ -1382,7 +1389,12 @@ async function main() {
                     }),
                     { args: ['--config', './config/explicit.config.js'] }
                 ),
-                ownConfig ? ['read.ts 2322 ERROR'] : ['Child.svelte a11y_missing_attribute WARNING']
+                ownConfig
+                    ? ['read.ts 2322 ERROR']
+                    : [
+                          'Child.svelte a11y_missing_attribute WARNING',
+                          'Child.svelte legacy_mode_deprecated WARNING'
+                      ]
             ));
     }
     for (const inScope of [true, false]) {
@@ -1437,7 +1449,11 @@ async function main() {
                 }),
                 { args: ['--config', './app/explicit.config.js'] }
             ),
-            ['app-other/Child.svelte a11y_missing_attribute WARNING', 'app/read.ts 2322 ERROR']
+            [
+                'app-other/Child.svelte a11y_missing_attribute WARNING',
+                'app-other/Child.svelte legacy_mode_deprecated WARNING',
+                'app/read.ts 2322 ERROR'
+            ]
         ));
 
     for (const explicit of [true, false]) {
@@ -1475,7 +1491,10 @@ async function main() {
                         { ...run, status: 0, stdout: '', stderr: check.stderr },
                         explicit
                             ? ['read.ts 2322 ERROR']
-                            : ['Child.svelte a11y_missing_attribute WARNING']
+                            : [
+                                  'Child.svelte a11y_missing_attribute WARNING',
+                                  'Child.svelte legacy_mode_deprecated WARNING'
+                              ]
                     );
                     const recorded = mapper.recorded();
                     if (!recorded || recorded.config !== (explicit ? config : null)) {

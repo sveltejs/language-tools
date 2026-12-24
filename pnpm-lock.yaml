@@ -34,8 +34,8 @@ importers:
         specifier: ^3.1.0
         version: 3.1.0
       svelte:
-        specifier: ^5.57.3
-        version: 5.57.3
+        specifier: ^5.62.0
+        version: 5.63.0
       typescript-next:
         specifier: npm:typescript@7.1.1-rc
         version: typescript@7.1.1-rc
@@ -74,10 +74,10 @@ importers:
         version: 3.3.3
       prettier-plugin-svelte:
         specifier: ^3.5.0
-        version: 3.5.0(prettier@3.3.3)(svelte@5.57.3)
+        version: 3.5.0(prettier@3.3.3)(svelte@5.63.0)
       prettier-plugin-svelte4:
         specifier: npm:prettier-plugin-svelte@^4.0.0
-        version: prettier-plugin-svelte@4.1.1(prettier@3.3.3)(svelte@5.57.3)
+        version: prettier-plugin-svelte@4.1.1(prettier@3.3.3)(svelte@5.63.0)
       svelte2tsx:
         specifier: workspace:~
         version: link:../svelte2tsx
@@ -134,8 +134,8 @@ importers:
         specifier: ^11.1.2
         version: 11.1.2
       svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
+        specifier: ^5.62.0
+        version: 5.63.0
       ts-node:
         specifier: ^10.0.0
         version: 10.9.1(@types/node@18.19.46)(typescript@6.0.3)
@@ -207,8 +207,8 @@ importers:
         specifier: ^3.5.0
         version: 3.5.0
       svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
+        specifier: ^5.62.0
+        version: 5.63.0
       svelte-language-server:
         specifier: workspace:*
         version: link:../language-server
@@ -237,8 +237,8 @@ importers:
         specifier: npm:typescript@7.1.1-rc
         version: typescript@7.1.1-rc
       svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
+        specifier: ^5.62.0
+        version: 5.63.0
       svelte-language-server:
         specifier: workspace:*
         version: link:../language-server
@@ -347,8 +347,8 @@ importers:
         specifier: ^0.5.16
         version: 0.5.21
       svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
+        specifier: ^5.62.0
+        version: 5.63.0
       tiny-glob:
         specifier: ^0.2.6
         version: 0.2.9
@@ -388,8 +388,8 @@ importers:
         specifier: ^18.0.0
         version: 18.19.46
       svelte:
-        specifier: ^5.57.0
-        version: 5.57.3
+        specifier: ^5.62.0
+        version: 5.63.0
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -1279,10 +1279,6 @@ packages:
     resolution: {integrity: sha512-ywqV+5MmyL4E7ybXgKys4DugZbX0FC6LnwrhjuykIjnK9k8OQacQ7axGKnjDXWNhns0xot3bZI5h55H8yo9cJg==}
     engines: {node: '>=6'}
 
-  clsx@2.1.1:
-    resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
-    engines: {node: '>=6'}
-
   colorette@1.4.0:
     resolution: {integrity: sha512-Y2oEozpomLn7Q3HFP7dpww7AtMJplbM9lGZP6RDfHqmbeRjiwRg4n6VM6j4KLmRke85uWEI7JqF17f3pqdRA0g==}
 
@@ -1340,8 +1336,9 @@ packages:
     resolution: {integrity: sha512-wH9xOVHnczo9jN2IW68BabcecVPxacIA3g/7z6vhSU/4stOKQzeCRK0yD0A24WiAAUJmmVpWqrERcTxnLo3AnA==}
     engines: {node: '>=8'}
 
-  devalue@5.9.4:
-    resolution: {integrity: sha512-sPAT4pztbu6586/hrhOnMKS17IJrvg12mXiSPSS3W5qDeN2RGgvZ0diZCm31dBbnevfVmujNO3IM2wrS4Y2Rhg==}
+  devalue@6.0.4:
+    resolution: {integrity: sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==}
+    engines: {node: '>=18'}
 
   diff@4.0.4:
     resolution: {integrity: sha512-X07nttJQkwkfKfvTPG/KSnE2OMdcUCao6+eXF3wmnIQRn2aPAHH3VxDbDOdegkd6JbPsXqShpvEOHfAT+nCNwQ==}
@@ -1977,8 +1974,8 @@ packages:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
 
-  svelte@5.57.3:
-    resolution: {integrity: sha512-5mAftM3SoDV9X0zdF386F9p2pv8iKOwi/KfBS1XnBAkVCKFzVOLHUoa8iGWAt4buoicLmyWVRpuuD5wplXOQsg==}
+  svelte@5.63.0:
+    resolution: {integrity: sha512-tCXMsu5zRW6DY8VEoHUhC+FQrrq9zNWW0/TijEaP4RJVYildSl2M5MwWtYyE+NPBS45/sI571jeT6OGDH5Ts5Q==}
     engines: {node: '>=18'}
 
   textmate-grammar-test@0.6.0:
@@ -2956,8 +2953,6 @@ snapshots:
 
   cli-spinners@2.9.2: {}
 
-  clsx@2.1.1: {}
-
   colorette@1.4.0: {}
 
   commander@14.0.3: {}
@@ -3007,7 +3002,7 @@ snapshots:
       rimraf: 3.0.2
       slash: 3.0.0
 
-  devalue@5.9.4: {}
+  devalue@6.0.4: {}
 
   diff@4.0.4: {}
 
@@ -3442,15 +3437,15 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.3.0
 
-  prettier-plugin-svelte@3.5.0(prettier@3.3.3)(svelte@5.57.3):
+  prettier-plugin-svelte@3.5.0(prettier@3.3.3)(svelte@5.63.0):
     dependencies:
       prettier: 3.3.3
-      svelte: 5.57.3
+      svelte: 5.63.0
 
-  prettier-plugin-svelte@4.1.1(prettier@3.3.3)(svelte@5.57.3):
+  prettier-plugin-svelte@4.1.1(prettier@3.3.3)(svelte@5.63.0):
     dependencies:
       prettier: 3.3.3
-      svelte: 5.57.3
+      svelte: 5.63.0
 
   prettier@3.3.3: {}
 
@@ -3638,7 +3633,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  svelte@5.57.3:
+  svelte@5.63.0:
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -3647,8 +3642,7 @@ snapshots:
       acorn: 8.19.2
       aria-query: 5.3.1
       axobject-query: 4.1.0
-      clsx: 2.1.1
-      devalue: 5.9.4
+      devalue: 6.0.4
       esm-env: 1.2.2
       esrap: 2.4.2
       is-reference: 3.0.3
