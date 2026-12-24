@@ -791,6 +791,29 @@ describe('service', () => {
         assert.equal(normalizePath(ls2.tsconfigPath), normalizePath(tsconfigPath));
     });
 
+    it('keeps checking unopened project files above the size limit in svelte-check', async () => {
+        const dirPath = getRandomVirtualDirPath(testDir);
+        const { virtualSystem, lsDocumentContext, rootUris } = setup();
+        lsDocumentContext.isSvelteCheck = true;
+
+        const app = path.join(dirPath, 'App.svelte');
+        virtualSystem.writeFile(
+            path.join(dirPath, 'jsconfig.json'),
+            JSON.stringify({ compilerOptions: { checkJs: true } })
+        );
+        virtualSystem.writeFile(path.join(dirPath, 'large.js'), '');
+        virtualSystem.getFileSize = (fileName) =>
+            fileName.endsWith('large.js') ? 21 * 1024 * 1024 : 0;
+        virtualSystem.writeFile(
+            app,
+            '<script>\n/** @type {number} */\nconst count = "x";\n</script>'
+        );
+
+        const ls = await getService(app, rootUris, lsDocumentContext);
+        const diagnostics = ls.getService().getSemanticDiagnostics(app);
+        assert.ok(diagnostics.some((d) => d.code === 2322));
+    });
+
     it('enters reduced mode', async () => {
         const dirPath = getRandomVirtualDirPath(testDir);
         const { virtualSystem, lsDocumentContext, rootUris } = setup();

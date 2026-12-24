@@ -925,6 +925,11 @@ async function createLanguageService(
      * large projects with improperly excluded tsconfig.
      */
     function reduceLanguageServiceCapabilityIfFileSizeTooBig() {
+        // svelte-check needs all project files, not just those open in an editor.
+        if (docContext.isSvelteCheck) {
+            return;
+        }
+
         const shouldDisabled = exceedsTotalSizeLimitForNonTsFiles(
             compilerOptions,
             tsconfigPath,
