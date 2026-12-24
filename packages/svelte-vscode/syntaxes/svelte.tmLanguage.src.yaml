@@ -638,8 +638,22 @@ repository:
       end: (?=</|/>)
       name: meta.lang.$3.svelte
       patterns: [ include: '#tags-lang-start-attributes' ]
-    # Fallback to default language.
-    - include: '#tags-lang-start-attributes'
+    # Fallback to default language, unless `lang` follows on a later line of the start tag.
+    - begin: \G
+      end: (?=</|/>)|>
+      endCaptures: { 0: { name: meta.tag.start.svelte punctuation.definition.tag.end.svelte } }
+      patterns:
+      - begin: (?<!\S)(?=lang\s*=\s*['"]?(?:text/)?(\w+))
+        end: (?=</|/>)
+        name: meta.lang.$1.svelte
+        patterns: [ include: '#tags-lang-start-attributes' ]
+      # Attributes before `lang`. Stops where the pattern above can take over.
+      - begin: \G
+        end: (?=/?>)|(?<!\S)(?=lang\s*=\s*['"]?\w)
+        name: meta.tag.start.svelte
+        patterns:
+        - include: '#attributes-generics'
+        - include: '#attributes'
 
   # Void element tags. They must be treated separately due to their lack of end nodes.
   # A void element cannot be differentiated from other tags, unless you look at their name.
