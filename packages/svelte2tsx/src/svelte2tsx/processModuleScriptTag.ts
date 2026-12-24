@@ -2,7 +2,6 @@ import MagicString from 'magic-string';
 import { Node } from 'estree-walker';
 import type ts from 'typescript';
 import type { TsFacade } from '../facade';
-import { ImplicitStoreValues } from './nodes/ImplicitStoreValues';
 import { handleTypeAssertion } from './nodes/handleTypeAssertion';
 import { Generics } from './nodes/Generics';
 import { is$$EventsDeclaration } from './nodes/ComponentEvents';
@@ -33,7 +32,6 @@ export function processModuleScriptTag(
     ts: TsFacade,
     str: MagicString,
     script: Node,
-    implicitStoreValues: ImplicitStoreValues,
     moduleAst: ModuleAst,
     rewriteExternalImports?: RewriteExternalImportsOptions
 ) {
@@ -61,7 +59,9 @@ export function processModuleScriptTag(
             });
         }
 
-        resolveImplicitStoreValue(ts, node, implicitStoreValues, str, astOffset);
+        if (ts.isTypeAssertionExpression?.(node)) {
+            handleTypeAssertion(str, node, astOffset);
+        }
 
         generics.throwIfIsGeneric(node);
         throwIfIs$$EventsDeclaration(ts, node, str, astOffset);
@@ -74,9 +74,6 @@ export function processModuleScriptTag(
     //walk the ast and convert to tsx as we go
     tsAst.forEachChild((n) => walk(n));
 
-    // declare store declarations we found in the script
-    implicitStoreValues.modifyCode(astOffset, str);
-
     const scriptStartTagEnd = htmlx.indexOf('>', script.start) + 1;
     const scriptEndTagStart = htmlx.lastIndexOf('<', script.end - 1);
 
@@ -86,30 +83,6 @@ export function processModuleScriptTag(
     str.overwrite(scriptEndTagStart, script.end, ';', {
         contentOnly: true
     });
-}
-
-function resolveImplicitStoreValue(
-    ts: TsFacade,
-    node: ts.Node,
-    implicitStoreValues: ImplicitStoreValues,
-    str: MagicString,
-    astOffset: any
-) {
-    if (ts.isVariableDeclaration(node)) {
-        implicitStoreValues.addVariableDeclaration(node);
-    }
-
-    if (ts.isImportClause(node)) {
-        implicitStoreValues.addImportStatement(node);
-    }
-
-    if (ts.isImportSpecifier(node)) {
-        implicitStoreValues.addImportStatement(node);
-    }
-
-    if (ts.isTypeAssertionExpression?.(node)) {
-        handleTypeAssertion(str, node, astOffset);
-    }
 }
 
 function throwIfIs$$EventsDeclaration(

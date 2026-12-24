@@ -223,26 +223,39 @@ export function hoistSnippetBlock(str: MagicString, blockOrEl: BaseNode) {
  * Collect those component names so snippet hoisting does not move snippets that use
  * instance-scope components into the module script.
  */
-export function collectSnippetComponentGlobals(body: BaseNode[] | undefined): string[] {
+export function collectSnippetMarkupGlobals(body: BaseNode[] | undefined): string[] {
     const names = new Set<string>();
+
+    const enter = (node: BaseNode) => {
+        switch (node.type) {
+            case 'InlineComponent':
+                if (node.name === 'svelte:component') {
+                    if (node.expression?.type === 'Identifier') {
+                        names.add(node.expression.name);
+                    }
+                } else if (
+                    node.name !== 'svelte:self' &&
+                    !node.name.startsWith('svelte:') &&
+                    /^([A-Z]|([a-zA-Z]+\.))/.test(node.name)
+                ) {
+                    names.add(node.name);
+                }
+                break;
+            case 'Action':
+            case 'Transition':
+            case 'Animation':
+            case 'StyleDirective':
+            case 'ClassDirective':
+                if (node.name) {
+                    names.add(node.name.split('.')[0]);
+                }
+                break;
+        }
+    };
 
     for (const root of body ?? []) {
         walk(root as any, {
-            enter(node: BaseNode) {
-                if (node.type === 'InlineComponent') {
-                    if (node.name === 'svelte:component') {
-                        if (node.expression?.type === 'Identifier') {
-                            names.add(node.expression.name);
-                        }
-                    } else if (
-                        node.name !== 'svelte:self' &&
-                        !node.name.startsWith('svelte:') &&
-                        /^([A-Z]|([a-zA-Z]+\.))/.test(node.name)
-                    ) {
-                        names.add(node.name);
-                    }
-                }
-            }
+            enter
         });
     }
 

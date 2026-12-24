@@ -202,6 +202,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
     let instanceScriptTarget = 0;
 
     let moduleAst: ModuleAst | undefined;
+    let moduleStoreValues: ImplicitStoreValues | undefined;
 
     if (moduleScriptTag) {
         moduleAst = createModuleAst(ts, str, moduleScriptTag);
@@ -213,6 +214,15 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
             //since our module script was already at position 0, we need to move our instance script tag to the end of it.
             instanceScriptTarget = moduleScriptTag.end;
         }
+
+        moduleStoreValues = new ImplicitStoreValues(
+            ts,
+            resolvedStores,
+            scriptTag?.content.start ?? instanceScriptTarget,
+            svelte5Plus,
+            /* isModuleScope */ true,
+            spanMapGenerator
+        );
     }
 
     const renderFunctionStart = scriptTag
@@ -223,6 +233,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
         resolvedStores,
         renderFunctionStart,
         svelte5Plus,
+        /* isModuleScope */ false,
         spanMapGenerator
     );
     //move the instance script and process the content
@@ -257,6 +268,7 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
             svelte5Plus,
             isRunes,
             emitJsDoc,
+            moduleStoreValues,
             rewriteExternalImportsOptions,
             spanMapGenerator
         );
@@ -297,29 +309,27 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
 
     // we need to process the module script after the instance script has moved otherwise we get warnings about moving edited items
     if (moduleScriptTag) {
-        processModuleScriptTag(
-            ts,
-            str,
-            moduleScriptTag,
-            new ImplicitStoreValues(
-                ts,
-                implicitStoreValues.getAccessedStores(),
-                renderFunctionStart,
-                svelte5Plus,
-                spanMapGenerator
-            ),
-            moduleAst,
-            rewriteExternalImportsOptions
-        );
+        if (!scriptTag) {
+            moduleAst.tsAst.forEachChild((node) =>
+                moduleStoreValues?.analyzeModuleScriptNode(node)
+            );
+            moduleStoreValues?.modifyCode(moduleAst.astOffset, str);
+        }
+        processModuleScriptTag(ts, str, moduleScriptTag, moduleAst, rewriteExternalImportsOptions);
         if (!scriptTag) {
             moduleAst.tsAst.forEachChild((node) =>
                 exportedNames.hoistableInterfaces.analyzeModuleScriptNode(node)
             );
         }
-    }
 
-    if (moduleScriptTag && rootSnippets.length > 0) {
-        exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets);
+        if (rootSnippets.length > 0) {
+            // Only emitted store subscriptions constrain snippet hoisting. A rune such as
+            // $derived can otherwise appear to be a store access during template analysis.
+            exportedNames.hoistableInterfaces.addDisallowed(
+                Array.from(moduleStoreValues.getDeclaredStores(), (name) => '$' + name)
+            );
+            exportedNames.hoistableInterfaces.analyzeSnippets(rootSnippets);
+        }
     }
 
     if (moduleScriptTag || scriptTag) {
@@ -337,6 +347,16 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
             }
         }
 
+        let instanceHoistTarget = renderFunctionStart;
+        if (!scriptTag) {
+            const firstHtmlNode = (htmlAst.children as Node[]).find(
+                (v) => v.start > renderFunctionStart
+            );
+            if (firstHtmlNode) {
+                instanceHoistTarget =
+                    firstHtmlNode.type === 'SnippetBlock' ? firstHtmlNode.end : firstHtmlNode.start;
+            }
+        }
         for (const [start, end, globals] of rootSnippets) {
             const hoist_to_module =
                 moduleScriptTag &&
@@ -347,8 +367,8 @@ export function* svelte2tsxSteps(svelte: string, options: Svelte2TsxOptions) {
 
             if (hoist_to_module) {
                 str.move(start, end, snippetHoistTargetForModule);
-            } else if (scriptTag) {
-                str.move(start, end, renderFunctionStart);
+            } else if (instanceHoistTarget < start || instanceHoistTarget > end) {
+                str.move(start, end, instanceHoistTarget);
             }
         }
     }

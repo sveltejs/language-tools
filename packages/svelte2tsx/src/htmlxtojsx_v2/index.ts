@@ -39,7 +39,7 @@ import { handleStyleDirective } from './nodes/StyleDirective';
 import { handleText } from './nodes/Text';
 import { handleTransitionDirective } from './nodes/Transition';
 import {
-    collectSnippetComponentGlobals,
+    collectSnippetMarkupGlobals,
     handleImplicitChildren,
     handleSnippet,
     hoistSnippetBlock
@@ -373,7 +373,7 @@ export function convertHtmlxToJsx(
                                 }
                             });
 
-                            for (const name of collectSnippetComponentGlobals(node.children)) {
+                            for (const name of collectSnippetMarkupGlobals(node.children)) {
                                 if (!result.globals.has(name)) {
                                     result.globals.set(name, { name } as any);
                                 }

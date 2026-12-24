@@ -14,29 +14,35 @@ import { SpanMapGenerator } from '../../utils/spanMap';
  */
 export class ImplicitStoreValues {
     private accessedStores = new Set<string>();
+    private topLevelStores = new Set<string>();
     private variableDeclarations: ts.VariableDeclaration[] = [];
     private reactiveDeclarations: ts.LabeledStatement[] = [];
     private importStatements: Array<ts.ImportClause | ts.ImportSpecifier> = [];
 
-    public addStoreAccess = this.accessedStores.add.bind(this.accessedStores);
-    public addVariableDeclaration = this.variableDeclarations.push.bind(this.variableDeclarations);
-    public addReactiveDeclaration = this.reactiveDeclarations.push.bind(this.reactiveDeclarations);
-    public addImportStatement = this.importStatements.push.bind(this.importStatements);
+    public addStoreAccess = (name: string) => {
+        return this.accessedStores.add(name);
+    };
+    public addVariableDeclaration = (node: ts.VariableDeclaration) => {
+        return this.variableDeclarations.push(node);
+    };
+    public addReactiveDeclaration = (node: ts.LabeledStatement) => {
+        return this.reactiveDeclarations.push(node);
+    };
+    public addImportStatement = (node: ts.ImportClause | ts.ImportSpecifier) => {
+        return this.importStatements.push(node);
+    };
 
     constructor(
         private ts: TsFacade,
         storesResolvedInTemplate: string[] = [],
         private renderFunctionStart: number,
         private isSvelte5Plus: boolean,
+        private isModuleScope: boolean,
         private spanMapGenerator?: SpanMapGenerator
     ) {
         storesResolvedInTemplate.forEach(this.addStoreAccess);
     }
 
-    /**
-     * All variable declartaions and imports which
-     * were used as stores are appended with `let $xx = __sveltets_2_store_get(xx)` to create the store variables.
-     */
     public modifyCode(astOffset: number, str: MagicString) {
         this.variableDeclarations.forEach((node) =>
             this.attachStoreValueDeclarationToDecl(node, astOffset, str)
@@ -51,6 +57,10 @@ export class ImplicitStoreValues {
 
     public getAccessedStores(): string[] {
         return [...this.accessedStores.keys()];
+    }
+
+    public getDeclaredStores(): ReadonlySet<string> {
+        return this.topLevelStores;
     }
 
     public getGlobals(): string[] {
@@ -74,6 +84,11 @@ export class ImplicitStoreValues {
             .map((id) => id.text)
             .filter((name) => this.accessedStores.has(name));
         if (!storeNames.length) {
+            return;
+        }
+
+        if (this.isModuleScope) {
+            this.attachStoreValueDeclarationToRenderFn(str, storeNames);
             return;
         }
 
@@ -104,10 +119,17 @@ export class ImplicitStoreValues {
         const storeNames = getNamesFromLabeledStatement(this.ts, node).filter((name) =>
             this.accessedStores.has(name)
         );
+
+        if (this.isModuleScope) {
+            this.attachStoreValueDeclarationToRenderFn(str, storeNames);
+            return;
+        }
+
         if (!storeNames.length) {
             return;
         }
 
+        storeNames.forEach((name) => this.topLevelStores.add(name));
         const storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames)
         );
@@ -133,10 +155,16 @@ export class ImplicitStoreValues {
                     this.accessedStores.has(declaration.name.getText())
             )
             .map(({ name }) => name.getText());
+
+        this.attachStoreValueDeclarationToRenderFn(str, storeNames);
+    }
+
+    private attachStoreValueDeclarationToRenderFn(str: MagicString, storeNames: string[]) {
         if (!storeNames.length) {
             return;
         }
 
+        storeNames.forEach((name) => this.topLevelStores.add(name));
         const storeDeclarations = surroundWithIgnoreComments(
             this.createStoreDeclarations(storeNames)
         );
@@ -172,5 +200,24 @@ export class ImplicitStoreValues {
             ? this.spanMapGenerator.keepDiagnostics(storeName)
             : storeName;
         return `;let $${storeName} = __sveltets_2_store_get(${argument});`;
+    }
+
+    analyzeModuleScriptNode(node: ts.Node) {
+        if (this.ts.isVariableStatement(node)) {
+            for (const declaration of node.declarationList.declarations) {
+                this.addVariableDeclaration(declaration);
+            }
+        }
+
+        if (this.ts.isImportDeclaration(node) && node.importClause) {
+            this.addImportStatement(node.importClause);
+            if (node.importClause.namedBindings) {
+                if (this.ts.isNamedImports(node.importClause.namedBindings)) {
+                    for (const element of node.importClause.namedBindings.elements) {
+                        this.addImportStatement(element);
+                    }
+                }
+            }
+        }
     }
 }
