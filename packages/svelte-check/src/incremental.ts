@@ -370,6 +370,7 @@ export function writeOverlayTsconfig(
         (dir) => toRelativePosix(overlayDir, dir)
     );
     const tsconfigDir = path.dirname(tsconfigPath);
+    const virtualKitTypes = writeVirtualKitTypes(tsconfigPath, emitResult);
     // `include` and `files` inherited through `extends` are already merged into `raw`. If neither
     // is set, TypeScript defaults `include` to `**/*`. The overlay always sets `files` (the shims),
     // which would turn that default into an empty `include`, so spell the default out.
@@ -385,12 +386,23 @@ export function writeOverlayTsconfig(
     // virtualize because includes/excludes could only do starting points and module resolution could
     // find other .svelte files which need to be included, too.
     let configFiles = rebaseConfigSpecs(rawFiles, tsconfigDir, overlayDir) ?? [];
+    configFiles = configFiles.filter(
+        (file) =>
+            !(
+                virtualKitTypes.files.length > 0 &&
+                file.includes('/types/') &&
+                file.endsWith('$types.d.ts')
+            )
+    );
     // Remove .svelte files from the files list to avoid TS6054; replace with .d.svelte.ts
     configFiles = configFiles.filter((file) => !file.endsWith('.svelte'));
     configFiles = configFiles.concat(
         rawFiles
             .filter((file) => file.endsWith('.svelte'))
             .map((file) => toVirtualSvelteDtsSpec(file))
+    );
+    configFiles = configFiles.concat(
+        virtualKitTypes.files.map((file) => toRelativePosix(overlayDir, file))
     );
     const virtualInclude = rawInclude?.map((spec) => toVirtualSvelteDtsSpec(spec));
     const mergedInclude = [...(include ?? []), ...(virtualInclude ?? [])];
@@ -399,7 +411,14 @@ export function writeOverlayTsconfig(
         toRelativePosix(overlayDir, e.sourcePath)
     );
     const mergedExclude = Array.from(
-        new Set([...(exclude ?? []), ...(virtualExclude ?? []), ...upsertedExcludes])
+        new Set([
+            ...(exclude ?? []),
+            ...(virtualExclude ?? []),
+            ...upsertedExcludes,
+            ...(virtualKitTypes.files.length > 0
+                ? [`${toRelativePosix(overlayDir, virtualKitTypes.sourceTypesRoot)}/**/$types.d.ts`]
+                : [])
+        ])
     );
     const shimFiles = resolveSvelte2tsxShims().map((fileName) =>
         toRelativePosix(overlayDir, fileName)
@@ -917,6 +936,78 @@ function getKitOutputPath(workspacePath: string, emitDir: string, sourcePath: st
  * Rebases an array of tsconfig path specifications from one directory to another.
  * Used when creating the overlay tsconfig to make relative paths work correctly.
  */
+function writeVirtualKitTypes(
+    tsconfigPath: string,
+    emitResult: EmitResult
+): { files: string[]; sourceTypesRoot: string } {
+    const workspacePath = path.dirname(tsconfigPath);
+    const typeRoots = [
+        path.join(workspacePath, '.svelte-kit', 'types'),
+        path.join(workspacePath, 'types')
+    ];
+    const sourceTypesRoot = typeRoots.find((root) => fs.existsSync(root)) ?? typeRoots[0];
+    if (!fs.existsSync(sourceTypesRoot)) {
+        return { files: [], sourceTypesRoot };
+    }
+
+    const entriesBySource = new Map(
+        emitResult.entries.map((entry) => [path.resolve(entry.sourcePath), entry])
+    );
+    const virtualFiles: string[] = [];
+
+    const visit = (directory: string) => {
+        for (const name of fs.readdirSync(directory)) {
+            const sourcePath = path.join(directory, name);
+            const stats = fs.statSync(sourcePath);
+            if (stats.isDirectory()) {
+                visit(sourcePath);
+                continue;
+            }
+            if (!name.endsWith('$types.d.ts')) {
+                continue;
+            }
+
+            const relativePath = path.relative(sourceTypesRoot, sourcePath);
+            const virtualPath = path.join(emitResult.emitDir, relativePath);
+            let text = fs.readFileSync(sourcePath, 'utf-8');
+            text = text.replace(/(['"])(\.\.?\/[^'"]+)\1/g, (match, quote, specifier) => {
+                const resolved = path.resolve(path.dirname(sourcePath), specifier);
+                let generatedPath: string | undefined;
+                if (resolved.startsWith(sourceTypesRoot + path.sep)) {
+                    generatedPath = path.join(
+                        emitResult.emitDir,
+                        path.relative(sourceTypesRoot, resolved)
+                    );
+                } else {
+                    const sourceCandidates = [
+                        resolved,
+                        resolved.replace(/\.js$/, '.ts'),
+                        resolved.replace(/\.js$/, '.svelte')
+                    ];
+                    generatedPath = sourceCandidates
+                        .map((candidate) => entriesBySource.get(candidate)?.outPath)
+                        .find((candidate): candidate is string => candidate !== undefined);
+                }
+                if (!generatedPath) {
+                    return match;
+                }
+                let replacement = path.relative(path.dirname(virtualPath), generatedPath);
+                if (!replacement.startsWith('.')) {
+                    replacement = `./${replacement}`;
+                }
+                return `${quote}${toPosixPath(replacement)}${quote}`;
+            });
+
+            fs.mkdirSync(path.dirname(virtualPath), { recursive: true });
+            fs.writeFileSync(virtualPath, text, 'utf-8');
+            virtualFiles.push(virtualPath);
+        }
+    };
+
+    visit(sourceTypesRoot);
+    return { files: virtualFiles, sourceTypesRoot };
+}
+
 function rebaseConfigSpecs(specs: unknown, fromDir: string, toDir: string): string[] | undefined {
     if (!Array.isArray(specs)) {
         return undefined;

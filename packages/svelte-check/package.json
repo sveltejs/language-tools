@@ -41,7 +41,7 @@
         "build": "cd ../load-config && pnpm build && cd ../svelte2tsx && pnpm build && cd ../language-server && pnpm build && cd ../svelte-check && rollup -c && pnpm test:sanity",
         "prepublishOnly": "pnpm build",
         "test": "pnpm build && pnpm test:ts7:unit && pnpm test:ts7 && pnpm test:flush",
-        "test:sanity": "node test-sanity.js",
+        "test:sanity": "node test-sanity.js && node test-incremental-route-types.cjs",
         "test:ts7": "node test-ts7.js",
         "test:ts7:unit": "node test-ts7-svelte-types.js && node test-ts7-diagnostics.js && node test-ts7-projects.js && node test-diagnostic-cache.js",
         "test:flush": "node test-flush.js"

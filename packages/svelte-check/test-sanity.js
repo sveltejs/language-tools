@@ -156,6 +156,73 @@ function test(name, opts) {
     }
 }
 
+function testSvelteKitIncrementalRouteTypes() {
+    const workspace = mkdtempSync(path.join(os.tmpdir(), 'svelte-check-kit-types-'));
+    const routes = path.join(workspace, 'src', 'routes');
+    const types = path.join(workspace, '.svelte-kit', 'types', 'src', 'routes');
+    mkdirSync(routes, { recursive: true });
+    mkdirSync(types, { recursive: true });
+    writeFileSync(
+        path.join(workspace, 'tsconfig.json'),
+        JSON.stringify({
+            compilerOptions: {
+                target: 'ESNext',
+                moduleResolution: 'bundler',
+                strict: true,
+                allowJs: true,
+                checkJs: true,
+                skipLibCheck: true
+            },
+            include: ['.svelte-kit/types/**/*.d.ts', 'src/**/*']
+        })
+    );
+    writeFileSync(
+        path.join(routes, '+page.server.ts'),
+        'export const load = ({ url }: { url: URL }) => ({ path: url.pathname });\n'
+    );
+    writeFileSync(
+        path.join(routes, '+page.svelte'),
+        '<script lang="ts">\n  let { data } = $props();\n  const n: number = data.path;\n</script>\n\n<p>{n}</p>\n'
+    );
+    writeFileSync(
+        path.join(types, '$types.d.ts'),
+        "export type PageData = Awaited<ReturnType<typeof import('../../../../src/routes/+page.server.js').load>>;\n"
+    );
+
+    let output = '';
+    let exitCode = 0;
+    try {
+        output = execFileSync(
+            'node',
+            [
+                CLI,
+                '--workspace',
+                workspace,
+                '--tsconfig',
+                path.join(workspace, 'tsconfig.json'),
+                '--incremental'
+            ],
+            { cwd: __dirname, encoding: 'utf-8' }
+        );
+    } catch (err) {
+        output = `${err.stdout || ''}${err.stderr || ''}`;
+        exitCode = err.status || 1;
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+
+    const ok =
+        exitCode === 1 && output.includes("Type 'string' is not assignable to type 'number'");
+    if (ok) {
+        passed++;
+        console.log('  PASS: SvelteKit route types stay typed in incremental mode');
+    } else {
+        failed++;
+        console.log('  FAIL: SvelteKit route types stay typed in incremental mode');
+        console.log(output);
+    }
+}
+
 /**
  * Asserts that a compiler process which dies is reported as a failure rather than as a
  * clean or partial run.
@@ -407,6 +474,8 @@ if (process.platform !== 'win32') {
         "process.stdout.write('src/Test.svelte:1:1 - error TS2322: Type mismatch.\\n');\nprocess.kill(process.pid, 'SIGKILL');\n"
     );
 }
+
+testSvelteKitIncrementalRouteTypes();
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);
