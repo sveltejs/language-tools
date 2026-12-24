@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.69
+
+### Patch Changes
+
+-   fix: ignore `@component` comments containing `*/` so they don't hide unrelated type errors ([#3310](https://github.com/sveltejs/language-tools/pull/3310))
+
+-   fix: hide the generated parameter name hint on attachments ([#3316](https://github.com/sveltejs/language-tools/pull/3316))
+
 ## 0.7.68
 
 ### Patch Changes

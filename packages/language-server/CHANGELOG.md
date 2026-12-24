@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.4
+
+### Patch Changes
+
+-   fix: keep checking all project files in `svelte-check` above the editor size limit ([#3360](https://github.com/sveltejs/language-tools/pull/3360))
+
+-   fix: add filterText for completion filtering ([#3326](https://github.com/sveltejs/language-tools/pull/3326))
+
+-   fix: skip fallback watcher in content mapper mode ([#3342](https://github.com/sveltejs/language-tools/pull/3342))
+
+-   fix: avoid crashing when opening documents with non-file URIs ([#3337](https://github.com/sveltejs/language-tools/pull/3337))
+
+-   fix: hide the generated parameter name hint on attachments ([#3316](https://github.com/sveltejs/language-tools/pull/3316))
+
 ## 0.19.3
 
 ### Patch Changes
