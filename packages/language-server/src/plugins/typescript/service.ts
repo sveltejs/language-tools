@@ -387,6 +387,13 @@ async function createLanguageService(
     const changedFilesForExportCache = new Set<string>();
     const svelteTsxFilesToOriginalCasing = getSvelteShimFiles();
 
+    // svelte-check only reports errors and warnings, so it parses JSDoc like tsc does: only where it
+    // can affect type errors (JS files, and `@see`/`@link` in TS files). The editor needs all of it
+    // for hover, completions and signature help. TS < 5.3 has no such mode.
+    const jsDocParsingMode: ts.JSDocParsingMode | undefined = docContext.isSvelteCheck
+        ? ts.JSDocParsingMode?.ParseForTypeErrors
+        : undefined;
+
     let languageServiceReducedMode = false;
     let projectVersion = 0;
     let dirty = projectConfig.fileNames.length > 0;
@@ -421,13 +428,15 @@ async function createLanguageService(
             return !languageServiceReducedMode;
         },
         setCompilerHost: (host) => (compilerHost = host),
-        getCompilerHost: () => compilerHost
+        getCompilerHost: () => compilerHost,
+        jsDocParsingMode
     };
 
     const documentRegistry = getOrCreateDocumentRegistry(
         // this should mostly be a singleton while host.getCurrentDirectory() might be the directory where the tsconfig is
         tsSystem.getCurrentDirectory(),
-        tsSystem.useCaseSensitiveFileNames
+        tsSystem.useCaseSensitiveFileNames,
+        jsDocParsingMode
     );
 
     const transformationConfig: SvelteSnapshotOptions = {
@@ -1141,6 +1150,7 @@ async function createLanguageService(
         }
 
         // Used by typescript-auto-import-cache to create a lean language service for package.json auto-import.
+        // Its host falls back to ours, so it has our `jsDocParsingMode`, as the registry requires.
         const createLanguageServiceForAutoImportProvider = (host: ts.LanguageServiceHost) =>
             ts.createLanguageService(host, documentRegistry);
 
@@ -1477,17 +1487,22 @@ function scheduleReload(fileName: string) {
 
 function getOrCreateDocumentRegistry(
     currentDirectory: string,
-    useCaseSensitiveFileNames: boolean
+    useCaseSensitiveFileNames: boolean,
+    jsDocParsingMode: ts.JSDocParsingMode | undefined
 ): ts.DocumentRegistry {
     // unless it's a multi root workspace, there's only one registry
-    const key = [currentDirectory, useCaseSensitiveFileNames].join('|');
+    const key = [currentDirectory, useCaseSensitiveFileNames, jsDocParsingMode].join('|');
 
     let registry = documentRegistries.get(key);
     if (registry) {
         return registry;
     }
 
-    registry = ts.createDocumentRegistry(useCaseSensitiveFileNames, currentDirectory);
+    registry = ts.createDocumentRegistry(
+        useCaseSensitiveFileNames,
+        currentDirectory,
+        jsDocParsingMode
+    );
 
     const acquireDocumentWithKey = registry.acquireDocumentWithKey;
     registry.acquireDocumentWithKey = (
