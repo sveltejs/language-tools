@@ -258,8 +258,7 @@ ${templateComment}class __sveltets_Render {
     }
 
     statement += isSvelte5
-        ? `    bindings() { return ${exportedNames.createBindingsStr()}; }
-    ${hasTopLevelAwait ? 'async ' : ''}exports() { return ${exportedNames.hasExports() ? `${renderCall}.exports` : '{}'}; }
+        ? `    ${hasTopLevelAwait ? 'async ' : ''}exports() { return ${exportedNames.hasExports() ? `${renderCall}.exports` : '{}'}; }
 }\n`
         : '}\n';
 
@@ -285,7 +284,7 @@ ${templateComment}class __sveltets_Render {
             !canHaveAnyProp && exportedNames.hasNoProps()
                 ? `{${eventsSlotsType.join(', ')}}`
                 : `${returnType('props')} & {${eventsSlotsType.join(', ')}}`;
-        const bindingsType = `ReturnType<__sveltets_Render${generics.toReferencesAnyString()}['bindings']>`;
+        const bindingsType = exportedNames.createBindingsTypeStr();
 
         // Sadly, due to a combination of requirements and TypeScript limitations, we need to always create both a legacy class component and function component type.
         // - Constraints: Need to support Svelte 4 class component types, therefore we need to use __sveltets_2_ensureComponent to transform function components to classes
@@ -294,7 +293,7 @@ ${templateComment}class __sveltets_Render {
         if (useTSSyntax) {
             statement +=
                 `\ninterface $$IsomorphicComponent {\n` +
-                `    new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${returnType('props') + (usesSlots ? '& {children?: any}' : '')}>): import('svelte').SvelteComponent<${returnType('props')}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${returnType('bindings')} } & ${returnType('exports')};\n` +
+                `    new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${returnType('props') + (usesSlots ? '& {children?: any}' : '')}>): import('svelte').SvelteComponent<${returnType('props')}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${bindingsType} } & ${returnType('exports')};\n` +
                 `    ${genericsDef}(internal: unknown, props: ${propsType}): ${returnType('exports')};\n` +
                 `    z_$$bindings?: ${bindingsType};\n` +
                 `}\n` +
@@ -306,7 +305,7 @@ ${templateComment}class __sveltets_Render {
         } else {
             const componentName = className || '$$Component';
             const componentType =
-                `(new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${returnType('props') + (usesSlots ? '& {children?: any}' : '')}>) => import('svelte').SvelteComponent<${returnType('props')}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${returnType('bindings')} } & ${returnType('exports')}) & ` +
+                `(new ${genericsDef}(options: import('svelte').ComponentConstructorOptions<${returnType('props') + (usesSlots ? '& {children?: any}' : '')}>) => import('svelte').SvelteComponent<${returnType('props')}, ${returnType('events')}, ${returnType('slots')}> & { $$bindings?: ${bindingsType} } & ${returnType('exports')}) & ` +
                 `(${genericsDef}(internal: unknown, props: ${propsType}) => ${returnType('exports')}) & ` +
                 `{z_$$bindings?: ${bindingsType}}`;
             statement +=
