@@ -4,6 +4,8 @@
 <div style:attr="{value}">Hello</div>
 <div style:attr="string">Hello</div>
 <div style:attr=string>Hello</div>
+<div style:background="linear-gradient(red,
+  blue)">Hello</div>
 <div style:attr="string{mixed}">Hello</div>
 <div style:attr=string{mixed}>Hello</div>
 <div style:attr="{mixed}string">Hello</div>
