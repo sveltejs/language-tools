@@ -54,6 +54,17 @@ describe('htmlxparser', () => {
         });
     });
 
+    it('keeps an arrow function in a head script attribute intact', () => {
+        const source =
+            '<svelte:head><script src="map.js" on:load={()=>ready()}></script></svelte:head>';
+        const result = htmlx2jsx(source, parse, {
+            svelte5Plus: true,
+            preserveAttributeCase: false,
+            typingsNamespace: 'svelteHTML'
+        });
+        assert.ok(result.code.includes('()=>ready()'));
+    });
+
     it('parses in a reasonable time', () => {
         let random = '';
         let str = '';
