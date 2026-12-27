@@ -3,7 +3,7 @@
 A language server (implementing the [language server protocol](https://microsoft.github.io/language-server-protocol/))
 for Svelte.
 
-Requires Node 12 or later.
+Requires Node 18 or later.
 
 ## What is a language server?
 
@@ -46,9 +46,21 @@ Currently Supported:
 
 ## How can I use it?
 
-Install a plugin for your editor:
+The [Svelte extension for VS Code](../svelte-vscode) starts the language server for you.
 
--   [VS Code](../svelte-vscode)
+If your editor asks for a language server command, you can install the server globally with npm.
+
+```sh
+npm install --global svelte-language-server
+```
+
+For a client that communicates over standard input and output, configure it to launch the following command.
+
+```sh
+svelteserver --stdio
+```
+
+If your client has separate fields for the command and its arguments, enter `svelteserver` as the command and `--stdio` as the argument. Without `--stdio`, the server uses Node.js IPC.
 
 ## Settings
 
