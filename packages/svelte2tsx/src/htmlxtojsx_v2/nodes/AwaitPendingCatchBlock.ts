@@ -49,10 +49,11 @@ export function handleAwait(
         const end = awaitBlock.value.typeAnnotation?.end ?? awaitBlock.value.end;
         transforms.push('{ const ', [awaitBlock.value.start, end], ' = $$_value; ');
     }
-    if (!awaitBlock.then.skip) {
+    // Svelte 5 can report a wrong end position for an empty then block, so don't use its range
+    if (!awaitBlock.then.skip && awaitBlock.then.children?.length) {
         if (awaitBlock.pending.skip) {
             transforms.push([awaitBlock.then.start, awaitBlock.then.end]);
-        } else if (awaitBlock.then.children?.length) {
+        } else {
             transforms.push([
                 awaitBlock.then.children[0].start,
                 awaitBlock.then.children[awaitBlock.then.children.length - 1].end
