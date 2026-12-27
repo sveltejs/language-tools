@@ -88,7 +88,7 @@ declare function __sveltets_2_partial_with_any<Props = {}, Events = {}, Slots = 
 
 declare function __sveltets_2_with_any<Props = {}, Events = {}, Slots = {}, Exports = {}, Bindings = string>(
     render: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }
-): {props: Expand<Props & SvelteAllProps>, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }
+): {props: Props & Record<string, any>, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }
 
 declare function __sveltets_2_with_any_event<Props = {}, Events = {}, Slots = {}, Exports = {}, Bindings = string>(
     render: {props: Props, events: Events, slots: Slots, exports?: Exports, bindings?: Bindings }
