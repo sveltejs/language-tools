@@ -90,6 +90,12 @@ function findNextVerbatimElement(htmlx: string, from: number) {
                 continue;
             }
 
+            // The regex can stop at an arrow in a template attribute like on:load={()=>ready()}.
+            // Let Svelte parse that tag instead of blanking the rest of the handler.
+            if (match[2].endsWith('=>')) {
+                continue;
+            }
+
             if (!best || match.index < best.node.start) {
                 best = { node: toVerbatimNode(match, tag), nextIndex: exp.lastIndex };
             }
