@@ -19,13 +19,17 @@ import {
     positionAt
 } from '../../../../lib/documents';
 import { getIndent, pathToUrl } from '../../../../utils';
-import { ITranspiledSvelteDocument, SvelteDocument } from '../../SvelteDocument';
-import ts from 'typescript';
+import {
+    ITranspiledSvelteDocument,
+    SvelteCompileResult,
+    SvelteDocument
+} from '../../SvelteDocument';
+import type ts from 'typescript';
 // estree does not have start/end in their public Node interface,
 // but the AST returned by svelte/compiler does. Type as any as a workaround.
 type Node = any;
 
-type Ast = Awaited<ReturnType<SvelteDocument['getCompiled']>>['ast'];
+type Ast = SvelteCompileResult['ast'];
 
 /**
  * Get applicable quick fixes.
@@ -39,12 +43,19 @@ export async function getQuickfixActions(
         null
     );
 
-    const { ast } = await svelteDoc.getCompiled();
+    const { ast, warnings } = await svelteDoc.getCompiled();
     const transpiled = await svelteDoc.getTranspiled();
     const content = transpiled.getText();
     const lineOffsets = getLineOffsets(content);
 
     const codeActions: CodeAction[] = [];
+
+    const stateDiagnostics = svelteDiagnostics.filter((d) => d.code === 'non_reactive_update');
+    if (stateDiagnostics.length) {
+        codeActions.push(
+            ...getAddStateActions(textDocument, svelteDoc, transpiled, warnings, stateDiagnostics)
+        );
+    }
 
     for (const diagnostic of svelteDiagnostics) {
         codeActions.push(
@@ -60,6 +71,108 @@ export async function getQuickfixActions(
     }
 
     return codeActions;
+}
+
+function getAddStateActions(
+    textDocument: OptionalVersionedTextDocumentIdentifier,
+    svelteDoc: SvelteDocument,
+    transpiled: ITranspiledSvelteDocument,
+    warnings: SvelteCompileResult['warnings'],
+    diagnostics: Diagnostic[]
+): CodeAction[] {
+    const { script } = svelteDoc;
+    if (!script) {
+        return [];
+    }
+
+    // The client may only send the diagnostic at the cursor. Use the compiler's
+    // warnings for the file-wide fix, mapping them back to the original script.
+    const flagged = new Set<number>();
+    for (const { code, start } of warnings) {
+        if (code === 'non_reactive_update' && start) {
+            const position = transpiled.getOriginalPosition(
+                Position.create(start.line - 1, start.column)
+            );
+            flagged.add(svelteDoc.offsetAt(position));
+        }
+    }
+
+    const selected = new Set(diagnostics.map((d) => svelteDoc.offsetAt(d.range.start)));
+
+    // Keep TypeScript out of the TS7 diagnostics path. TypeScript 7 itself
+    // doesn't expose the JS compiler API.
+    const compiler: typeof ts = require('typescript');
+    if (typeof compiler.createSourceFile !== 'function') {
+        return [];
+    }
+
+    // The compiled AST can omit type assertions and parentheses around initializers.
+    const source = compiler.createSourceFile(
+        'script.ts',
+        script.content,
+        compiler.ScriptTarget.Latest
+    );
+    const text = svelteDoc.getText();
+    const offsets = getLineOffsets(text);
+    const at = (pos: number) => positionAt(script.start + pos, text, offsets);
+    const action = (title: string, edits: TextEdit[]) =>
+        CodeAction.create(
+            title,
+            { documentChanges: [TextDocumentEdit.create(textDocument, edits)] },
+            CodeActionKind.QuickFix
+        );
+
+    const actions: CodeAction[] = [];
+    const fixes: TextEdit[][] = [];
+    for (const [index, statement] of source.statements.entries()) {
+        if (
+            !compiler.isVariableStatement(statement) ||
+            !(statement.declarationList.flags & compiler.NodeFlags.Let)
+        ) {
+            continue;
+        }
+
+        for (const declaration of statement.declarationList.declarations) {
+            const start = script.start + declaration.name.getStart(source);
+            if (
+                !flagged.has(start) ||
+                !compiler.isIdentifier(declaration.name) ||
+                declaration.exclamationToken
+            ) {
+                continue;
+            }
+
+            const { initializer } = declaration;
+            let edits: TextEdit[];
+            if (initializer) {
+                edits = [
+                    TextEdit.insert(at(initializer.getStart(source)), '$state('),
+                    TextEdit.insert(at(initializer.end), ')')
+                ];
+            } else {
+                // After adding an initializer, a following expression like `[1].map(...)`
+                // could become part of it if the declaration omitted the semicolon.
+                const next = source.statements[index + 1];
+                const terminate =
+                    declaration.end === statement.end &&
+                    next &&
+                    compiler.isExpressionStatement(next);
+                edits = [
+                    TextEdit.insert(at(declaration.end), terminate ? ' = $state();' : ' = $state()')
+                ];
+            }
+
+            fixes.push(edits);
+            if (selected.has(start)) {
+                actions.push(action('(svelte) Add $state(...)', edits));
+            }
+        }
+    }
+
+    if (actions.length && fixes.length > 1 && fixes.length === flagged.size) {
+        actions.push(action('(svelte) Add $state(...) for all', fixes.flat()));
+    }
+    return actions;
 }
 
 async function createQuickfixActions(
