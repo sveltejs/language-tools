@@ -45,7 +45,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
             'Will not exit after one pass but keep watching files for changes and rerun diagnostics',
             false
         )
-        .option('--preserveWatchOutput', 'Do not clear the screen in watch mode', false)
+        .option('--preserve-watch-output', 'Do not clear the screen in watch mode', false)
         .option(
             '--incremental',
             'Cache TypeScript build-info, Svelte/CSS diagnostics and transformed Svelte files on disk. Uses .svelte-kit/.svelte-check if available, then node_modules/.svelte-check with TypeScript 7.1+, otherwise .svelte-check.',
@@ -124,7 +124,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
                 workspaceUri,
                 outputFormat: getOutputFormat(opts),
                 watch: !!opts.watch,
-                preserveWatchOutput: !!opts.preserveWatchOutput,
+                preserveWatchOutput: !!opts['preserve-watch-output'],
                 incremental: !!opts.incremental,
                 tsgo: !!opts.tsgo,
                 tsconfig,
@@ -140,6 +140,7 @@ export function parseOptions(cb: (opts: SvelteCheckCliOptions) => any) {
         });
 
     prog.parse(process.argv, {
+        alias: { 'preserve-watch-output': 'preserveWatchOutput' },
         unknown: (arg) => `Unknown option ${arg}`
     });
 }

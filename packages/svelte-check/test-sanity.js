@@ -6,6 +6,7 @@
  * Usage: node test-sanity.js
  */
 
+const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('fs');
 const os = require('os');
@@ -250,6 +251,17 @@ function testCrashedCompiler(
 }
 
 console.log('svelte-check sanity tests\n');
+
+// Only advertise the hyphenated spelling, but keep existing watch scripts working.
+const help = execFileSync(process.execPath, [CLI, '--help'], { encoding: 'utf-8' });
+assert.match(help, /--preserve-watch-output\b/);
+assert.doesNotMatch(help, /--preserveWatchOutput\b/);
+for (const flag of ['--preserve-watch-output', '--preserveWatchOutput']) {
+    execFileSync(process.execPath, [CLI, '--workspace', './test-success', flag], {
+        cwd: __dirname,
+        timeout: 60_000
+    });
+}
 
 test('clean project', {
     workspace: './test-success',
