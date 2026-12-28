@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import { EOL } from 'os';
 import * as path from 'path';
+import { VERSION } from 'svelte/compiler';
 import {
     CodeAction,
     CodeActionContext,
@@ -10,6 +11,7 @@ import {
     OptionalVersionedTextDocumentIdentifier,
     Position,
     Range,
+    TextDocument,
     TextDocumentEdit,
     TextEdit,
     WorkspaceEdit
@@ -21,6 +23,7 @@ import {
     ExtractComponentArgs,
     extractComponentCommand
 } from '../../../../src/plugins/svelte/features/getCodeActions/getRefactorings';
+import { getDiagnostics } from '../../../../src/plugins/svelte/features/getDiagnostics';
 import { SvelteDocument } from '../../../../src/plugins/svelte/SvelteDocument';
 import { pathToUrl } from '../../../../src/utils';
 
@@ -51,6 +54,73 @@ describe('SveltePlugin#getCodeAction', () => {
             toEqual: (expected: CodeAction[]) => assert.deepStrictEqual(codeAction, expected)
         };
     }
+
+    describe('non_reactive_update', () => {
+        before(function () {
+            if (Number(VERSION.split('.')[0]) < 5) {
+                this.skip();
+            }
+        });
+
+        async function getFixes(source: string, index = 0) {
+            const document = new Document(getUri('State.svelte'), source);
+            const svelteDoc = new SvelteDocument(document);
+            const warnings = (await getDiagnostics(document, svelteDoc, {})).filter(
+                (d) => d.code === 'non_reactive_update'
+            );
+            const diagnostic = warnings[index];
+            const actions = await getCodeActions(svelteDoc, diagnostic.range, {
+                diagnostics: [diagnostic]
+            });
+            assert.strictEqual(
+                actions.pop()?.title,
+                '(svelte) Disable non_reactive_update for this line'
+            );
+            return actions.map((action) => {
+                const change = action.edit!.documentChanges![0] as TextDocumentEdit;
+                return [action.title, TextDocument.applyEdits(document, change.edits)];
+            });
+        }
+
+        it('wraps the selected initializer or fixes all warnings in the original TypeScript', async () => {
+            const source = `<script lang="ts">
+    let a = $state(1);
+    let b: number = /* initial */ (1 + 2) as number, c: number;
+</script>
+<input bind:value={b} /><input bind:value={c} />`;
+            const single = source.replace('(1 + 2) as number', '$state((1 + 2) as number)');
+            const all = single.replace('c: number', 'c: number = $state()');
+            assert.deepStrictEqual(await getFixes(source), [
+                ['(svelte) Add $state(...)', single],
+                ['(svelte) Add $state(...) for all', all]
+            ]);
+        });
+
+        it('keeps an expression on the next line separate from a new initializer', async () => {
+            const source = `<script>
+    let a = $state(1);
+    let b
+    [1].forEach(n => { b = n })
+</script>
+{b}`;
+            assert.deepStrictEqual(await getFixes(source), [
+                ['(svelte) Add $state(...)', source.replace('let b', 'let b = $state();')]
+            ]);
+        });
+
+        it('only offers one fix for a single variable and skips destructuring', async () => {
+            const source = `<script>
+    let a = $state(1);
+    let b
+    let { c } = { c: 0 };
+</script>
+<input bind:value={b} /><input bind:value={c} />`;
+            assert.deepStrictEqual(await getFixes(source), [
+                ['(svelte) Add $state(...)', source.replace('let b', 'let b = $state()')]
+            ]);
+            assert.deepStrictEqual(await getFixes(source, 1), []);
+        });
+    });
 
     describe('It should not provide svelte ignore code actions', () => {
         const startRange: Range = Range.create(
