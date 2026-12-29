@@ -152,6 +152,18 @@ Requires a `tsconfig.json`/`jsconfig.json` (cannot be combined with `--no-tsconf
 
 ## FAQ
 
+### Why do my Vite plugins run during a type check?
+
+When `svelte-check` resolves your Vite config to read Svelte options, Vite also runs other plugins' `config` and `configResolved` hooks. This can trigger build tasks such as generating assets.
+
+To skip Vite config discovery, point `svelte-check` directly at your Svelte config:
+
+```sh
+svelte-check --config ./svelte.config.js
+```
+
+If you pass compiler options or preprocessors directly to `vite-plugin-svelte`, move them into the Svelte config first so the check still uses them. See [Svelte config](#svelte-config) for how the override applies to referenced projects.
+
 ### Why do I get TS6305 / TS6310 errors for tsconfig `"references"` when VS Code shows none?
 
 VS Code (and legacy TypeScript 5/6 `svelte-check`) enables TypeScript's _project reference source redirection_, which resolves imports from referenced projects straight to their `.ts`/`.svelte` source files even when their declaration outputs have not been built (or are stale).
