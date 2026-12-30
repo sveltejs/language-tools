@@ -1,3 +1,4 @@
+import * as assert from 'assert';
 import * as path from 'path';
 import { performance } from 'perf_hooks';
 import ts from 'typescript';
@@ -9,11 +10,12 @@ import { pathToUrl } from '../../../src/utils';
 
 describe('TypeScript Plugin Performance Tests', () => {
     function setup(filename: string) {
-        const docManager = new DocumentManager(() => document);
+        const docManager = new DocumentManager(
+            (textDocument) => new Document(textDocument.uri, textDocument.text)
+        );
         const testDir = path.join(__dirname, 'testfiles');
         const filePath = path.join(testDir, filename);
         const uri = pathToUrl(filePath);
-        const document = new Document(uri, ts.sys.readFile(filePath) || '');
         const pluginManager = new LSConfigManager();
         const workspaceUris = [pathToUrl(testDir)];
         const plugin = new TypeScriptPlugin(
@@ -22,7 +24,10 @@ describe('TypeScript Plugin Performance Tests', () => {
             workspaceUris,
             docManager
         );
-        docManager.openClientDocument({ uri, text: document.getText() });
+        const document = docManager.openClientDocument({
+            uri,
+            text: ts.sys.readFile(filePath) || ''
+        });
         const append = (newText: string) =>
             docManager.updateDocument({ uri, version: 1 }, [
                 { range: Range.create(Position.create(9, 0), Position.create(9, 0)), text: newText }
@@ -84,5 +89,14 @@ describe('TypeScript Plugin Performance Tests', () => {
 
             return end - start;
         }
+    });
+
+    it('completes a local function inside a script', async () => {
+        const { document, plugin } = setup('performance.svelte');
+        // Request completions at `const foo = sub|Function()`.
+        const start = performance.now();
+        const completions = await plugin.getCompletions(document, Position.create(3, 23));
+        console.log(`Script completion took ${performance.now() - start}ms`);
+        assert.ok(completions?.items.some((item) => item.label === 'subFunction'));
     });
 });
