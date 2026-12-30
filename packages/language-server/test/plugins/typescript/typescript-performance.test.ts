@@ -39,6 +39,17 @@ describe('TypeScript Plugin Performance Tests', () => {
         return { plugin, document, append, prepend };
     }
 
+    function benchmark(document: Document) {
+        const start = performance.now();
+        for (let i = 0; i < 5; i++) {
+            ts.createProgram({
+                options: {},
+                rootNames: [document.getFilePath()!]
+            });
+        }
+        return performance.now() - start;
+    }
+
     it('should be fast enough', async function () {
         // allow to set a higher timeout for slow machines from cli flag
         const performanceTimeout = Math.max(this.timeout(), 25_000);
@@ -46,7 +57,7 @@ describe('TypeScript Plugin Performance Tests', () => {
 
         const { document, plugin, append, prepend } = setup('performance.svelte');
 
-        const benchmarkElapse = Math.ceil(await benchmark());
+        const benchmarkElapse = Math.ceil(benchmark(document));
         // it usually takes around 5-6 times of the benchmark result
         // plus 1 for the benchmark itself
         const newTimeout = benchmarkElapse * 7;
@@ -76,27 +87,26 @@ describe('TypeScript Plugin Performance Tests', () => {
         const end = performance.now();
 
         console.log(`Performance test took ${end - start}ms`);
-
-        async function benchmark() {
-            const start = performance.now();
-            for (let i = 0; i < 5; i++) {
-                ts.createProgram({
-                    options: {},
-                    rootNames: [document.getFilePath()!]
-                });
-            }
-            const end = performance.now();
-
-            return end - start;
-        }
     });
 
-    it('completes a local function inside a script', async () => {
-        const { document, plugin } = setup('performance.svelte');
-        // Request completions at `const foo = sub|Function()`.
+    it('completes a local function inside a script', async function () {
+        this.timeout(Math.max(this.timeout(), 25_000));
+
+        const { document, plugin, append } = setup('performance.svelte');
+        // Warm up the language service at `const foo = sub|Function()`.
+        const position = Position.create(3, 23);
+        await plugin.getCompletions(document, position);
+
+        const budget = benchmark(document);
         const start = performance.now();
-        const completions = await plugin.getCompletions(document, Position.create(3, 23));
-        console.log(`Script completion took ${performance.now() - start}ms`);
-        assert.ok(completions?.items.some((item) => item.label === 'subFunction'));
+        for (let i = 0; i < 10; i++) {
+            // Edit below the cursor so each request needs a fresh snapshot.
+            append(' ');
+            const completions = await plugin.getCompletions(document, position);
+            assert.ok(completions?.items.some((item) => item.label === 'subFunction'));
+        }
+        const elapsed = performance.now() - start;
+        console.log(`Script completions took ${elapsed}ms (budget: ${budget}ms)`);
+        assert.ok(elapsed < budget, `Script completions exceeded the ${budget}ms budget`);
     });
 });
