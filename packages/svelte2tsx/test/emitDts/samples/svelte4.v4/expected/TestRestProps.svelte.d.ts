@@ -1,7 +1,7 @@
 import { SvelteComponent } from "svelte";
 declare const __propDef: {
     props: {
-        /** comment is preserved */ disabled?: boolean | null;
+        /** comment is preserved */ disabled?: boolean | null | undefined;
     } & Record<string, any>;
     events: {
         [evt: string]: CustomEvent<any>;

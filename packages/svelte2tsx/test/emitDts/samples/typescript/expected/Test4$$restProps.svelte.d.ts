@@ -12,8 +12,9 @@ interface $$__sveltets_2_IsomorphicComponent<Props extends Record<string, any> =
     z_$$bindings?: Bindings;
 }
 declare const Test4restProps: $$__sveltets_2_IsomorphicComponent<{
-    /** CSS class of the button */ className?: string | null;
+    /** CSS class of the button */ className?: string | null | undefined;
     /** Text of the button */ label: string;
+    /** Called when the button is clicked */ onClick?: ((event: MouseEvent) => void) | undefined;
 } & Record<string, any>, {
     [evt: string]: CustomEvent<any>;
 }, {}, {}, string>;

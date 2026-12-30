@@ -133,7 +133,7 @@ export function createRenderFunction({
           '}';
 
     const returnString =
-        `\nreturn { props: ${exportedNames.createPropsStr(uses$$props || uses$$restProps)}` +
+        `\nreturn { props: ${exportedNames.createPropsStr(uses$$props || uses$$restProps, mode)}` +
         exportedNames.createExportsStr() +
         `, slots: ${slotsAsDef}` +
         `, events: ${events.toDefString()} }}`;

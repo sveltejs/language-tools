@@ -867,8 +867,9 @@ export class ExportedNames {
      * Creates a string from the collected props
      *
      * @param uses$$propsOr$$restProps whether the file references the $$props or $$restProps variable
+     * @param mode whether the output is used for type checking or for generating declarations
      */
-    createPropsStr(uses$$propsOr$$restProps: boolean): string {
+    createPropsStr(uses$$propsOr$$restProps: boolean, mode?: 'ts' | 'dts'): string {
         const names = Array.from(this.exports.entries());
 
         if (this.isRunesMode()) {
@@ -936,7 +937,13 @@ export class ExportedNames {
             return `{${returnElements.join(' , ')}}`;
         }
 
-        const returnElementsType = this.createReturnElementsType(names);
+        const returnElementsType = this.createReturnElementsType(
+            names,
+            undefined,
+            undefined,
+            // so that consumers with `exactOptionalPropertyTypes` can pass undefined to them
+            uses$$propsOr$$restProps && mode === 'dts'
+        );
         return `{${returnElements.join(' , ')}} as {${returnElementsType.join(', ')}}`;
     }
 
@@ -1024,18 +1031,24 @@ export class ExportedNames {
     private createReturnElementsType(
         names: Array<[string, ExportedName]>,
         addDoc = true,
-        forceRequired = false
+        forceRequired = false,
+        addUndefined = false
     ) {
         return names.map(([key, value]) => {
             const identifier = `${value.doc && addDoc ? `\n${this.copyComment(value.doc, value.docStart)}` : ''}${this.copy(
                 value.identifierText || key,
                 value.nameStart
             )}${value.required || forceRequired ? '' : '?'}`;
-            if (!value.type) {
-                return `${identifier}: typeof ${key}`;
+            const type = value.type ? this.copy(value.type, value.typeStart) : `typeof ${key}`;
+            if (!addUndefined || value.required) {
+                return `${identifier}: ${type}`;
             }
 
-            return `${identifier}: ${this.copy(value.type, value.typeStart)}`;
+            const needsParens =
+                value.typeNode?.kind === this.ts.SyntaxKind.FunctionType ||
+                value.typeNode?.kind === this.ts.SyntaxKind.ConstructorType ||
+                value.typeNode?.kind === this.ts.SyntaxKind.ConditionalType;
+            return `${identifier}: ${needsParens ? `(${type})` : type} | undefined`;
         });
     }
 
